@@ -52,6 +52,16 @@ class DataView:
         self.instrument(symbol)
         return self._quotes.get(symbol)
 
+    def chart_offset(self, chart_symbol, symbol):
+        if symbol == chart_symbol:
+            return 0
+        if self._contracts.get(chart_symbol) == symbol:
+            actual = {bar.time: bar.close for bar in self.history(symbol, 60, 10)}
+            for bar in reversed(self.history(chart_symbol, 60, 10)):
+                if bar.time in actual and bar.time >= self._roll_times.get(chart_symbol, 0):
+                    return bar.close - actual[bar.time]
+        return None
+
     def resolve_contract(self, symbol: str) -> str:
         item = self.instrument(symbol)
         if item.kind != 'continuous':

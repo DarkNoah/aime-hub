@@ -730,14 +730,17 @@ export function MarketPage({
           item={parameterMonitor}
           busy={!!hints.busy}
           onClose={() => setParameterMonitor(undefined)}
-          onSave={async (parameter_overrides, revision) => {
+          onSave={async (parameter_overrides, revision, recalculate) => {
             const next = await hints.change(
               { ...parameterMonitor, revision },
-              { parameter_overrides },
+              { parameter_overrides, ...(recalculate && { recalculate }) },
             );
             if (!next) return;
-            if (next.id !== parameterMonitor.id)
+            if (next.id !== parameterMonitor.id) {
               setPositionsRevision((value) => value + 1);
+              if (chartTarget?.monitor === parameterMonitor.id)
+                navigateChart({ ...chartTarget, monitor: next.id }, true);
+            }
             setParameterMonitor(undefined);
           }}
         />

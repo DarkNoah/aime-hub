@@ -19,6 +19,8 @@ class Lot:
     trading_day: str
     entry_fee: float
     signal_id: str
+    chart_symbol: str | None = None
+    chart_entry_price: float | None = None
 
 
 @dataclass
@@ -113,7 +115,8 @@ class PaperBroker:
         if not self.points and item.kind in ('stock', 'option') and target < 0:
             raise ValueError('Uncovered short selling is unsupported')
 
-    def target_position(self, symbol: str, target: int, *, now: float, signal_id: str, reason: str = '', immediate_entry: bool = False) -> str:
+    def target_position(self, symbol: str, target: int, *, now: float, signal_id: str, reason: str = '',
+                        immediate_entry: bool = False, risk_level_id: str | None = None, exit_note: str = '') -> str:
         self.validate_target(symbol, target)
         if self.points:
             target = (target > 0) - (target < 0)
@@ -123,7 +126,8 @@ class PaperBroker:
         for pending in self.orders:
             if pending.symbol == symbol and pending.status == 'pending' and not pending.risk_entry_signal_id:
                 self._status(pending, 'cancelled', 'replaced')
-        order = Order(order_id, symbol, target, now, signal_id, exit_reason=reason or 'strategy_signal', immediate_entry=immediate_entry)
+        order = Order(order_id, symbol, target, now, signal_id, exit_reason=reason or 'strategy_signal',
+                      immediate_entry=immediate_entry, risk_level_id=risk_level_id, exit_note=exit_note)
         self.orders.append(order)
         if any(o.symbol == symbol and o.status == 'pending' and o.risk_entry_signal_id
                and any(lot.signal_id == o.risk_entry_signal_id for lot in self.lots) for o in self.orders):
@@ -330,6 +334,7 @@ class PaperBroker:
                         'exit_note': order.exit_note, 'pnl_override': override, 'net_pnl': net}
         self.trade_sequence += 1
         self.trades.append({'id': f'trade-{self.trade_sequence}', 'symbol': bar.symbol,
+                            **({'chart_symbol': lot.chart_symbol, 'chart_entry_price': lot.chart_entry_price} if lot.chart_symbol else {}),
                             'side': 'long' if side > 0 else 'short', 'quantity': size,
                             'entry_time': lot.entry_time, 'exit_time': time,
                             'entry_price': lot.entry_price, 'exit_price': price,

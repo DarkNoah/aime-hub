@@ -77,7 +77,11 @@ export function useStrategyHints(
     item: SignalMonitor,
     patch: Partial<
       Pick<SignalMonitor, 'enabled' | 'notifications_enabled' | 'notifications'>
-    > & { deleted?: boolean; parameter_overrides?: Record<string, unknown> },
+    > & {
+      deleted?: boolean;
+      parameter_overrides?: Record<string, unknown>;
+      recalculate?: boolean;
+    },
   ) {
     if (pending.current) return false;
     pending.current = true;

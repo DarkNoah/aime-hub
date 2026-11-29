@@ -219,6 +219,65 @@ test('market protection ranges reuse holding intervals, stop updates and trigger
     'actual contract risk prices cannot be drawn on another price series',
   );
 });
+test('routed trades draw only source-price protection and markers on the signal chart', () => {
+  const option = 'CFFEX.MO2611-C-5000';
+  const level = {
+    ...overlay.levels[0],
+    event_id: 'a',
+    chart_symbol: symbol,
+    execution_symbol: option,
+  };
+  const trade = {
+    symbol: option,
+    chart_symbol: symbol,
+    chart_entry_price: 100,
+    entry_price: 8,
+    entry_time: start,
+    exit_time: start + 150,
+    entry_signal_id: 'e1',
+    risk_levels: [
+      level,
+      {
+        ...level,
+        id: 'premium',
+        symbol: option,
+        execution_symbol: undefined,
+        chart_symbol: undefined,
+        stop_loss: 7,
+        take_profit: 9,
+      },
+    ],
+  } as Trade;
+  const item = {
+    ...hint,
+    trades: [trade],
+    signals: [
+      {
+        ...hint.signals[0],
+        symbol: option,
+        price: 8,
+        chart_symbol: symbol,
+        chart_price: 100,
+      },
+    ],
+  };
+  const drawings = strategyHintDrawings([item], bars, 60, 0.2);
+  assert.deepEqual(
+    drawings.filter((d) => d.kind === 'line').map((d) => d.top),
+    [105, 99],
+  );
+  assert.deepEqual(
+    drawings.filter((d) => d.kind === 'box').map((d) => [d.bottom, d.top]),
+    [
+      [100, 105],
+      [99, 100],
+    ],
+  );
+  assert.match(
+    strategyHintMarkers([item], bars, 60, 0.2)[0].text ?? '',
+    /入场 100/,
+  );
+});
 test('market API scopes hints by owner, instrument and engine; muting preserves calculation and future channels', async () => {
   let stored = {
     ...hint,

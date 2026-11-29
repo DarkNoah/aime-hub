@@ -406,6 +406,7 @@ export function signalRoutes(
         notifications_enabled: z.boolean().optional(),
         notifications: strategyNotificationsSchema.optional(),
         parameter_overrides: overridesSchema,
+        recalculate: z.boolean().optional(),
         deleted: z.boolean().optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
@@ -414,6 +415,9 @@ export function signalRoutes(
     const owner = c.get('userId'),
       row = await monitors.get(c.req.param('id'), owner);
     const overrides = parsed.data.parameter_overrides;
+    const recalculate = parsed.data.recalculate === true;
+    if (recalculate && (!overrides || !row.config.option_execution))
+      throw new StrategyError('INVALID_MONITOR_CONFIG');
     if (overrides && parsed.data.deleted)
       throw new StrategyError('INVALID_MONITOR_CONFIG');
     if (
@@ -440,6 +444,11 @@ export function signalRoutes(
         )
       )
         calculation = next;
+      else if (recalculate)
+        calculation = {
+          parameters: row.config.parameters,
+          duration: row.config.duration,
+        };
     }
     const result = await monitors.update(
       owner,

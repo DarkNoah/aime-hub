@@ -190,14 +190,16 @@ class MonitorHistory:
 
     def levels(self, symbol, entry, triggered=None):
         records = sorted((record for record in self.state['risk_levels'].values()
-                          if record['symbol'] == symbol and record['entry_signal_id'] == entry),
+                          if (record['symbol'] == symbol or record.get('execution_symbol') == symbol)
+                          and record['entry_signal_id'] == entry),
                          key=lambda record: record['time'])
         # Retain changes to either price or its associated exit instructions.
         # Preserve the exact triggering ID so pending exits freeze the right level.
         return [record for index, record in enumerate(records)
                 if index in (0, len(records) - 1) or record['id'] == triggered
                 or any(record.get(key) != records[index - 1].get(key) for key in
-                       ('stop_loss', 'take_profit', 'stop_loss_note', 'take_profit_note', 'stop_loss_pnl', 'take_profit_pnl'))]
+                       ('symbol', 'stop_loss', 'take_profit', 'chart_stop_loss', 'chart_take_profit',
+                        'stop_loss_note', 'take_profit_note', 'stop_loss_pnl', 'take_profit_pnl'))]
 
     def summary(self):
         runner, state = self.runner, self.state
@@ -226,6 +228,7 @@ class MonitorHistory:
             opened.append({'id': f'open:{lot.signal_id}:{lot.entry_time}:{index}', 'status': 'open',
                 'symbol': lot.symbol, 'side': 'long' if lot.quantity > 0 else 'short',
                 'quantity': abs(lot.quantity), 'entry_time': lot.entry_time, 'entry_price': lot.entry_price,
+                **({'chart_symbol': lot.chart_symbol, 'chart_entry_price': lot.chart_entry_price} if lot.chart_symbol else {}),
                 'entry_signal_id': lot.signal_id, 'fees': lot.entry_fee, 'exit_time': None,
                 'exit_price': None, 'gross_pnl': None, 'net_pnl': None, 'exit_signal_id': None,
                 'observed_until': observed_until,

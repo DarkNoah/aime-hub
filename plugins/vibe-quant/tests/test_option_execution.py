@@ -86,7 +86,7 @@ class OptionExecutionTest(unittest.TestCase):
                 # An option fill at the next open must not use the underlying's later close.
                 for bar in raw['bars']:
                     if bar['symbol'] == symbol and bar['time'] == START + 60:
-                        bar.update(close=5200, high=5200)
+                        bar.update(open=bar['open'] + 3, close=5200, high=5200)
                 result = self.execute(raw, {'0': side}, strategy=ReportStrategy(), order_symbols={'0': symbol},
                                       option_take_profit_pct=10)
                 orders = [log['report'] for log in result['logs'] if log['message'] == 'order']
@@ -99,8 +99,8 @@ class OptionExecutionTest(unittest.TestCase):
                 self.assertEqual([(f['report']['quantity'], f['position']) for f in fills], [(side, side), (-side, 0)])
                 entry, exit_fill = [f['report'] for f in fills]
                 self.assertEqual((entry['price_symbol'], entry['price'], entry['price_time']),
-                                 (symbol, 5100 if use_main else 5000, START + 60))
-                self.assertEqual(exit_fill['price'], 5200)
+                                 (symbol, 5103 if use_main else 5003, START + 60))
+                self.assertEqual(exit_fill['price'], 5100 if use_main else 5000)
                 for report, native in zip((entry, exit_fill), result['fills']):
                     self.assertEqual((report['order_id'], report['signal_id'], report['execution_quantity'],
                                       report['execution_price']), (native['order_id'], native['signal_id'],
@@ -255,11 +255,20 @@ class OptionExecutionTest(unittest.TestCase):
         self.assertEqual((trade['exit_reason'], trade['exit_price']), ('stop_loss', 90))
 
     def test_existing_signal_stop_closes_bound_option_at_its_market_price(self):
-        raw, ticker = fixture()
+        raw, ticker = fixture(main=True)
+        main = raw['config']['symbol']
         raw['bars'][2]['low'] = 4850
-        result = self.execute(raw, source_stop=True)
-        self.assertEqual(result['trades'][0]['symbol'], ticker)
-        self.assertEqual(result['trades'][0]['net_pnl'], 1196)
+        result = self.execute(raw, source_stop=True, option_stop_loss_pct=10)
+        source, premium = result['risk_levels']
+        self.assertEqual((source['symbol'], source['execution_symbol'], source['stop_loss'], source['chart_stop_loss']),
+                         ('CFFEX.IM2611', ticker, 4900, 5000))
+        self.assertEqual((premium['symbol'], premium['stop_loss']), (ticker, 90))
+        trade, = result['trades']
+        self.assertEqual((trade['symbol'], trade['entry_price'], trade['net_pnl']), (ticker, 100, 1196))
+        self.assertEqual((trade['chart_symbol'], trade['chart_entry_price'], trade['risk_level_id']),
+                         (main, 5100, source['id']))
+        exit_signal = next(s for s in result['signals'] if s.get('target') == 0)
+        self.assertEqual((exit_signal['chart_time'], exit_signal['chart_price']), (START + 120, 5000))
 
     def test_bracket_protects_opening_bar_and_stop_wins_ambiguous_range(self):
         raw, ticker = fixture()

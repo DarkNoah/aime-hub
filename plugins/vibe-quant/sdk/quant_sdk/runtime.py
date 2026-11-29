@@ -86,6 +86,9 @@ class Context:
         return self._runner.broker.position(symbol)
 
     def emit(self, kind: str, **payload) -> str:
+        return self._emit(kind, payload)
+
+    def _emit(self, kind: str, payload: dict, *, chart=None) -> str:
         if self.warming_up or not self.event_id:
             raise ValueError('Signals cannot be emitted during warm-up')
         if {'id', 'event_id', 'time', 'trading_day', 'kind'}.intersection(payload):
@@ -95,7 +98,7 @@ class Context:
         identity = sha256(canonical.encode()).hexdigest()
         if identity not in self._runner.signal_ids:
             signal = {'id': identity, 'event_id': self.event_id, 'time': self.now,
-                      'trading_day': self.trading_day, 'kind': kind, **payload}
+                      'trading_day': self.trading_day, 'kind': kind, **payload, **(chart or {})}
             self._runner.signal_ids.add(identity)
             self._runner.signals.append(signal)
             self._runner._output('signal', signal)

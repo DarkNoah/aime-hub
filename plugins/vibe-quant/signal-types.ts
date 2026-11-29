@@ -98,6 +98,8 @@ export interface StrategySignal {
   reason: string;
   exit_note?: string;
   price: number | null;
+  chart_symbol?: string;
+  chart_price?: number | null;
   /** Source candle/tick time, distinct from delivery time. */
   chart_time?: number;
   pnl?: MarketSignalNotification['pnl'];

@@ -55,15 +55,18 @@ def publish(context, levels: RiskLevels, *, active_from=None) -> None:
     if context.warming_up or not context.event_id:
         raise ValueError('Risk levels require an active event callback')
     router = runner.option_router
-    if router and router.handles(levels.symbol):
-        router.source_levels(levels)
-        return
-    if router and levels.symbol == router.state.get('contract'):
+    routed = router and router.handles(levels.symbol)
+    if router and (routed or levels.symbol == router.state.get('contract')):
         levels = replace(levels, stop_loss_pnl=None, take_profit_pnl=None, pnl_override=None)
     item = context.data.instrument(levels.symbol)
-    if not runner.broker.points and (not item.tradable or item.kind == 'continuous'):
+    if not routed and not runner.broker.points and (not item.tradable or item.kind == 'continuous'):
         raise ValueError('Risk levels require the actual tradable instrument')
-    if levels.entry_id is None:
+    if routed:
+        entry = router.state.get('entry')
+        if not entry or levels.entry_id not in (None, entry, f"{entry}:{router.state['contract']}:1"):
+            return
+        entries = [entry]
+    elif levels.entry_id is None:
         entries = sorted({lot.signal_id for lot in runner.broker.lots if lot.symbol == levels.symbol})
         if not entries:
             raise ValueError('No open entry; pass entry_id from orders.target_position')
@@ -88,12 +91,20 @@ def publish(context, levels: RiskLevels, *, active_from=None) -> None:
     for entry in entries:
         payload = {'event_id': context.event_id, 'time': context.now, 'symbol': levels.symbol,
                    'entry_signal_id': entry, 'stop_loss': levels.stop_loss, 'take_profit': levels.take_profit, **terms}
+        if routed:
+            payload['execution_symbol'] = router.state['contract']
+            offset = context.data.chart_offset(router.signal, levels.symbol)
+            payload.update(chart_symbol=router.signal,
+                           chart_stop_loss=levels.stop_loss + offset if levels.stop_loss is not None and offset is not None else None,
+                           chart_take_profit=levels.take_profit + offset if levels.take_profit is not None and offset is not None else None)
         if active_from is not None:
             payload['active_from'] = active_from
         identity = sha256(json.dumps([runner.source_hash, runner.manifest['params'], payload, len(runner.risk_levels)],
                                     sort_keys=True, allow_nan=False).encode()).hexdigest()
         record = {'id': identity, **payload}
         runner.risk_levels.append(record)
+        if routed:
+            router.state['source_levels'] = record
         runner.broker.protection.update(record)
         runner._output('risk_levels', record)
 

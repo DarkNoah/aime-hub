@@ -33,6 +33,9 @@ export function strategyHintMarkers(
             ? `${hint.strategy_name.slice(0, 6)}…`
             : hint.strategy_name;
         const buy = (signal.type === 'entry') === (signal.side !== 'short');
+        const onChart = signal.chart_symbol === bars[0]?.symbol;
+        const price = onChart ? signal.chart_price : signal.price;
+        const actual = !onChart && signal.symbol !== hint.config.symbol;
         const prefix =
           hint.config.symbol !== bars[0]?.symbol
             ? `${hint.config.symbol} ${name} `
@@ -49,7 +52,7 @@ export function strategyHintMarkers(
               signal.type === 'entry'
                 ? '#2563eb'
                 : exitReasonColor(signal.reason),
-            text: `${prefix}${signal.type === 'entry' ? '入场' : exitMarkerLabel(signal.reason)}${signal.price === null ? '' : ` ${signal.symbol !== hint.config.symbol ? '实际 ' : ''}${hint.config.symbol === bars[0]?.symbol ? signal.price.toFixed(pricePrecision(priceTick)) : signal.price.toString()}`}`,
+            text: `${prefix}${signal.type === 'entry' ? '入场' : exitMarkerLabel(signal.reason)}${price == null ? '' : ` ${actual ? '实际 ' : ''}${hint.config.symbol === bars[0]?.symbol ? price.toFixed(pricePrecision(priceTick)) : price.toString()}`}`,
           },
         ];
       }),
@@ -107,14 +110,36 @@ export function strategyHintDrawings(
     .filter((hint) => hint.config.symbol === bars[0].symbol)
     .flatMap((hint) =>
       (hint.trades ?? []).flatMap((trade) => {
-        // Actual-contract prices need their own historical basis projection;
-        // never place them directly on an unadjusted main-price chart.
-        if (trade.symbol !== bars[0].symbol || !trade.risk_levels?.length)
-          return [];
+        if (!trade.risk_levels?.length) return [];
+        const symbol = bars[0].symbol;
+        let chartTrade = trade;
+        let levels = trade.risk_levels;
+        if (trade.symbol !== symbol) {
+          if (trade.chart_symbol !== symbol || trade.chart_entry_price == null)
+            return [];
+          chartTrade = {
+            ...trade,
+            symbol,
+            entry_price: trade.chart_entry_price,
+          };
+          levels = levels
+            .filter(
+              (r) =>
+                r.execution_symbol === trade.symbol &&
+                r.chart_symbol === symbol,
+            )
+            .map((r) => ({
+              ...r,
+              symbol,
+              stop_loss: r.chart_stop_loss ?? null,
+              take_profit: r.chart_take_profit ?? null,
+            }));
+        }
+        if (!levels.length) return [];
         covered.add(`${hint.id}:${trade.entry_signal_id}`);
         return tradeRiskDrawings(
-          trade,
-          tradeRiskLevels(trade, trade.risk_levels),
+          chartTrade,
+          tradeRiskLevels(chartTrade, levels),
           bars,
           duration,
           priceTick,

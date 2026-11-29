@@ -166,10 +166,20 @@ class SignalOutput:
                   'side': 'long' if item.option_right == 'C' else 'short', 'symbol': item.symbol,
                   'time': fill['time'], 'chart_time': fill.get('exit_bar_time', fill['time']),
                   'price': fill['price'], 'reason': fill.get('exit_reason') or signal.get('reason', '')}
+        if signal.get('chart_symbol'):
+            record.update(chart_symbol=signal['chart_symbol'], chart_price=signal['chart_price'],
+                          chart_time=signal['chart_time'])
+        elif self.runner.option_router._routed_signal(fill['signal_id']):
+            # An explicit premium protection has no source-side trigger price.
+            # Keep its own trigger candle and display an observed chart reference.
+            router = self.runner.option_router
+            reference = router._reference_at(router.signal, fill['time'], at_open=fill.get('exit_time_precision') == 'open')
+            record.update(chart_symbol=router.signal, chart_price=reference[1] if reference else None,
+                          chart_time=fill.get('trigger_bar_time') or record['chart_time'])
         if not opening:
             record['pnl'] = {'value': fill['net_pnl'], 'unit': 'currency', 'basis': 'realized'}
-            if fill.get('exit_note'):
-                record['exit_note'] = fill['exit_note']
+            if note := fill.get('exit_note') or signal.get('exit_note'):
+                record['exit_note'] = note
         if self.history:
             self.history.signal(record)
         if self.event and self.event.available_at > self.cutoff:
@@ -189,16 +199,14 @@ class SignalOutput:
             latest[(record['symbol'], record['entry_signal_id'])] = record
         levels = []
         for (symbol, entry), record in latest.items():
-            if entry not in active or targets.get(entry, 0) * self.targets.get(symbol, 0) <= 0:
+            if entry not in active:
                 continue
-            offset = 0 if symbol == chart_symbol else None
-            # Main-series overlays use only a same-minute observed basis for the current contract.
-            if offset is None and runner.data._contracts.get(chart_symbol) == symbol:
-                actual = {bar.time: bar.close for bar in runner.data.history(symbol, 60, 10)}
-                for bar in reversed(runner.data.history(chart_symbol, 60, 10)):
-                    if bar.time in actual and bar.time >= runner.data._roll_times.get(chart_symbol, 0):
-                        offset = bar.close - actual[bar.time]
-                        break
+            if record.get('execution_symbol') and record.get('chart_symbol') == chart_symbol:
+                levels.append({**record, 'chart_time': self.risk_times.get(record['id'], record['time'])})
+                continue
+            if targets.get(entry, 0) * self.targets.get(symbol, 0) <= 0:
+                continue
+            offset = runner.data.chart_offset(chart_symbol, symbol)
             levels.append({**record,
                 'chart_time': self.risk_times.get(record['id'], record['time']),
                 'chart_stop_loss': None if offset is None or record['stop_loss'] is None else record['stop_loss'] + offset,

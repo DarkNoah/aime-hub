@@ -75,6 +75,7 @@ class MarketOptionCoverage:
         if bar.symbol != self.router.signal or not self.has_prices(bar.trading_day):
             return ()
         self.covered_end = self.minute_end
+        self.router.observe_opens(self.minutes.values(), event.available_at)
         batch, self.pending = self.pending, []
         # A delayed leg makes the batch actionable only at its arrival; never
         # backdate an auxiliary callback or a fill to an already skipped instant.

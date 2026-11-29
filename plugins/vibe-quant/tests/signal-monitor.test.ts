@@ -203,7 +203,12 @@ test('monitor creation uses shared strategies and enforces administrator, versio
 });
 
 test('editing market parameters uses the loaded version and rebuilds only when effective inputs change', async () => {
-  const cfg = { ...config(), duration: 180, parameters: { fast: 5 } };
+  const cfg = {
+    ...config(),
+    duration: 180,
+    parameters: { fast: 5 },
+    option_execution: { mode: 'time_value_third' as const },
+  };
   const version = { slow: 30, duration: 60, fast: 10, symbol: 'from-version' };
   let calculation: unknown;
   let writes = 0;
@@ -257,17 +262,28 @@ test('editing market parameters uses the loaded version and rebuilds only when e
     revision: 7,
     canEdit: false,
   });
-  const patch = (parameter_overrides: unknown, admin = 'yes') =>
+  const patch = (
+    parameter_overrides: unknown,
+    admin = 'yes',
+    recalculate = false,
+  ) =>
     app.request(path, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', admin },
-      body: JSON.stringify({ revision: 7, parameter_overrides }),
+      body: JSON.stringify({ revision: 7, parameter_overrides, recalculate }),
     });
   assert.equal((await patch({ fast: 7 }, 'no')).status, 403);
   assert.equal((await patch({ duration: 17 })).status, 400);
   assert.equal(writes, 0);
   assert.equal((await patch({ slow: 30, fast: 5, duration: 180 })).status, 200);
   assert.equal(calculation, undefined);
+  const same = { slow: 30, fast: 5, duration: 180 };
+  assert.equal((await patch(same, 'no', true)).status, 403);
+  assert.equal((await patch(same, 'yes', true)).status, 200);
+  assert.deepEqual(calculation, {
+    parameters: cfg.parameters,
+    duration: cfg.duration,
+  });
   assert.equal((await patch({ fast: 7, duration: '300' })).status, 200);
   assert.deepEqual(calculation, {
     parameters: { ...version, fast: 7, duration: 300 },

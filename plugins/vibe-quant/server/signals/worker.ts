@@ -28,6 +28,8 @@ const signalSchema = z.object({
   reason: z.string(),
   exit_note: z.string().optional(),
   price: z.number().finite().nullable(),
+  chart_symbol: z.string().optional(),
+  chart_price: z.number().finite().nullable().optional(),
   chart_time: z.number().finite().optional(),
   pnl: marketSignalPnlSchema.optional(),
 });
@@ -503,6 +505,10 @@ export class SignalWorker {
               hour12: false,
             });
             const pnl = event.pnl;
+            const signalSymbol = event.chart_symbol ?? event.symbol;
+            const signalPrice = event.chart_symbol
+              ? event.chart_price
+              : event.price;
             const pnlText = pnl
               ? ` · ${signalPnlLabels[pnl.basis]} ${pnl.value > 0 ? '+' : ''}${pnl.value.toFixed(2)} ${pnl.unit === 'points' ? '点' : '元'}`
               : '';
@@ -513,9 +519,9 @@ export class SignalWorker {
               userId: row.user_id,
               eventId: event.id,
               title: `${strategy.name} · ${side}${event.type === 'entry' ? '入场' : '离场'}信号`,
-              body: `${event.symbol} · ${runVersionName(row)} · ${time}${event.price === null ? '' : ` · 参考价 ${event.price}`}${pnlText}${reasonText ? ` · ${reasonText}` : ''}`,
+              body: `${signalSymbol} · ${runVersionName(row)} · ${time}${signalPrice == null ? '' : ` · 参考价 ${signalPrice}`}${pnlText}${reasonText ? ` · ${reasonText}` : ''}`,
               url: marketChartUrl({
-                symbol: event.symbol,
+                symbol: signalSymbol,
                 time: event.chart_time ?? event.time,
                 duration: row.config.duration,
                 monitor: row.id,
@@ -528,9 +534,9 @@ export class SignalWorker {
                 side: event.side,
                 strategyName: strategy.name,
                 version: row.version_number,
-                symbol: event.symbol,
+                symbol: signalSymbol,
                 time: event.time,
-                price: event.price,
+                price: signalPrice ?? null,
                 reason: reasonText,
                 pnl,
               },

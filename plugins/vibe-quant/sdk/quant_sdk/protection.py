@@ -7,6 +7,10 @@ class ProtectionBook:
         self.history: dict[str, list[dict]] = {}
 
     def update(self, record: dict):
+        # Source-price protection is matched by OptionRouter. Only premiums
+        # belong in the broker's book, including after checkpoint restoration.
+        if record.get('execution_symbol') and record['execution_symbol'] != record['symbol']:
+            return
         self.history.setdefault(record['entry_signal_id'], []).append(record)
 
     def at_open(self, time: float, entries: set[str]) -> dict[str, dict]:

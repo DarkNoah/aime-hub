@@ -440,9 +440,13 @@ export function HintPerformance({
                               note={signal.exit_note}
                             />
                           )}
-                          <span>{signal.symbol}</span>
+                          <span>{signal.chart_symbol ?? signal.symbol}</span>
                           <span className="tabular-nums">
-                            {number(signal.price)}
+                            {number(
+                              signal.chart_symbol
+                                ? signal.chart_price
+                                : signal.price,
+                            )}
                           </span>
                           <span className="text-muted-foreground">
                             {dateTime(signal.time)}

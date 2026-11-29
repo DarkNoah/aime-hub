@@ -28,7 +28,8 @@ def run(strategy, data: Dataset, *, params=None, config=None, output_dir='.quant
                 runner.manifest[key] = data.metadata[key]
         _write(runner.directory / 'manifest.json', runner.manifest)
         runner.start()
-        for event in data.events:
+        events = runner.option_router.snapshot_events(data.events) if runner.option_router else data.events
+        for event in events:
             if runner.stop_event.is_set():
                 return runner.finish('cancelled', '用户中止了操作')
             if config.end is not None and event.available_at > config.end:

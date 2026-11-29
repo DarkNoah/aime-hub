@@ -1,11 +1,12 @@
 """Select a single long option from contemporaneous, completed minute bars."""
 from dataclasses import asdict, replace
 from datetime import date, timedelta
+from itertools import groupby
 from math import ceil, floor
 import re
 
 from .execution import Order
-from .models import Instrument
+from .models import Bar, Instrument
 from .protection import trigger
 from .risk import RiskLevels, accept, publish
 
@@ -58,6 +59,7 @@ class OptionRouter:
             raise ValueError('option_execution requires params["symbol"]')
         # The binding survives a main-contract roll until the original option closes.
         self.state = {}
+        self.minute_opens = {}
         self.known = set()
         self.by_underlying = {}
         self.by_month = {}
@@ -100,8 +102,24 @@ class OptionRouter:
             return rows[0]
         return None
 
-    def _reference_at(self, symbol, time):
+    def observe_opens(self, bars, received_at):
+        # The option is matched before the signal bar callback. Both legs of
+        # this batch have arrived. Expose only the source open at the fill instant.
+        self.minute_opens = {b.symbol: (received_at, b.time, b.open) for b in bars
+                             if isinstance(b, Bar) and b.is_final and b.duration == 60
+                             and self.ctx.data.instrument(b.symbol).kind != 'option'}
+
+    def snapshot_events(self, events):
+        for received_at, group in groupby(events, key=lambda event: event.available_at):
+            batch = list(group)
+            self.observe_opens((event.payload for event in batch), received_at)
+            yield from batch
+
+    def _reference_at(self, symbol, time, *, at_open=False):
         """Latest signal-side observation already delivered at the simulated fill time."""
+        opening = self.minute_opens.get(symbol)
+        if at_open and opening and opening[:2] == (self.ctx.now, time):
+            return time, opening[2]
         prices = []
         for duration in dict.fromkeys((60, self.ctx.params.get('duration', 60))):
             bars = self.ctx.data.history(symbol, duration, 1, as_of=time)
@@ -140,10 +158,11 @@ class OptionRouter:
         if kind == 'order':
             return dict(mapped, target=direction * report['target'], execution_target=report['target'])
         price_symbol = symbol
-        reference = self._reference_at(symbol, report['time'])
+        at_open = report.get('exit_time_precision', 'open') == 'open'
+        reference = self._reference_at(symbol, report['time'], at_open=at_open)
         if reference is None and source != symbol:
             price_symbol = source
-            reference = self._reference_at(source, report['time'])
+            reference = self._reference_at(source, report['time'], at_open=at_open)
         return dict(mapped, quantity=direction * report['quantity'], execution_quantity=report['quantity'],
                     execution_price=report['price'], price_symbol=price_symbol,
                     price_time=reference[0] if reference else None, price=reference[1] if reference else None)
@@ -198,6 +217,12 @@ class OptionRouter:
             return min(in_week, key=lambda q: (abs(q['premium'] - 200), q['symbol'])), ''
         return min(tied, key=lambda q: q['symbol']), ''
 
+    def _chart_decision(self):
+        reference = self._reference_at(self.signal, self.ctx.now)
+        bars = self.ctx.data.history(self.signal, self.ctx.params.get('duration', 60), 1)
+        candle_time = bars[-1].time if bars and reference and bars[-1].end_time == reference[0] else self.ctx.now
+        return dict(chart_symbol=self.signal, chart_price=reference[1] if reference else None, chart_time=candle_time)
+
     def _open(self, source, direction, reason, order_symbol=None):
         choice, skip_reason = self._select(source, direction)
         if not choice:
@@ -214,15 +239,16 @@ class OptionRouter:
         contract = choice['symbol']
         origin = {'order_symbol': order_symbol} if order_symbol and order_symbol != self.signal else {}
         binding = self.state = dict(contract=contract, source=source, direction=direction, **origin)
-        signal = self.ctx.emit('target_position', **choice, target=1, signal_symbol=self.signal,
-                               source_contract=source, direction=direction, reason=reason, **origin)
+        signal = self.ctx._emit('target_position', dict(choice, target=1, signal_symbol=self.signal,
+                                source_contract=source, direction=direction, reason=reason, **origin),
+                                chart=self._chart_decision())
         binding['entry'] = signal
         order = self.broker.target_position(contract, 1, now=self.ctx.now, signal_id=signal,
                                             reason=reason, immediate_entry=True)
         binding.update(entry_order=order, entry_deadline=ceil(self.ctx.now / 60) * 60 + 60)
         return order
 
-    def target(self, symbol, quantity, reason):
+    def target(self, symbol, quantity, reason, *, trigger_details=None):
         if type(quantity) is not int:
             raise ValueError('Target position must be an integer')
         direction = (quantity > 0) - (quantity < 0)
@@ -246,10 +272,14 @@ class OptionRouter:
                     binding['next'] = (source, direction, reason, symbol) if direction else None
                     if pending and pending.target == 0:
                         return pending.id
-                    exit_id = self.ctx.emit('target_position', symbol=contract, target=0,
-                                            signal_symbol=self.signal, source_contract=binding['source'], reason=reason,
-                                            **({'order_symbol': binding['order_symbol']} if 'order_symbol' in binding else {}))
-                    return self.broker.target_position(contract, 0, now=self.ctx.now, signal_id=exit_id, reason=reason)
+                    exit_target = dict(symbol=contract, target=0, signal_symbol=self.signal,
+                                       source_contract=binding['source'], reason=reason)
+                    if 'order_symbol' in binding:
+                        exit_target['order_symbol'] = binding['order_symbol']
+                    chart = trigger_details or self._chart_decision()
+                    exit_id = self.ctx._emit('target_position', exit_target, chart=chart)
+                    return self.broker.target_position(contract, 0, now=self.ctx.now, signal_id=exit_id, reason=reason,
+                                                       risk_level_id=chart.get('source_risk_level_id'), exit_note=chart.get('exit_note', ''))
             self.state = {}
         if direction:
             return self._open(source, direction, reason, symbol)
@@ -284,8 +314,15 @@ class OptionRouter:
                     return
                 raise ValueError(f'{contract} 持仓跨越到期日，缺少交割结算数据')
         if held and (levels := binding.get('source_levels')) and bar.symbol == levels['symbol']:
-            if levels['time'] <= bar.time and (hit := trigger(levels, binding['direction'], bar)):
-                self.target(binding['source'], 0, hit[0])
+            if levels['time'] > bar.time:
+                levels = next((r for r in reversed(self.ctx._runner.risk_levels)
+                               if r.get('execution_symbol') == contract and r['entry_signal_id'] == binding['entry']
+                               and r['symbol'] == bar.symbol and r['time'] <= bar.time), None)
+            if levels and (hit := trigger(levels, binding['direction'], bar)):
+                offset = self.ctx.data.chart_offset(self.signal, bar.symbol)
+                self.target(binding['source'], 0, hit[0], trigger_details=dict(
+                    chart_symbol=self.signal, chart_time=bar.time, chart_price=hit[1] + offset if offset is not None else None,
+                    source_risk_level_id=levels.get('id'), exit_note=levels.get(hit[0] + '_note', '')))
                 binding.pop('source_levels', None)
         reversal = binding.get('next')
         if reversal and not held and bar.symbol == reversal[0]:
@@ -295,17 +332,13 @@ class OptionRouter:
     def after_fill(self, fill):
         if fill['offset'] != 'open' or self.state.get('entry') != fill['signal_id']:
             return
+        reference = self._reference_at(self.signal, fill['time'], at_open=True)
+        lot = self.broker.lots[-1]
+        lot.chart_symbol = self.signal
+        lot.chart_entry_price = reference[1] if reference else None
         stop, profit = self.settings.stop_loss_pct, self.settings.take_profit_pct
         if stop is not None or profit is not None:
             price = fill['price']
             publish(self.ctx, RiskLevels(fill['symbol'], entry_id=fill['signal_id'],
                     stop_loss=price * (1 - stop / 100) if stop else None,
                     take_profit=price * (1 + profit / 100) if profit else None), active_from=fill['time'])
-
-    def source_levels(self, levels):
-        # Source-price risk stays in the signal coordinate system. A hit sends
-        # a close to the bound option at its next executable price.
-        if self.state:
-            entry = self.state['entry']
-            if levels.entry_id in (None, entry, f"{entry}:{self.state['contract']}:1"):
-                self.state['source_levels'] = {**asdict(levels), 'time': self.ctx.now}

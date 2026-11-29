@@ -148,6 +148,8 @@ export interface BacktestRun {
   finished_at: string | null;
 }
 export interface Trade {
+  chart_symbol?: string;
+  chart_entry_price?: number | null;
   /** Monitor-owned protection snapshots, retained after a position closes. */
   risk_levels?: RiskLevelRecord[];
   status?: 'closed';
@@ -234,6 +236,10 @@ export interface BacktestResult {
   metric_notes: Record<string, unknown>;
 }
 export interface RiskLevelRecord {
+  execution_symbol?: string;
+  chart_symbol?: string;
+  chart_stop_loss?: number | null;
+  chart_take_profit?: number | null;
   id: string;
   event_id: string;
   time: number;

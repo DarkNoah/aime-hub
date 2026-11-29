@@ -74,7 +74,11 @@ export function MonitorParametersDialog({
   item: NamedMonitor;
   busy: boolean;
   onClose: () => void;
-  onSave: (parameters: Parameters, revision: number) => Promise<void>;
+  onSave: (
+    parameters: Parameters,
+    revision: number,
+    recalculate: boolean,
+  ) => Promise<void>;
 }) {
   const [snapshot, setSnapshot] = useState<ParameterSnapshot>();
   const [value, setValue] = useState('');
@@ -97,10 +101,14 @@ export function MonitorParametersDialog({
     return () => abort.abort();
   }, [pluginId, item.id]);
 
+  const unchanged =
+    !!snapshot && value === JSON.stringify(snapshot.current, null, 2);
+  const rebuild = unchanged && !!item.config.option_execution;
+
   async function save() {
     if (!snapshot || busy) return;
     try {
-      await onSave(parseObject(value), snapshot.revision);
+      await onSave(parseObject(value), snapshot.revision, rebuild);
     } catch (cause) {
       toast.error(errorText(cause));
     }
@@ -148,16 +156,18 @@ export function MonitorParametersDialog({
           </Button>
           {snapshot?.canEdit && (
             <Button
-              disabled={
-                busy || value === JSON.stringify(snapshot.current, null, 2)
-              }
+              disabled={busy || (unchanged && !rebuild)}
               onClick={() => void save()}
             >
               {busy
                 ? '正在保存…'
-                : item.enabled
-                  ? '应用并重新计算'
-                  : '保存参数'}
+                : rebuild
+                  ? item.enabled
+                    ? '按原参数重新计算'
+                    : '启用后按原参数重算'
+                  : item.enabled
+                    ? '应用并重新计算'
+                    : '保存参数'}
             </Button>
           )}
         </DialogFooter>
