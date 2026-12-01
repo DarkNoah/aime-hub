@@ -9,6 +9,7 @@ import type {
   WeixinSettings,
 } from '@aime/shared/channels';
 import { SecretBox } from '../../lib/secret-box.js';
+import { WeixinReplies } from './weixin-replies.js';
 import {
   pollWeixin,
   weixinApiOrigin,
@@ -45,12 +46,16 @@ function publicView(row: Row): WeixinConnection {
 }
 
 export class WeixinChannels {
+  readonly replies: WeixinReplies;
   constructor(
     private db: DataSource,
     private targets: ChannelTargets,
     private secrets: SecretBox,
     private mastra: Mastra,
-  ) {}
+    runtimeDb: DataSource = db,
+  ) {
+    this.replies = new WeixinReplies(db, secrets, targets, runtimeDb);
+  }
 
   private async loginContext(actor: string, scope: ChannelScope) {
     const key = await this.targets.managedScopeKey(actor, scope);
@@ -267,15 +272,32 @@ export class WeixinChannels {
         { ...credentials, accountId: row.external_bot_id },
         cursor,
         signal,
-        (message) =>
+        ({ contextToken, ...message }) =>
           this.targets.deliver(
             {
               id: row.id,
               revision: row.revision,
               provider: 'weixin',
-              displayName: '微信',
+              displayName: '微信频道',
+              roomDelivery: 'bot-thread',
             },
             message,
+            async (db, target, inputId) => {
+              let instructions =
+                '这条私信缺少微信回复凭据，请等对方发来新消息后再回复。';
+              if (contextToken) {
+                await this.replies.record(db, row.id, target, inputId, {
+                  accountId: row.external_bot_id,
+                  senderId: message.senderId,
+                  contextToken,
+                });
+                instructions = `回复原发件人请调用 reply_weixin，传入 messageId=${inputId} 和 text（回复正文）。`;
+              }
+              if (target.type === 'room')
+                instructions +=
+                  '这是一条私信。仅在聊天室成员需要知晓时，用 send_message 单独说明相关事项。';
+              return `\n${instructions}\n\n微信用户消息：`;
+            },
           ),
       );
       if (result.expired) needsLogin = true;

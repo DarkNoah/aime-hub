@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ORPCError } from '@orpc/server';
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 import type {
   ChannelMessage,
   ChannelScope,
@@ -18,6 +18,13 @@ export type StoredTarget = {
   thread_id: string | null;
 };
 type BoundTarget = StoredTarget & { actor_id: string };
+export type NativeChannelTarget = { type: 'room' | 'thread'; id: string };
+export type ChannelReplyTarget = NativeChannelTarget & { scopeKey: string };
+type PrepareReply = (
+  db: EntityManager,
+  target: NativeChannelTarget,
+  inputId: string,
+) => Promise<string>;
 type DeliveryRow = BoundTarget & {
   scope_key: string;
   external_bot_id: string;
@@ -34,13 +41,25 @@ function stableId(...parts: string[]) {
   return createHash('sha256').update(JSON.stringify(parts)).digest('base64url');
 }
 
+export function nextChannelThreadId(
+  id: string,
+  revision: string,
+  previous: string | null,
+) {
+  return stableId('thread', id, revision, previous ?? '').slice(0, 16);
+}
+
 export class ChannelTargets {
   constructor(
     private db: DataSource,
     private rooms: Pick<GroupChatService, 'openDefault' | 'send'>,
     private threads: Pick<
       ThreadService,
-      'channelThreadOptions' | 'channelThread' | 'createThread' | 'run'
+      | 'channelThreadOptions'
+      | 'channelThread'
+      | 'createThread'
+      | 'run'
+      | 'runGroupChat'
     >,
     private projects: Pick<ProjectService, 'assertMember' | 'preferences'>,
     private plugins: Pick<PluginRoomAccess, 'assertAccess' | 'isAdmin'>,
@@ -60,6 +79,17 @@ export class ChannelTargets {
         throw new ORPCError('FORBIDDEN');
     }
     return groupChatResourceId(userId, scope.projectId, scope.pluginId);
+  }
+
+  async managedScope(actor: string, key: string): Promise<ChannelScope> {
+    const scope: ChannelScope = key.startsWith('project:')
+      ? { projectId: key.slice(8) }
+      : key.startsWith('plugin:')
+        ? { pluginId: key.slice(7) }
+        : {};
+    if ((await this.managedScopeKey(actor, scope)) !== key)
+      throw new ORPCError('FORBIDDEN');
+    return scope;
   }
 
   async threadOptions(userId: string, scope: ChannelScope) {
@@ -145,8 +175,10 @@ export class ChannelTargets {
       revision: string;
       provider: string;
       displayName: string;
+      roomDelivery?: 'bot-thread';
     },
     message: ChannelMessage,
+    prepareReply?: PrepareReply,
   ) {
     const { id, revision, provider, displayName } = source;
     await this.db.transaction(async (db) => {
@@ -161,13 +193,7 @@ export class ChannelTargets {
         [actor],
       );
       if (!active) return;
-      const scope: ChannelScope = row.scope_key.startsWith('project:')
-        ? { projectId: row.scope_key.slice(8) }
-        : row.scope_key.startsWith('plugin:')
-          ? { pluginId: row.scope_key.slice(7) }
-          : {};
-      if ((await this.managedScopeKey(actor, scope)) !== row.scope_key)
-        throw new ORPCError('FORBIDDEN');
+      const scope = await this.managedScope(actor, row.scope_key);
       const messageId = stableId(row.external_bot_id, message.id);
       const accepted = await db.query(
         `INSERT INTO channel_deliveries(connection_id,message_id) VALUES ($1,$2)
@@ -176,14 +202,40 @@ export class ChannelTargets {
       );
       if (!accepted.length) return;
       const inputId = stableId(id, messageId).slice(0, 32);
-      const text = `[${displayName} · ${message.senderId}]\n${message.text}`;
+      const messageText = async (target: NativeChannelTarget) => {
+        const reply = prepareReply
+          ? await prepareReply(db, target, inputId)
+          : '';
+        return `[${displayName} · ${message.senderId}]${reply}\n${message.text}`;
+      };
       if (row.target === 'room') {
         const room = await this.rooms.openDefault(
           actor,
           scope.projectId,
           scope.pluginId,
         );
-        await this.rooms.send(actor, room.id, { id: inputId, text });
+        if (source.roomDelivery === 'bot-thread') {
+          const bot = room.agents.find((agent) => agent.id === room.botAgentId);
+          if (!bot?.enabled)
+            throw new Error('Channel target bot is unavailable');
+          await this.threads.runGroupChat(actor, bot.threadId, {
+            ...bot.settings,
+            id: inputId,
+            isImmediate: true,
+            createdBy: actor,
+            parts: [
+              {
+                type: 'text',
+                text: await messageText({ type: 'room', id: bot.threadId }),
+              },
+            ],
+          });
+          return;
+        }
+        await this.rooms.send(actor, room.id, {
+          id: inputId,
+          text: await messageText({ type: 'room', id: room.id }),
+        });
         return;
       }
       const lookup = (threadId: string) =>
@@ -196,12 +248,7 @@ export class ChannelTargets {
       let thread = row.thread_id ? await lookup(row.thread_id) : null;
       if (!thread) {
         // Deterministic across transaction retries, including a crash after Mastra created its thread.
-        const nextId = stableId(
-          'thread',
-          id,
-          revision,
-          row.thread_id ?? '',
-        ).slice(0, 16);
+        const nextId = nextChannelThreadId(id, revision, row.thread_id);
         thread = await lookup(nextId);
         if (!thread) {
           const settings = scope.projectId
@@ -229,7 +276,12 @@ export class ChannelTargets {
         model: thread.model,
         agentId: thread.agentId,
         reasoningEffort: thread.reasoningEffort,
-        parts: [{ type: 'text', text }],
+        parts: [
+          {
+            type: 'text',
+            text: await messageText({ type: 'thread', id: thread.id }),
+          },
+        ],
         isImmediate: false,
         createdBy: actor,
       });

@@ -1,4 +1,4 @@
-import { Agent, type AgentConfig } from '@mastra/core/agent';
+import { Agent, type AgentConfig, type ToolsInput } from '@mastra/core/agent';
 import { createHash } from 'node:crypto';
 import type { AgentDefinition } from '@aime/shared/agents';
 import { getAgent } from './index.js';
@@ -15,6 +15,8 @@ export type AgentRuntimeOptions = Omit<
 > & {
   instructions?: AgentConfig['instructions'];
   buildTools?: ToolService['buildTools'];
+  /** Tools bound to the parent conversation. Child agents get their own tool configuration. */
+  sessionTools?: () => Promise<ToolsInput>;
   defaultToolConfigs?: ToolDefaultConfigs;
   /** Pin a stored configuration that the runtime has already resolved. */
   versionId?: string;
@@ -54,6 +56,7 @@ function buildAgentInstance(
     buildTools: createTools = (ids, defaults, disabledTools) =>
       buildTools(ids, defaults, { disabledTools }),
     defaultToolConfigs,
+    sessionTools,
     subagentOptions,
     localSubagents,
     resolveSubagent = getAgent,
@@ -135,7 +138,13 @@ function buildAgentInstance(
     description: config.description,
     instructions: runtime.instructions ?? config.instructions,
     agents,
-    tools: () =>
-      createTools(undefined, defaultToolConfigs, config.disabledTools),
+    tools: async () => ({
+      ...(await createTools(
+        undefined,
+        defaultToolConfigs,
+        config.disabledTools,
+      )),
+      ...(await sessionTools?.()),
+    }),
   });
 }

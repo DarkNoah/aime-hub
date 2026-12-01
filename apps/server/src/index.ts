@@ -293,6 +293,7 @@ const chatRunner = createChatRunner(
   async () => (await systemSettings.get()).messageCompressionTokens,
   new NetworkCaptureStore({ secret: env.BETTER_AUTH_SECRET }),
   (ids) => users.skillPublisherNames(ids),
+  (target) => channels.weixin.replies.tools(target),
 );
 const threads = new ThreadService(
   memory,
@@ -315,7 +316,7 @@ const channelDatabase = new DataSource({
   poolSize: 3,
 });
 await channelDatabase.initialize();
-const channels = new ChannelService(
+const channels: ChannelService = new ChannelService(
   channelDatabase,
   mastra,
   groupChats,
@@ -323,6 +324,7 @@ const channels = new ChannelService(
   projects,
   pluginRoomAccess,
   env.BETTER_AUTH_SECRET,
+  database,
 );
 const weixinWorker = new WeixinWorker(channels.weixin);
 const issues = new IssueService(database, projects, threads, groupChats);

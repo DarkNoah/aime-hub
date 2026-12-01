@@ -1,7 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { AgentChannels } from '@mastra/core/channels';
 import type { Mastra } from '@mastra/core/mastra';
-import { createWeixinAdapter, WeixinProtocolClient } from 'chat-adapter-weixin';
+import {
+  createWeixinAdapter,
+  WeixinProtocolClient,
+  type WeixinMessage,
+} from 'chat-adapter-weixin';
 import type { ChannelMessage } from '@aime/shared/channels';
 
 export const weixinOrigin = 'https://ilinkai.weixin.qq.com';
@@ -94,14 +98,8 @@ export type WeixinCredentials = {
   token: string;
   baseUrl: string;
 };
-export async function pollWeixin(
-  mastra: Mastra,
-  credentials: WeixinCredentials,
-  cursor: string,
-  signal: AbortSignal,
-  deliver: (message: ChannelMessage) => Promise<void>,
-) {
-  const client = new WeixinProtocolClient({
+function protocolClient(credentials: WeixinCredentials, signal: AbortSignal) {
+  return new WeixinProtocolClient({
     baseUrl: weixinApiOrigin(credentials.baseUrl),
     token: credentials.token,
     channelVersion: protocolVersion,
@@ -109,9 +107,51 @@ export async function pollWeixin(
       const headers = new Headers(init?.headers);
       for (const [name, value] of Object.entries(appHeaders))
         headers.set(name, value);
-      return fetch(url, { ...init, headers, redirect: 'error' });
+      // v0.1.4 only forwards its own timeout signal for sendMessage.
+      return fetch(url, {
+        ...init,
+        headers,
+        redirect: 'error',
+        signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+      });
     },
   });
+}
+
+export async function sendWeixinText(
+  credentials: WeixinCredentials,
+  recipient: string,
+  contextToken: string,
+  clientId: string,
+  text: string,
+  signal: AbortSignal,
+) {
+  await protocolClient(credentials, signal).sendMessage(
+    {
+      msg: {
+        from_user_id: '',
+        to_user_id: recipient,
+        client_id: clientId,
+        message_type: 2,
+        message_state: 2,
+        context_token: contextToken,
+        item_list: [{ type: 1, text_item: { text } }],
+      },
+    },
+    { timeoutMs: 15_000 },
+  );
+}
+
+export async function pollWeixin(
+  mastra: Mastra,
+  credentials: WeixinCredentials,
+  cursor: string,
+  signal: AbortSignal,
+  deliver: (
+    message: ChannelMessage & { contextToken?: string },
+  ) => Promise<void>,
+) {
+  const client = protocolClient(credentials, signal);
   const batch = await client.getUpdates({
     getUpdatesBuf: cursor,
     signal,
@@ -144,6 +184,8 @@ export async function pollWeixin(
               id: msg.id,
               senderId: msg.author.userId,
               text: msg.text.trim(),
+              contextToken: (msg.raw as WeixinMessage | undefined)
+                ?.context_token,
             });
         },
         onMention: false,

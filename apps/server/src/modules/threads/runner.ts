@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createGroupChatAgent } from '../../mastra/agents/group-chat.js';
 import { botAgent } from '../../mastra/agents/bot-agent.js';
+import type { ChannelReplyTarget } from '../channels/targets.js';
 import {
   groupChatThreadBinding,
   type GroupChatThreadBinding,
@@ -27,6 +28,7 @@ import type {
   AgentExecutionOptions,
   AgentMessageInput,
   MessageList,
+  ToolsInput,
 } from '@mastra/core/agent';
 import type { ChunkType, MastraModelOutput } from '@mastra/core/stream';
 import { RequestContext } from '@mastra/core/request-context';
@@ -132,6 +134,7 @@ export function createChatRunner(
   skillPublisherNames?: (
     userIds: string[],
   ) => Promise<ReadonlyMap<string, string>>,
+  channelReplyTools?: (target: ChannelReplyTarget) => Promise<ToolsInput>,
 ): ChatRunner & { browsers: ThreadBrowsers } {
   const getConfig = async (
     id?: string | null,
@@ -502,6 +505,20 @@ export function createChatRunner(
           Awaited<ReturnType<typeof optionsFor>>
         >();
         const agentOptions: AgentRuntimeOptions = {
+          sessionTools:
+            channelReplyTools &&
+            roomBinding?.role !== 'worker' &&
+            scope.type !== 'system'
+              ? () =>
+                  channelReplyTools({
+                    scopeKey:
+                      typeof thread.metadata?.plugin === 'string'
+                        ? 'plugin:' + thread.metadata.plugin
+                        : thread.resourceId,
+                    type: roomBinding ? 'room' : 'thread',
+                    id: thread.id,
+                  })
+              : undefined,
           localSubagents: () =>
             loadLocalAgents(workspaceRoot, userId, projectId),
           versionId:

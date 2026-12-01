@@ -4,6 +4,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { Mastra } from '@mastra/core/mastra';
 import { InMemoryStore } from '@mastra/core/storage';
+import { RequestContext } from '@mastra/core/request-context';
+import type { ToolExecutionContext } from '@mastra/core/tools';
+import type { ToolsInput } from '@mastra/core/agent';
 import { createDataSource } from '@aime/db';
 import {
   channelSettingsSchema,
@@ -17,6 +20,10 @@ import {
   receiveTelegram,
 } from '../../mastra/channels/telegram.js';
 import { GroupChatService } from '../group-chats/service.js';
+import { createGroupChatRuntime } from '../group-chats/runtime.js';
+import { createGroupChatAgent } from '../../mastra/agents/group-chat.js';
+import { getAgent } from '../../mastra/agents/index.js';
+import { buildAgent } from '../../mastra/agents/factory.js';
 import { ThreadService } from '../threads/service.js';
 import { ProjectService } from '../projects/service.js';
 import { ChannelService } from './service.js';
@@ -161,9 +168,7 @@ test(
     try {
       for (const migration of db.migrations
         .filter((m) =>
-          /GroupChat|ScopedChannels|WeixinChannelPolling/.test(
-            m.constructor.name,
-          ),
+          /GroupChat|ScopedChannels|WeixinChannel/.test(m.constructor.name),
         )
         .sort((a, b) =>
           a.constructor.name
@@ -225,6 +230,7 @@ test(
         },
       },
       'test-only-encryption-secret',
+      db,
     );
     const registrations = telegramApi(t);
     const auth = {
@@ -496,11 +502,20 @@ test(
       },
     );
     await t.test(
-      'Weixin QR binding, scoped Mastra DM delivery, cursor retry and expired sessions',
+      'Weixin private bot-thread and fixed-thread intake, scoped replies, retries and expiry',
       async (wx) => {
+        createGroupChatRuntime(rooms, threads);
+        const botRun = wx.mock.method(threads, 'runGroupChat');
         let status = 'need_verifycode';
         let incomingId = 41;
         let expired = false;
+        let contextToken: string | undefined = 'fixture-reply-context';
+        const sent: {
+          client_id: string;
+          context_token: string;
+          to_user_id: string;
+          item_list: { text_item: { text: string } }[];
+        }[] = [];
         const cursors: string[] = [];
         wx.mock.method(
           globalThis,
@@ -536,6 +551,7 @@ test(
                   message_id: incomingId,
                   from_user_id: 'scanner@im.wechat',
                   message_type: 1,
+                  context_token: contextToken,
                   item_list: [{ type: 1, text_item: { text: 'hello weixin' } }],
                 };
                 return Response.json({
@@ -550,6 +566,21 @@ test(
                     { ...msg, message_id: 101, item_list: [{ type: 2 }] },
                   ],
                 });
+              }
+              case '/ilink/bot/sendmessage': {
+                assert.equal(
+                  new Headers(init.headers).get('authorization'),
+                  'Bearer fixture-bot-token',
+                );
+                const { msg } = JSON.parse(String(init.body));
+                sent.push(msg);
+                assert.equal(msg.message_type, 2);
+                assert.equal(msg.message_state, 2);
+                assert.equal(msg.item_list[0].type, 1);
+                const text = msg.item_list[0].text_item.text;
+                if (text === 'timeout') throw new Error('connection reset');
+                if (text === 'reject') return Response.json({ ret: -2 });
+                return Response.json({ ret: 0 });
               }
               default:
                 throw Error('Unexpected iLink request ' + url.pathname);
@@ -603,10 +634,122 @@ test(
         const events = await rooms.messages('alice', projectRoom.id, {
           limit: 20,
         });
-        assert.deepEqual(
-          events.messages.map((m) => m.text),
-          ['[微信 · scanner@im.wechat]\nhello weixin'],
+        assert.deepEqual(events.messages, []);
+        const bot = projectRoom.agents.find(
+          (a) => a.id === projectRoom.botAgentId,
+        )!;
+        assert.equal(botRun.mock.callCount(), 1);
+        const [botActor, botThreadId, roomMessage] =
+          botRun.mock.calls[0].arguments;
+        assert.equal(botActor, 'alice');
+        assert.equal(botThreadId, bot.threadId);
+        const direct = accepted.at(-1)!;
+        assert.equal(direct.threadId, bot.threadId);
+        assert.match(
+          direct.text,
+          /^\[微信频道 · scanner@im.wechat\]\n回复原发件人请调用 reply_weixin/,
         );
+        assert.ok(direct.text.includes('messageId=' + roomMessage.id));
+        assert.ok(direct.text.includes('仅在聊天室成员需要知晓时'));
+        assert.ok(direct.text.endsWith('微信用户消息：\nhello weixin'));
+        const scopeKey = 'project:' + project.projectId;
+        const room = { type: 'room' as const, id: bot.threadId, scopeKey };
+        const leader = await createGroupChatAgent(
+          'bot',
+          {
+            model: 'test/model',
+            buildTools: async () => ({}),
+            sessionTools: () => provider.replies.tools(room),
+          },
+          {
+            role: 'bot',
+            memberId: bot.id,
+            threadId: bot.threadId,
+            roomId: projectRoom.id,
+            service: rooms,
+            userId: 'alice',
+            memoryPath: '/workspace',
+          },
+          async () => assert.fail(),
+        );
+        const { reply_weixin: roomTool, send_message } =
+          await leader.listTools();
+        assert.ok(send_message);
+        assert.ok(roomTool);
+        const invoke = (
+          tool: ToolsInput[string],
+          messageId: string,
+          text: string,
+          actor = 'alice',
+          signal?: AbortSignal,
+        ) => {
+          const requestContext = new RequestContext();
+          requestContext.set('userId', actor);
+          return (
+            tool as {
+              execute(
+                input: { messageId: string; text: string },
+                ctx: ToolExecutionContext,
+              ): Promise<string>;
+            }
+          ).execute({ messageId, text }, {
+            requestContext,
+            abortSignal: signal,
+          } as ToolExecutionContext);
+        };
+        assert.deepEqual(
+          await provider.replies.tools({ ...room, scopeKey: 'user:alice' }),
+          {},
+        );
+        assert.match(
+          await invoke(roomTool, roomMessage.id, 'hello', 'bob'),
+          /无法回复/,
+        );
+        assert.equal(
+          await invoke(
+            roomTool,
+            roomMessage.id,
+            'hello',
+            'alice',
+            AbortSignal.abort(),
+          ),
+          '用户中止了操作',
+        );
+        await Promise.all([
+          invoke(roomTool, roomMessage.id, 'hello'),
+          invoke(roomTool, roomMessage.id, 'hello'),
+        ]);
+        assert.match(await invoke(roomTool, roomMessage.id, 'hello'), /已发送/);
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].context_token, contextToken);
+        assert.equal(sent[0].to_user_id, 'scanner@im.wechat');
+        assert.equal(sent[0].item_list[0].text_item.text, 'hello');
+        assert.ok(sent[0].client_id);
+        assert.deepEqual(
+          (await rooms.messages('alice', projectRoom.id, { limit: 20 }))
+            .messages,
+          [],
+        );
+        const roomEvents = await db.query(
+          "SELECT id FROM group_chat_events WHERE room_id=$1 AND kind='messages'",
+          [projectRoom.id],
+        );
+        assert.deepEqual(roomEvents, []);
+        const [stored] = await db.query(
+          'SELECT context FROM weixin_channel_replies WHERE message_id=$1',
+          [roomMessage.id],
+        );
+        assert.ok(!stored.context.includes(contextToken!));
+        assert.match(
+          await invoke(roomTool, roomMessage.id, 'timeout'),
+          /未确认/,
+        );
+        assert.match(
+          await invoke(roomTool, roomMessage.id, 'timeout'),
+          /未确认/,
+        );
+        assert.equal(sent.length, 2);
+        assert.match(await invoke(roomTool, roomMessage.id, 'reject'), /拒绝/);
         await service.targets.setTarget('alice', project, saved.id, {
           type: 'thread',
         });
@@ -620,10 +763,45 @@ test(
         await poll();
         assert.deepEqual(cursors, ['', '41', '41']);
         assert.equal(accepted.length, before + 1);
-        assert.equal(
-          accepted.at(-1)?.text,
-          '[微信 · scanner@im.wechat]\nhello weixin',
+        const fixed = accepted.at(-1)!;
+        const match = /reply_weixin，传入 messageId=([\w-]+)/.exec(fixed.text);
+        assert.ok(match);
+        assert.ok(fixed.text.endsWith('微信用户消息：\nhello weixin'));
+        assert.ok(!fixed.text.includes('send_message'));
+        const thread = {
+          type: 'thread' as const,
+          id: fixed.threadId,
+          scopeKey,
+        };
+        const agent = buildAgent(getAgent('default')!, {
+          model: 'test/model',
+          buildTools: async () => ({}),
+          sessionTools: () => provider.replies.tools(thread),
+        });
+        const { reply_weixin: threadTool } = await agent.listTools();
+        assert.deepEqual(
+          await provider.replies.tools({ ...thread, id: 'some-other-thread' }),
+          {},
         );
+        assert.match(
+          await invoke(roomTool, roomMessage.id, 'after target change'),
+          /无法回复/,
+        );
+        assert.match(
+          await invoke(threadTool, roomMessage.id, 'wrong message'),
+          /无法回复/,
+        );
+        assert.match(
+          await invoke(threadTool, match[1], 'thread reply'),
+          /已发送/,
+        );
+        assert.equal(sent.at(-1)?.item_list[0].text_item.text, 'thread reply');
+        incomingId++;
+        contextToken = undefined;
+        await forceDue();
+        await poll();
+        assert.match(accepted.at(-1)!.text, /缺少微信回复凭据/);
+        assert.ok(!accepted.at(-1)!.text.includes('messageId='));
         assert.equal(
           (await service.targets.getTarget('alice', project, saved.id)).type,
           'thread',
@@ -632,6 +810,10 @@ test(
         expired = true;
         await poll();
         assert.equal((await provider.get('alice', project))?.needsLogin, true);
+        assert.match(
+          await invoke(threadTool, match[1], 'after expiry'),
+          /无法回复/,
+        );
         assert.deepEqual(
           await service.targets.setTarget('alice', project, saved.id, {
             type: 'room',

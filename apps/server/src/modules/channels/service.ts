@@ -58,11 +58,16 @@ export class ChannelService {
     rooms: Pick<GroupChatService, 'openDefault' | 'send'>,
     threads: Pick<
       ThreadService,
-      'channelThreadOptions' | 'channelThread' | 'createThread' | 'run'
+      | 'channelThreadOptions'
+      | 'channelThread'
+      | 'createThread'
+      | 'run'
+      | 'runGroupChat'
     >,
     projects: Pick<ProjectService, 'assertMember' | 'preferences'>,
     plugins: Pick<PluginRoomAccess, 'assertAccess' | 'isAdmin'>,
     secret: string,
+    runtimeDb: DataSource = db,
   ) {
     this.targets = new ChannelTargets(db, rooms, threads, projects, plugins);
     this.secrets = new SecretBox(secret, 'channel-connections-v1');
@@ -71,6 +76,7 @@ export class ChannelService {
       this.targets,
       new SecretBox(secret, 'weixin-channel-v1'),
       mastra,
+      runtimeDb,
     );
   }
 
