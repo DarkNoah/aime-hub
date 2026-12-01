@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { ORPCError } from '@orpc/server';
 import type { DataSource } from 'typeorm';
 import type { Mastra } from '@mastra/core/mastra';
@@ -7,22 +7,24 @@ import type {
   TelegramConnection,
   TelegramSettings,
 } from '@aime/shared/channels';
-import { chatSettingsSchema } from '@aime/shared/threads';
 import { SecretBox } from '../../lib/secret-box.js';
 import {
   receiveTelegram,
   registerTelegramWebhook,
   verifyTelegramToken,
   telegramWebhookPath,
-  type ChannelMessage,
 } from '../../mastra/channels/telegram.js';
-import { groupChatResourceId } from '../group-chats/metadata.js';
+import {
+  ChannelTargets,
+  readChannelTarget,
+  type StoredTarget,
+} from './targets.js';
 import type { GroupChatService } from '../group-chats/service.js';
 import type { PluginRoomAccess } from '../group-chats/plugin-access.js';
 import type { ProjectService } from '../projects/service.js';
 import type { ThreadService } from '../threads/service.js';
 
-type ConnectionRow = {
+type ConnectionRow = StoredTarget & {
   id: string;
   scope_key: string;
   actor_id: string;
@@ -30,8 +32,6 @@ type ConnectionRow = {
   credential: string;
   sender_ids: string[];
   enabled: boolean;
-  target: 'room' | 'thread';
-  thread_id: string | null;
   revision: string;
 };
 
@@ -41,53 +41,32 @@ function view(row: ConnectionRow): TelegramConnection {
     id: row.id,
     enabled: row.enabled,
     senderIds: row.sender_ids,
-    target:
-      row.target === 'room'
-        ? { type: 'room' }
-        : { type: 'thread', threadId: row.thread_id ?? undefined },
+    target: readChannelTarget(row),
     webhookPath: telegramWebhookPath(row.id),
   };
 }
 
-function stableId(...parts: string[]) {
-  return createHash('sha256').update(JSON.stringify(parts)).digest('base64url');
-}
-
 export class ChannelService {
   private readonly secrets: SecretBox;
+  readonly targets: ChannelTargets;
   constructor(
     private db: DataSource,
     private mastra: Mastra,
-    private rooms: Pick<GroupChatService, 'openDefault' | 'send'>,
-    private threads: Pick<
+    rooms: Pick<GroupChatService, 'openDefault' | 'send'>,
+    threads: Pick<
       ThreadService,
       'channelThreadOptions' | 'channelThread' | 'createThread' | 'run'
     >,
-    private projects: Pick<ProjectService, 'assertMember' | 'preferences'>,
-    private plugins: Pick<PluginRoomAccess, 'assertAccess' | 'isAdmin'>,
+    projects: Pick<ProjectService, 'assertMember' | 'preferences'>,
+    plugins: Pick<PluginRoomAccess, 'assertAccess' | 'isAdmin'>,
     secret: string,
   ) {
+    this.targets = new ChannelTargets(db, rooms, threads, projects, plugins);
     this.secrets = new SecretBox(secret, 'channel-connections-v1');
   }
 
-  private async manage(userId: string, scope: ChannelScope) {
-    if (scope.projectId) {
-      const { role } = await this.projects.assertMember(
-        userId,
-        scope.projectId,
-      );
-      if (role === 'member') throw new ORPCError('FORBIDDEN');
-    }
-    if (scope.pluginId) {
-      await this.plugins.assertAccess(scope.pluginId, userId);
-      if (!(await this.plugins.isAdmin(userId)))
-        throw new ORPCError('FORBIDDEN');
-    }
-    return groupChatResourceId(userId, scope.projectId, scope.pluginId);
-  }
-
   async get(userId: string, scope: ChannelScope) {
-    const key = await this.manage(userId, scope);
+    const key = await this.targets.managedScopeKey(userId, scope);
     const [row]: ConnectionRow[] = await this.db.query(
       `SELECT * FROM channel_connections WHERE ${scopedTelegram}`,
       [key],
@@ -95,27 +74,8 @@ export class ChannelService {
     return row ? view(row) : null;
   }
 
-  async threadOptions(userId: string, scope: ChannelScope) {
-    await this.manage(userId, scope);
-    return this.threads.channelThreadOptions(
-      userId,
-      scope.projectId,
-      scope.pluginId,
-    );
-  }
-
   async save(userId: string, scope: ChannelScope, data: TelegramSettings) {
-    const key = await this.manage(userId, scope);
-    const threadId =
-      data.target.type === 'thread' ? data.target.threadId : undefined;
-    const selected = threadId
-      ? await this.threads.channelThread(
-          userId,
-          threadId,
-          scope.projectId,
-          scope.pluginId,
-        )
-      : undefined;
+    const key = await this.targets.managedScopeKey(userId, scope);
     if (data.botToken) {
       try {
         await verifyTelegramToken(data.botToken);
@@ -133,9 +93,12 @@ export class ChannelService {
           `SELECT * FROM channel_connections WHERE ${scopedTelegram} FOR UPDATE`,
           [key],
         );
-        // An archived/deleted binding can still be edited or paused. Delivery replaces it on demand.
-        if (selected === null && old?.thread_id !== threadId)
-          throw new ORPCError('BAD_REQUEST');
+        const threadId = await this.targets.resolveThreadBinding(
+          userId,
+          scope,
+          data.target,
+          old,
+        );
         const id = old?.id ?? randomUUID();
         const token =
           data.botToken ?? (old && this.secrets.open(old.credential, id));
@@ -155,12 +118,7 @@ export class ChannelService {
             [...new Set(data.senderIds)],
             data.enabled,
             data.target.type,
-            threadId ??
-              (data.target.type === 'thread' &&
-              old?.target === 'thread' &&
-              (!scope.pluginId || old.actor_id === userId)
-                ? old.thread_id
-                : null),
+            threadId,
             randomUUID(),
           ],
         );
@@ -179,7 +137,7 @@ export class ChannelService {
   }
 
   async register(userId: string, scope: ChannelScope, origin: string) {
-    const key = await this.manage(userId, scope);
+    const key = await this.targets.managedScopeKey(userId, scope);
     if (!origin.startsWith('https://')) throw new ORPCError('BAD_REQUEST');
     return this.db.transaction(async (db) => {
       const [row]: ConnectionRow[] = await db.query(
@@ -200,7 +158,7 @@ export class ChannelService {
   }
 
   async remove(userId: string, scope: ChannelScope) {
-    const key = await this.manage(userId, scope);
+    const key = await this.targets.managedScopeKey(userId, scope);
     await this.db.query(
       `DELETE FROM channel_connections WHERE ${scopedTelegram}`,
       [key],
@@ -222,96 +180,16 @@ export class ChannelService {
         senderIds: row.sender_ids,
       },
       request,
-      (msg) => this.deliver(row, msg),
+      (message) =>
+        this.targets.deliver(
+          {
+            id,
+            revision: row.revision,
+            provider: 'telegram',
+            displayName: 'Telegram',
+          },
+          message,
+        ),
     );
-  }
-
-  private async deliver(connection: ConnectionRow, message: ChannelMessage) {
-    const { id, revision } = connection;
-    await this.db.transaction(async (db) => {
-      const [row]: ConnectionRow[] = await db.query(
-        'SELECT * FROM channel_connections WHERE id=$1 AND enabled AND revision=$2 FOR UPDATE',
-        [id, revision],
-      );
-      if (!row || !row.sender_ids.includes(message.senderId)) return;
-      const actor = row.actor_id;
-      const [active] = await db.query(
-        'SELECT id FROM users WHERE id=$1 AND NOT COALESCE(banned,false)',
-        [actor],
-      );
-      if (!active) return;
-      const scope: ChannelScope = row.scope_key.startsWith('project:')
-        ? { projectId: row.scope_key.slice(8) }
-        : row.scope_key.startsWith('plugin:')
-          ? { pluginId: row.scope_key.slice(7) }
-          : {};
-      if ((await this.manage(actor, scope)) !== row.scope_key)
-        throw new ORPCError('FORBIDDEN');
-      const messageId = stableId(row.external_bot_id, message.id);
-      const accepted = await db.query(
-        `INSERT INTO channel_deliveries(connection_id,message_id) VALUES ($1,$2)
-        ON CONFLICT DO NOTHING RETURNING message_id`,
-        [id, messageId],
-      );
-      if (!accepted.length) return;
-      const inputId = stableId(id, messageId).slice(0, 32);
-      const text = `[Telegram · ${message.senderId}]\n${message.text}`;
-      if (row.target === 'room') {
-        const room = await this.rooms.openDefault(
-          actor,
-          scope.projectId,
-          scope.pluginId,
-        );
-        await this.rooms.send(actor, room.id, { id: inputId, text });
-        return;
-      }
-      const lookup = (threadId: string) =>
-        this.threads.channelThread(
-          actor,
-          threadId,
-          scope.projectId,
-          scope.pluginId,
-        );
-      let thread = row.thread_id ? await lookup(row.thread_id) : null;
-      if (!thread) {
-        // Deterministic across transaction retries, including a crash after Mastra created its thread.
-        const nextId = stableId(
-          'thread',
-          id,
-          revision,
-          row.thread_id ?? '',
-        ).slice(0, 16);
-        thread = await lookup(nextId);
-        if (!thread) {
-          const settings = scope.projectId
-            ? await this.projects.preferences(actor, scope.projectId)
-            : chatSettingsSchema.parse({});
-          thread = await this.threads.createThread(
-            actor,
-            {
-              ...settings,
-              title: 'Telegram',
-              projectId: scope.projectId,
-              plugin: scope.pluginId,
-              usePluginWorkspace: !!scope.pluginId,
-            },
-            nextId,
-          );
-        }
-        await db.query(
-          'UPDATE channel_connections SET thread_id=$2 WHERE id=$1',
-          [id, thread.id],
-        );
-      }
-      await this.threads.run(actor, thread.id, {
-        id: inputId,
-        model: thread.model,
-        agentId: thread.agentId,
-        reasoningEffort: thread.reasoningEffort,
-        parts: [{ type: 'text', text }],
-        isImmediate: false,
-        createdBy: actor,
-      });
-    });
   }
 }

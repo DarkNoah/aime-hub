@@ -2,8 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { AgentChannels, type ChannelHandler } from '@mastra/core/channels';
 import type { Mastra } from '@mastra/core/mastra';
 import { createTelegramAdapter } from '@chat-adapter/telegram';
-
-export type ChannelMessage = { id: string; text: string; senderId: string };
+import type { ChannelMessage } from '@aime/shared/channels';
 
 export function telegramWebhookPath(id: string) {
   return `/api/channels/telegram/${id}/webhook`;

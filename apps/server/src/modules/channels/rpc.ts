@@ -8,7 +8,22 @@ export function channelRouter(service?: ChannelService) {
       required(service).get(context.userId, input.scope),
     ),
     threads: p.threads.handler(({ context, input }) =>
-      required(service).threadOptions(context.userId, input.scope),
+      required(service).targets.threadOptions(context.userId, input.scope),
+    ),
+    getTarget: p.getTarget.handler(({ context, input }) =>
+      required(service).targets.getTarget(
+        context.userId,
+        input.scope,
+        input.connectionId,
+      ),
+    ),
+    setTarget: p.setTarget.handler(({ context, input }) =>
+      required(service).targets.setTarget(
+        context.userId,
+        input.scope,
+        input.connectionId,
+        input.target,
+      ),
     ),
     saveTelegram: p.saveTelegram.handler(({ context, input }) =>
       required(service).save(context.userId, input.scope, input.data),

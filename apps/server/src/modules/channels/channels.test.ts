@@ -1,18 +1,20 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { Mastra } from '@mastra/core/mastra';
 import { InMemoryStore } from '@mastra/core/storage';
 import { createDataSource } from '@aime/db';
 import {
+  channelSettingsSchema,
   telegramSettingsSchema,
   type ChannelScope,
+  type ChannelMessage,
+  type ChannelTarget,
 } from '@aime/shared/channels';
 import {
   registerTelegramWebhook,
   receiveTelegram,
-  type ChannelMessage,
 } from '../../mastra/channels/telegram.js';
 import { GroupChatService } from '../group-chats/service.js';
 import { ThreadService } from '../threads/service.js';
@@ -315,8 +317,11 @@ test(
       1,
     );
     assert.equal((await send(extension.webhookPath)).status, 200);
-    assert.equal((await service.threadOptions('alice', {})).length, 0);
-    assert.equal((await service.threadOptions('alice', plugin)).length, 1);
+    assert.equal((await service.targets.threadOptions('alice', {})).length, 0);
+    assert.equal(
+      (await service.targets.threadOptions('alice', plugin)).length,
+      1,
+    );
 
     const responses = await Promise.all([
       send(team.webhookPath, 2),
@@ -327,7 +332,7 @@ test(
       responses.map((r) => r.status),
       [200, 200, 200],
     );
-    const [bound] = await service.threadOptions('alice', project);
+    const [bound] = await service.targets.threadOptions('alice', project);
     assert.ok(bound);
     assert.deepEqual(
       accepted.slice(1).map((v) => v.threadId),
@@ -369,5 +374,122 @@ test(
     assert.equal(accepted.length, count);
     await service.remove('alice', {});
     assert.equal((await send(personal.webhookPath, 7)).status, 404);
+
+    await t.test(
+      'the same target API and dispatcher work for a second provider',
+      async () => {
+        const connectionId = randomUUID();
+        const revision = randomUUID();
+        const source = {
+          id: connectionId,
+          revision,
+          provider: 'fixture',
+          displayName: 'Test channel',
+        };
+        const senderId = 'fixture-user';
+        const defaults = channelSettingsSchema.parse({ enabled: true });
+        assert.deepEqual(defaults.target, { type: 'room' });
+        await db.query(
+          `INSERT INTO channel_connections
+         (id, scope_key, provider, actor_id, external_bot_id, credential, sender_ids, enabled, target, revision)
+         VALUES ($1,'user:alice',$2,'alice','fixture-bot','test',$3,true,$4,$5)`,
+          [
+            connectionId,
+            source.provider,
+            [senderId],
+            defaults.target.type,
+            revision,
+          ],
+        );
+        await service.targets.deliver(source, {
+          id: 'first',
+          text: 'hello room',
+          senderId,
+        });
+        const history = await rooms.messages('alice', room.id, { limit: 20 });
+        assert.ok(
+          history.messages.some(
+            (m) => m.text === '[Test channel · fixture-user]\nhello room',
+          ),
+        );
+
+        const targetRequest = (
+          userId: string,
+          scope: ChannelScope,
+          target?: ChannelTarget,
+        ) =>
+          app.request(
+            '/api/rpc/channels/' + (target ? 'setTarget' : 'getTarget'),
+            {
+              method: 'POST',
+              headers: {
+                'content-type': 'application/json',
+                origin: 'https://example.test',
+                'x-test-user': userId,
+              },
+              body: JSON.stringify({ json: { scope, connectionId, target } }),
+            },
+          );
+        assert.equal((await targetRequest('bob', {})).status, 404);
+        const initialTarget = await targetRequest('alice', {});
+        assert.deepEqual((await initialTarget.json()).json, defaults.target);
+        assert.equal(
+          (await targetRequest('bob', {}, { type: 'thread' })).status,
+          404,
+        );
+        assert.equal(
+          (await targetRequest('bob', project, { type: 'thread' })).status,
+          403,
+        );
+        assert.equal(
+          (await targetRequest('alice', project, { type: 'thread' })).status,
+          404,
+        );
+        assert.equal(
+          (
+            await targetRequest(
+              'alice',
+              {},
+              { type: 'thread', threadId: bound.id },
+            )
+          ).status,
+          403,
+        );
+        const changed = await targetRequest('alice', {}, { type: 'thread' });
+        assert.equal(changed.status, 200);
+        assert.deepEqual((await changed.json()).json, { type: 'thread' });
+        const [updated] = await db.query(
+          'SELECT revision, credential, sender_ids FROM channel_connections WHERE id=$1',
+          [connectionId],
+        );
+        assert.equal(updated.credential, 'test');
+        assert.deepEqual(updated.sender_ids, [senderId]);
+        const message = { id: 'second', senderId, text: 'hello thread' };
+        const before = accepted.length;
+        await service.targets.deliver(source, message);
+        await service.targets.deliver(
+          { ...source, revision: updated.revision, provider: 'telegram' },
+          message,
+        );
+        assert.equal(accepted.length, before);
+        const current = { ...source, revision: updated.revision };
+        await Promise.all([
+          service.targets.deliver(current, message),
+          service.targets.deliver(current, message),
+        ]);
+        const [created] = await service.targets.threadOptions('alice', {});
+        assert.equal(created.title, 'Test channel');
+        assert.deepEqual(accepted.slice(before), [
+          {
+            threadId: created.id,
+            text: '[Test channel · fixture-user]\nhello thread',
+          },
+        ]);
+        assert.deepEqual(
+          (await (await targetRequest('alice', {})).json()).json,
+          { type: 'thread', threadId: created.id },
+        );
+      },
+    );
   },
 );

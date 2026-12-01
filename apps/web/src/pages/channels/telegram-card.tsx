@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { MessageSquare, MessagesSquare, Send, Settings2 } from 'lucide-react';
+import { Send, Settings2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelScope, TelegramConnection } from '@aime/shared/channels';
 import { Badge } from '@/components/ui/badge';
+import { ChannelTargetSummary } from '@/components/channels/target-summary';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -46,8 +47,6 @@ export function TelegramCard({ projectId, pluginId }: ChannelScope) {
     return () => controller.abort();
   }, [projectId, pluginId, attempt]);
 
-  const thread = connection?.target.type === 'thread';
-  const TargetIcon = thread ? MessageSquare : MessagesSquare;
   const status =
     connection === undefined
       ? 'chat.loading'
@@ -98,15 +97,7 @@ export function TelegramCard({ projectId, pluginId }: ChannelScope) {
           </div>
         ) : (
           <>
-            {connection && (
-              <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                <TargetIcon aria-hidden className="size-3.5 shrink-0" />
-                <span>
-                  <span className="sr-only">{t('channels.target')} </span>
-                  {t(thread ? 'channels.thread' : 'channels.room')}
-                </span>
-              </div>
-            )}
+            {connection && <ChannelTargetSummary target={connection.target} />}
             <Dialog open={open} onOpenChange={setOpen}>
               <DialogTrigger asChild>
                 <Button

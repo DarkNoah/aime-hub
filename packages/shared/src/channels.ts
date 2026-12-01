@@ -12,8 +12,29 @@ export const channelTargetSchema = z.discriminatedUnion('type', [
   }),
 ]);
 
-export const telegramSettingsSchema = z.object({
+export type ChannelTarget = z.infer<typeof channelTargetSchema>;
+export const defaultChannelTarget = {
+  type: 'room',
+} as const satisfies ChannelTarget;
+
+export function sameChannelTarget(first: ChannelTarget, second: ChannelTarget) {
+  return first.type === 'room'
+    ? second.type === 'room'
+    : second.type === 'thread' && first.threadId === second.threadId;
+}
+
+export const channelSettingsSchema = z.object({
   enabled: z.boolean(),
+  target: channelTargetSchema.default(defaultChannelTarget),
+});
+export type ChannelSettings = z.infer<typeof channelSettingsSchema>;
+export type ChannelConnection<
+  Settings extends ChannelSettings = ChannelSettings,
+> = Settings & { id: string };
+
+export type ChannelMessage = { id: string; text: string; senderId: string };
+
+export const telegramSettingsSchema = channelSettingsSchema.extend({
   botToken: z
     .string()
     .trim()
@@ -29,10 +50,10 @@ export const telegramSettingsSchema = z.object({
     )
     .min(1)
     .max(100),
-  target: channelTargetSchema.default({ type: 'room' }),
 });
 export type TelegramSettings = z.infer<typeof telegramSettingsSchema>;
-export type TelegramConnection = Omit<TelegramSettings, 'botToken'> & {
-  id: string;
+export type TelegramConnection = ChannelConnection<
+  Omit<TelegramSettings, 'botToken'>
+> & {
   webhookPath: string;
 };
