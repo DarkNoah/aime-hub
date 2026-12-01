@@ -1,6 +1,22 @@
 export const en = {
   'channels.tokenError':
     'Could not verify this bot token. Check the token and server connectivity to Telegram.',
+  'channels.weixinName': 'Weixin',
+  'channels.weixinDescription':
+    'Receive text messages sent to the bot by the linked Weixin user.',
+  'channels.weixinHint':
+    'Scan with your own Weixin account to link the bot, then choose where messages go.',
+  'channels.weixinEnable': 'Enable Weixin channel',
+  'channels.weixinScan': 'Scan the QR code with Weixin.',
+  'channels.weixinBind': 'Link with Weixin',
+  'channels.weixinReconnect': 'Reconnect Weixin',
+  'channels.weixinScanned': 'QR code scanned. Confirm in Weixin.',
+  'channels.weixinExpired': 'The binding has expired. Scan a new code.',
+  'channels.weixinPin': 'Code shown in Weixin',
+  'channels.weixinConfirm': 'Confirm',
+  'channels.weixinLoginFailed':
+    'Weixin binding failed. Scan a new code to retry.',
+  'channels.weixinAccount': 'Bot account · {{account}}',
   'channels.heading': 'Message channels',
   'channels.personalDescription':
     'Manage the message channels connected to your personal workspace.',

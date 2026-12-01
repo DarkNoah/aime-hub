@@ -149,6 +149,9 @@ importers:
       better-auth:
         specifier: 1.7.6
         version: 1.7.6(@opentelemetry/api@1.9.1)(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      chat-adapter-weixin:
+        specifier: 0.1.4
+        version: 0.1.4(ai@6.0.296(zod@4.6.5))(chat@4.45.0(ai@6.0.296(zod@4.6.5))(zod@4.6.5))(zod@4.6.5)
       dayjs:
         specifier: ^1.11.23
         version: 1.11.23
@@ -387,6 +390,9 @@ importers:
       pdfjs-dist:
         specifier: 6.3.289
         version: 6.3.289
+      qrcode.react:
+        specifier: 4.2.0
+        version: 4.2.0(react@19.3.0)
       radix-ui:
         specifier: ^1.6.7
         version: 1.6.7(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -4614,6 +4620,13 @@ packages:
   chardet@2.2.0:
     resolution: {integrity: sha512-rddelWYNPRrXq6PtNEN2S3f6t9ILzvqaN5pVgi4kqt9jHQaXIial9PznB5iSPVlQSLNaaH22ItWz3EJtQ10+OA==}
 
+  chat-adapter-weixin@0.1.4:
+    resolution: {integrity: sha512-1MeoYuku+cB0rsoiGl0y/1sZ60IbiqbPTv13aSpPVBwV0b01YGOnBwFW1Yd+lfcHACQUIL/C/gopVJariGZUuA==}
+    engines: {node: '>=22'}
+    hasBin: true
+    peerDependencies:
+      chat: ^4.31.0
+
   chat@4.41.1:
     resolution: {integrity: sha512-+/LDcLoYLihf/9Kp5ymj2ylvm6q5vySQTMn0ZoeU0UWDfNVmCNc6OiADW8hwnejOLfevUs8lEpgotG9rmIxZvg==}
     engines: {node: '>=20'}
@@ -7304,6 +7317,15 @@ packages:
       puppeteer-extra:
         optional: true
 
+  qrcode-terminal@0.12.0:
+    resolution: {integrity: sha512-EXtzRZmC+YGmGlDFbXKxQiMZNwCLEO6BANKXG4iCtSIM0yqc/pappSx3RIKr4r0uh5JsBckOXeKrB3Iz7mdQpQ==}
+    hasBin: true
+
+  qrcode.react@4.2.0:
+    resolution: {integrity: sha512-QpgqWi8rD9DsS9EP3z7BT+5lY5SFhsqGjpgW5DY/i3mK4M9DTBNz3ErMi8BWYEfI3L0d8GIbGmcdFAS1uIRGjA==}
+    peerDependencies:
+      react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
+
   qs@6.16.0:
     resolution: {integrity: sha512-h6fhOIaRrID2CbEY2fqs+7t+UXZo+MLAnU5gRIq85uFtdiUPCdsApMlHhXogKVM4HM2DVbIjGNTTYH2OcmP1vA==}
     engines: {node: '>=0.6'}
@@ -7769,6 +7791,10 @@ packages:
   signal-exit@4.1.0:
     resolution: {integrity: sha512-bzyZ1e88w9O1iNJbKnOlvYTrWPDl46O1bG0D3XInv+9tkPrxrN8jUUTiFlDkkmKWgn1M6CfIA13SuGqOa9Korw==}
     engines: {node: '>=14'}
+
+  silk-wasm@3.7.1:
+    resolution: {integrity: sha512-mXPwLRtZxrYV3TZx41jMAeKc80wvmyrcXIcs8HctFxK15Ahz2OJQENYhNgEPeCEOdI6Mbx1NxQsqxzwc3DKerw==}
+    engines: {node: '>=16.11.0'}
 
   slugify@1.6.6:
     resolution: {integrity: sha512-h+z7HKHYXj6wJU+AnS/+IH8Uh9fdcX1Lrhg1/VMdf9PwoBQXFcXiAdsy2tSK0P6gKwJLXp02r90ahUCqHk9rrw==}
@@ -12902,6 +12928,19 @@ snapshots:
 
   chardet@2.2.0: {}
 
+  chat-adapter-weixin@0.1.4(ai@6.0.296(zod@4.6.5))(chat@4.45.0(ai@6.0.296(zod@4.6.5))(zod@4.6.5))(zod@4.6.5):
+    dependencies:
+      '@chat-adapter/shared': 4.45.0(ai@6.0.296(zod@4.6.5))(zod@4.6.5)
+      chat: 4.45.0(ai@6.0.296(zod@4.6.5))(zod@4.6.5)
+      qrcode-terminal: 0.12.0
+    optionalDependencies:
+      silk-wasm: 3.7.1
+    transitivePeerDependencies:
+      - ai
+      - supports-color
+      - workflow
+      - zod
+
   chat@4.41.1(ai@6.0.296(zod@4.6.5))(zod@4.6.5):
     dependencies:
       '@workflow/serde': 4.1.0-beta.2
@@ -16016,6 +16055,12 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  qrcode-terminal@0.12.0: {}
+
+  qrcode.react@4.2.0(react@19.3.0):
+    dependencies:
+      react: 19.3.0
+
   qs@6.16.0:
     dependencies:
       es-define-property: 1.0.1
@@ -16630,6 +16675,9 @@ snapshots:
       side-channel-weakmap: 1.0.2
 
   signal-exit@4.1.0: {}
+
+  silk-wasm@3.7.1:
+    optional: true
 
   slugify@1.6.6: {}
 

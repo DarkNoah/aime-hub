@@ -24,6 +24,8 @@ import type { PluginRoomAccess } from '../group-chats/plugin-access.js';
 import type { ProjectService } from '../projects/service.js';
 import type { ThreadService } from '../threads/service.js';
 
+import { WeixinChannels } from './weixin.js';
+
 type ConnectionRow = StoredTarget & {
   id: string;
   scope_key: string;
@@ -49,6 +51,7 @@ function view(row: ConnectionRow): TelegramConnection {
 export class ChannelService {
   private readonly secrets: SecretBox;
   readonly targets: ChannelTargets;
+  readonly weixin: WeixinChannels;
   constructor(
     private db: DataSource,
     private mastra: Mastra,
@@ -63,6 +66,12 @@ export class ChannelService {
   ) {
     this.targets = new ChannelTargets(db, rooms, threads, projects, plugins);
     this.secrets = new SecretBox(secret, 'channel-connections-v1');
+    this.weixin = new WeixinChannels(
+      db,
+      this.targets,
+      new SecretBox(secret, 'weixin-channel-v1'),
+      mastra,
+    );
   }
 
   async get(userId: string, scope: ChannelScope) {

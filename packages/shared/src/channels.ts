@@ -57,3 +57,16 @@ export type TelegramConnection = ChannelConnection<
 > & {
   webhookPath: string;
 };
+
+export const weixinSettingsSchema = channelSettingsSchema.extend({
+  binding: z.string().max(16_384).optional(),
+});
+export type WeixinSettings = z.infer<typeof weixinSettingsSchema>;
+export type WeixinConnection = ChannelConnection & {
+  accountId: string;
+  needsLogin: boolean;
+};
+export type WeixinLoginStatus =
+  | { status: 'waiting' | 'scanned' | 'pin'; ticket: string }
+  | { status: 'expired' }
+  | { status: 'confirmed'; accountId: string; binding: string };

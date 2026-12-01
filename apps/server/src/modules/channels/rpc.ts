@@ -25,6 +25,26 @@ export function channelRouter(service?: ChannelService) {
         input.target,
       ),
     ),
+    getWeixin: p.getWeixin.handler(({ context, input }) =>
+      required(service).weixin.get(context.userId, input.scope),
+    ),
+    startWeixinLogin: p.startWeixinLogin.handler(({ context, input }) =>
+      required(service).weixin.startLogin(context.userId, input.scope),
+    ),
+    checkWeixinLogin: p.checkWeixinLogin.handler(({ context, input }) =>
+      required(service).weixin.checkLogin(
+        context.userId,
+        input.scope,
+        input.ticket,
+        input.pin,
+      ),
+    ),
+    saveWeixin: p.saveWeixin.handler(({ context, input }) =>
+      required(service).weixin.save(context.userId, input.scope, input.data),
+    ),
+    removeWeixin: p.removeWeixin.handler(({ context, input }) =>
+      required(service).weixin.remove(context.userId, input.scope),
+    ),
     saveTelegram: p.saveTelegram.handler(({ context, input }) =>
       required(service).save(context.userId, input.scope, input.data),
     ),

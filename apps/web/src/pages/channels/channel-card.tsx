@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
-import { Send, Settings2 } from 'lucide-react';
+import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { Settings2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { ChannelScope, TelegramConnection } from '@aime/shared/channels';
+import type { ChannelScope, ChannelConnection } from '@aime/shared/channels';
 import { Badge } from '@/components/ui/badge';
 import { ChannelTargetSummary } from '@/components/channels/target-summary';
 import { Button } from '@/components/ui/button';
@@ -19,20 +19,48 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { api, apiErrorCode } from '@/lib/rpc';
-import { TelegramForm } from './telegram-form';
+import { apiErrorCode } from '@/lib/rpc';
 
-export function TelegramCard({ projectId, pluginId }: ChannelScope) {
+export type ChannelFormProps<C extends ChannelConnection> = {
+  scope: ChannelScope;
+  saved: C | null;
+  onSave: (connection: C) => void;
+  onRemove: () => void;
+  pending: boolean;
+  setPending: (value: boolean) => void;
+};
+
+export function ChannelCard<C extends ChannelConnection>({
+  scope: { projectId, pluginId },
+  name,
+  description,
+  dialogDescription,
+  icon,
+  load,
+  Form,
+  needsLogin,
+}: {
+  scope: ChannelScope;
+  name: string;
+  description: string;
+  dialogDescription: string;
+  icon: ReactNode;
+  load: (
+    input: { scope: ChannelScope },
+    options: { signal: AbortSignal },
+  ) => Promise<C | null>;
+  Form: ComponentType<ChannelFormProps<C>>;
+  needsLogin?: (connection: C) => boolean;
+}) {
   const { t } = useTranslation();
-  const [connection, setConnection] = useState<TelegramConnection | null>();
+  const [connection, setConnection] = useState<C | null>();
   const [error, setError] = useState<'errors.generic' | 'errors.forbidden'>();
   const [attempt, setAttempt] = useState(0);
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    void api.channels
-      .get({ scope: { projectId, pluginId } }, { signal: controller.signal })
+    void load({ scope: { projectId, pluginId } }, { signal: controller.signal })
       .then((result) => {
         if (!controller.signal.aborted) setConnection(result);
       })
@@ -45,36 +73,35 @@ export function TelegramCard({ projectId, pluginId }: ChannelScope) {
           );
       });
     return () => controller.abort();
-  }, [projectId, pluginId, attempt]);
+  }, [projectId, pluginId, attempt, load]);
 
   const status =
     connection === undefined
       ? 'chat.loading'
       : !connection
         ? 'channels.unconfigured'
-        : connection.enabled
-          ? 'channels.enabled'
-          : 'channels.disabled';
-  const configure = t('channels.configure', { name: 'Telegram' });
+        : needsLogin?.(connection)
+          ? 'channels.weixinReconnect'
+          : connection.enabled
+            ? 'channels.enabled'
+            : 'channels.disabled';
+  const configure = t('channels.configure', { name });
   return (
     <Card className="min-w-0 gap-5 py-5">
       <CardContent className="space-y-4 px-5">
         <div className="flex items-center justify-between gap-3">
-          <span
-            aria-hidden
-            className="flex size-10 items-center justify-center rounded-xl bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300"
-          >
-            <Send className="size-5" />
-          </span>
+          {icon}
           {!error && (
-            <Badge variant={connection?.enabled ? 'default' : 'outline'}>
+            <Badge
+              variant={status === 'channels.enabled' ? 'default' : 'outline'}
+            >
               {t(status)}
             </Badge>
           )}
         </div>
         <div className="space-y-1.5">
-          <h2 className="text-lg leading-tight font-semibold">Telegram</h2>
-          <CardDescription>{t('channels.telegramDescription')}</CardDescription>
+          <h2 className="text-lg leading-tight font-semibold">{name}</h2>
+          <CardDescription>{description}</CardDescription>
         </div>
       </CardContent>
       <CardFooter className="mt-auto flex-wrap justify-between gap-3 border-t px-5 pt-4">
@@ -114,11 +141,9 @@ export function TelegramCard({ projectId, pluginId }: ChannelScope) {
                 <DialogContent className="flex max-h-[90dvh] flex-col">
                   <DialogHeader>
                     <DialogTitle>{configure}</DialogTitle>
-                    <DialogDescription>
-                      {t('channels.description')}
-                    </DialogDescription>
+                    <DialogDescription>{dialogDescription}</DialogDescription>
                   </DialogHeader>
-                  <TelegramForm
+                  <Form
                     scope={{ projectId, pluginId }}
                     saved={connection}
                     onSave={setConnection}

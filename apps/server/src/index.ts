@@ -1,3 +1,4 @@
+import { WeixinWorker } from './modules/channels/weixin-worker.js';
 import { ChannelService } from './modules/channels/service.js';
 import { IssueService } from './modules/issues/service.js';
 import { GroupChatService } from './modules/group-chats/service.js';
@@ -323,6 +324,7 @@ const channels = new ChannelService(
   pluginRoomAccess,
   env.BETTER_AUTH_SECRET,
 );
+const weixinWorker = new WeixinWorker(channels.weixin);
 const issues = new IssueService(database, projects, threads, groupChats);
 threads.setIssueObserver((id, status, execution) =>
   issues.observeThread(id, status, execution),
@@ -438,6 +440,7 @@ function shutdown() {
     // Signals during restoration must wait for the callback before releasing resources.
     await startup.catch(() => {});
     for (const cleanup of [
+      () => weixinWorker.stop(),
       () => groupChatRuntime.shutdown(),
       () => automations.shutdown(),
       () => knowledgeWorker.stop(),
@@ -472,6 +475,7 @@ const startup = (async () => {
   await mastra.startWorkers();
   if (stopping) return;
   groupChatRuntime.start();
+  weixinWorker.start();
   server = serve(
     { fetch: app.fetch, port: env.SERVER_PORT, hostname: env.SERVER_HOST },
     () =>

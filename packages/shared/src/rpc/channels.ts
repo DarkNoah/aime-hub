@@ -4,6 +4,9 @@ import {
   channelScopeSchema,
   channelTargetSchema,
   telegramSettingsSchema,
+  weixinSettingsSchema,
+  type WeixinConnection,
+  type WeixinLoginStatus,
   type TelegramConnection,
 } from '../channels.js';
 import { procedure } from './base.js';
@@ -19,6 +22,22 @@ export const channelsContract = {
   setTarget: procedure
     .input(scopedConnection.extend({ target: channelTargetSchema }))
     .output(channelTargetSchema),
+  getWeixin: procedure.input(scoped).output(type<WeixinConnection | null>()),
+  startWeixinLogin: procedure
+    .input(scoped)
+    .output(type<{ qr: string; ticket: string }>()),
+  checkWeixinLogin: procedure
+    .input(
+      scoped.extend({
+        ticket: z.string().max(16_384),
+        pin: z.string().max(16).optional(),
+      }),
+    )
+    .output(type<WeixinLoginStatus>()),
+  saveWeixin: procedure
+    .input(scoped.extend({ data: weixinSettingsSchema }))
+    .output(type<WeixinConnection>()),
+  removeWeixin: procedure.input(scoped).output(type<void>()),
   saveTelegram: procedure
     .input(scoped.extend({ data: telegramSettingsSchema }))
     .output(type<TelegramConnection>()),

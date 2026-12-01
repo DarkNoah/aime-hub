@@ -131,11 +131,11 @@ export class ChannelTargets {
         row.thread_id === threadId
       )
         return readChannelTarget(row);
-      const [updated]: StoredTarget[] = await db.query(
-        'UPDATE channel_connections SET actor_id=$2, target=$3, thread_id=$4, revision=$5 WHERE id=$1 RETURNING target, thread_id',
+      await db.query(
+        'UPDATE channel_connections SET actor_id=$2, target=$3, thread_id=$4, revision=$5 WHERE id=$1',
         [connectionId, actor, target.type, threadId, randomUUID()],
       );
-      return readChannelTarget(updated);
+      return readChannelTarget({ target: target.type, thread_id: threadId });
     });
   }
 

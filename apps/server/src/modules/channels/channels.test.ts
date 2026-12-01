@@ -160,7 +160,11 @@ test(
     const runner = db.createQueryRunner();
     try {
       for (const migration of db.migrations
-        .filter((m) => /GroupChat|ScopedChannels/.test(m.constructor.name))
+        .filter((m) =>
+          /GroupChat|ScopedChannels|WeixinChannelPolling/.test(
+            m.constructor.name,
+          ),
+        )
         .sort((a, b) =>
           a.constructor.name
             .slice(-13)
@@ -488,6 +492,162 @@ test(
         assert.deepEqual(
           (await (await targetRequest('alice', {})).json()).json,
           { type: 'thread', threadId: created.id },
+        );
+      },
+    );
+    await t.test(
+      'Weixin QR binding, scoped Mastra DM delivery, cursor retry and expired sessions',
+      async (wx) => {
+        let status = 'need_verifycode';
+        let incomingId = 41;
+        let expired = false;
+        const cursors: string[] = [];
+        wx.mock.method(
+          globalThis,
+          'fetch',
+          async (input: string | URL, init: RequestInit) => {
+            const url = new URL(input);
+            assert.equal(url.origin, 'https://ilinkai.weixin.qq.com');
+            switch (url.pathname) {
+              case '/ilink/bot/get_bot_qrcode':
+                assert.equal(init.method, 'POST');
+                return Response.json({
+                  qrcode: 'test-code',
+                  qrcode_img_content: 'https://example.test/test-qr',
+                });
+              case '/ilink/bot/get_qrcode_status':
+                assert.equal(url.searchParams.get('qrcode'), 'test-code');
+                if (status === 'confirmed')
+                  assert.equal(url.searchParams.get('verify_code'), '2468');
+                return Response.json({
+                  status,
+                  ilink_bot_id: 'bot@im.bot',
+                  ilink_user_id: 'scanner@im.wechat',
+                  bot_token: 'fixture-bot-token',
+                });
+              case '/ilink/bot/getupdates': {
+                assert.equal(
+                  new Headers(init.headers).get('authorization'),
+                  'Bearer fixture-bot-token',
+                );
+                cursors.push(JSON.parse(String(init.body)).get_updates_buf);
+                if (expired) return Response.json({ ret: -14 });
+                const msg = {
+                  message_id: incomingId,
+                  from_user_id: 'scanner@im.wechat',
+                  message_type: 1,
+                  item_list: [{ type: 1, text_item: { text: 'hello weixin' } }],
+                };
+                return Response.json({
+                  ret: 0,
+                  get_updates_buf: String(incomingId),
+                  msgs: [
+                    msg,
+                    msg,
+                    { ...msg, message_id: 98, from_user_id: 'other' },
+                    { ...msg, message_id: 99, message_type: 2 },
+                    { ...msg, message_id: 100, group_id: 'test-group' },
+                    { ...msg, message_id: 101, item_list: [{ type: 2 }] },
+                  ],
+                });
+              }
+              default:
+                throw Error('Unexpected iLink request ' + url.pathname);
+            }
+          },
+        );
+        const provider = service.weixin;
+        const login = await provider.startLogin('alice', project);
+        assert.equal(login.qr, 'https://example.test/test-qr');
+        await assert.rejects(provider.checkLogin('alice', {}, login.ticket), {
+          code: 'WEIXIN_LOGIN_EXPIRED',
+        });
+        assert.equal(
+          (await provider.checkLogin('alice', project, login.ticket)).status,
+          'pin',
+        );
+        status = 'confirmed';
+        const linked = await provider.checkLogin(
+          'alice',
+          project,
+          login.ticket,
+          '2468',
+        );
+        assert.equal(linked.status, 'confirmed');
+        const settings = {
+          enabled: true,
+          target: { type: 'room' } as const,
+          binding: linked.binding,
+        };
+        await assert.rejects(provider.save('bob', project, settings), {
+          code: 'FORBIDDEN',
+        });
+        await assert.rejects(provider.save('alice', {}, settings), {
+          code: 'WEIXIN_LOGIN_EXPIRED',
+        });
+        const saved = await provider.save('alice', project, settings);
+        assert.equal(
+          JSON.stringify(saved).includes('fixture-bot-token'),
+          false,
+        );
+        assert.deepEqual(await provider.get('alice', project), saved);
+        assert.equal(await provider.get('alice', {}), null);
+        const forceDue = () =>
+          db.query(
+            'UPDATE weixin_channel_poll SET available_at=now() WHERE connection_id=$1',
+            [saved.id],
+          );
+        const poll = () => provider.pollOne(new AbortController().signal);
+        assert.equal(await poll(), true);
+        const projectRoom = await rooms.openDefault('alice', project.projectId);
+        const events = await rooms.messages('alice', projectRoom.id, {
+          limit: 20,
+        });
+        assert.deepEqual(
+          events.messages.map((m) => m.text),
+          ['[微信 · scanner@im.wechat]\nhello weixin'],
+        );
+        await service.targets.setTarget('alice', project, saved.id, {
+          type: 'thread',
+        });
+        incomingId++;
+        await forceDue();
+        failNext = true;
+        const before = accepted.length;
+        await poll();
+        assert.equal(accepted.length, before);
+        await forceDue();
+        await poll();
+        assert.deepEqual(cursors, ['', '41', '41']);
+        assert.equal(accepted.length, before + 1);
+        assert.equal(
+          accepted.at(-1)?.text,
+          '[微信 · scanner@im.wechat]\nhello weixin',
+        );
+        assert.equal(
+          (await service.targets.getTarget('alice', project, saved.id)).type,
+          'thread',
+        );
+        await forceDue();
+        expired = true;
+        await poll();
+        assert.equal((await provider.get('alice', project))?.needsLogin, true);
+        assert.deepEqual(
+          await service.targets.setTarget('alice', project, saved.id, {
+            type: 'room',
+          }),
+          { type: 'room' },
+        );
+        await forceDue();
+        assert.equal(await poll(), false);
+        await provider.save('alice', project, { ...settings, enabled: false });
+        assert.equal((await provider.get('alice', project))?.needsLogin, false);
+        assert.equal(await poll(), false);
+        await provider.remove('alice', project);
+        assert.equal(await provider.get('alice', project), null);
+        assert.equal(
+          await provider.pollOne(new AbortController().signal),
+          false,
         );
       },
     );
