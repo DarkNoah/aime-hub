@@ -1,3 +1,4 @@
+import { ChannelService } from './modules/channels/service.js';
 import { IssueService } from './modules/issues/service.js';
 import { GroupChatService } from './modules/group-chats/service.js';
 import { PluginRoomAccess } from './modules/group-chats/plugin-access.js';
@@ -17,6 +18,7 @@ import { registerPluginSkillAccess } from './modules/plugins/skill-access.js';
 import { UsageService } from './modules/usage/service.js';
 import 'reflect-metadata';
 import { Pool } from 'pg';
+import { DataSource } from 'typeorm';
 import { serve } from '@hono/node-server';
 import type { Server } from 'node:http';
 import { createAuth } from '@aime/auth';
@@ -166,11 +168,8 @@ const disposeChatRequestLogging = installChatRequestLogging(
   () => requestLoggingEnabled,
 );
 const projects = new ProjectService(database, { workspaceRoot });
-const groupChats = new GroupChatService(
-  database,
-  projects,
-  new PluginRoomAccess(database, plugins),
-);
+const pluginRoomAccess = new PluginRoomAccess(database, plugins);
+const groupChats = new GroupChatService(database, projects, pluginRoomAccess);
 const users = new UserService(database, groupChats);
 const environmentVariables = new EnvironmentVariableService(database);
 const localApi = new LocalApiAccess(
@@ -307,6 +306,23 @@ const threads = new ThreadService(
     return !!rows[0] && !rows[0].banned && hasAdminRole(rows[0].role);
   },
 );
+// Delivery holds a connection row lock while native room/thread services use the main
+// database pool. Separate the pools so concurrent webhooks cannot exhaust the latter.
+const channelDatabase = new DataSource({
+  type: 'postgres',
+  url: env.DATABASE_URL,
+  poolSize: 3,
+});
+await channelDatabase.initialize();
+const channels = new ChannelService(
+  channelDatabase,
+  mastra,
+  groupChats,
+  threads,
+  projects,
+  pluginRoomAccess,
+  env.BETTER_AUTH_SECRET,
+);
 const issues = new IssueService(database, projects, threads, groupChats);
 threads.setIssueObserver((id, status, execution) =>
   issues.observeThread(id, status, execution),
@@ -351,6 +367,7 @@ const app = createApp(
     projects,
     assets,
     localApi,
+    channels,
     groupChats,
     users,
     webOrigin: env.WEB_ORIGINS,
@@ -393,6 +410,7 @@ async function disposeResources() {
   for (const cleanup of [
     () => disposeChatRequestLogging(),
     () => requestLogs.settled(),
+    () => channelDatabase.destroy(),
     () => database.destroy(),
     () => pool.end(),
   ]) {

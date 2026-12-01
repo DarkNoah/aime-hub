@@ -1,3 +1,6 @@
+import type { ChannelService } from './modules/channels/service.js';
+import { channelRouter } from './modules/channels/rpc.js';
+import { channelRoutes } from './modules/channels/routes.js';
 import type { IssueService } from './modules/issues/service.js';
 import { issueRouter } from './modules/issues/rpc.js';
 import type { GroupChatService } from './modules/group-chats/service.js';
@@ -89,6 +92,7 @@ export function createApp(
     webOrigin: WebOrigins;
     projects?: ProjectService;
     groupChats?: GroupChatService;
+    channels?: ChannelService;
     users?: UserService;
     assets?: AssetService;
     localApi?: LocalApiAccess;
@@ -171,9 +175,11 @@ export function createApp(
       skillFileRoutes(auth, skills.service, 'personal'),
     );
   }
+  if (chat?.channels) app.route('/api/channels', channelRoutes(chat.channels));
   if (chat?.groupChats)
     app.route('/api/a2a/rooms', groupChatA2aRoutes(chat.groupChats));
   const router = rpc.router({
+    channels: channelRouter(chat?.channels),
     groupChats: groupChatRouter(
       chat?.groupChats,
       chat?.threads,

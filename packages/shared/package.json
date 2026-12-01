@@ -15,6 +15,7 @@
     "./agents": "./src/agents.ts",
     "./mcp": "./src/mcp.ts",
     "./issues": "./src/issues.ts",
+    "./channels": "./src/channels.ts",
     "./automations": "./src/automations.ts",
     "./notifications": "./src/notifications.ts",
     "./realtime": "./src/realtime.ts",

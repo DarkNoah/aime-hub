@@ -1,4 +1,34 @@
 export const en = {
+  'channels.tokenError':
+    'Could not verify this bot token. Check the token and server connectivity to Telegram.',
+  'channels.heading': 'Message channels',
+  'channels.description':
+    'Incoming Telegram messages trigger the selected target in this scope.',
+  'channels.enabled': 'Enabled',
+  'channels.disabled': 'Disabled',
+  'channels.unconfigured': 'Not configured',
+  'channels.enable': 'Enable Telegram channel',
+  'channels.senders': 'Allowed Telegram user IDs',
+  'channels.sendersHint':
+    'Separate numeric IDs with commas. These users can trigger tasks as the connection owner by messaging the bot directly or mentioning it in a group.',
+  'channels.keepToken': 'Leave blank to keep the saved token',
+  'channels.target': 'Trigger target',
+  'channels.room': 'Default room bot-agent',
+  'channels.thread': 'Fixed chat thread',
+  'channels.autoThread': 'Use the linked thread or create one on first message',
+  'channels.registerHint':
+    'After saving, open this page at its public HTTPS address and register the webhook. Register again after changing the bot token.',
+  'channels.register': 'Register Telegram webhook',
+  'channels.registered': 'Telegram webhook registered',
+  'channels.registerError':
+    'Telegram could not register the webhook. Check the bot token and public HTTPS address.',
+  'channels.saved': 'Channel settings saved',
+  'channels.invalid': 'Enter a valid bot token and numeric Telegram user IDs.',
+  'channels.botConflict': 'This bot is already connected to another scope.',
+  'channels.remove': 'Remove connection',
+  'channels.confirmRemove': 'Confirm removal',
+  'channels.removed': 'Channel connection removed',
+
   'issues.threadRequired':
     'This chat belongs to an issue. Mark the issue done to keep its history.',
   'issues.heading': 'Issues',

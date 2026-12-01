@@ -1,3 +1,6 @@
+import { ChannelSettings } from '@/components/channels/settings';
+import { hasAdminRole } from '@aime/shared';
+import { useAuthSession } from '@/features/auth/session-context';
 import {
   useCallback,
   useContext,
@@ -247,6 +250,7 @@ function RoomContent({
   roomSwitcher?: ReactNode;
 }) {
   const { t } = useTranslation();
+  const { data: session } = useAuthSession();
   const workspaceMenu = useContext(ChatWorkspaceMenuContext);
   const openMembersPanel = useContext(ChatWorkspacePanelContext);
   const [reply, setReply] = useState<GroupChatMessage | null>(null);
@@ -352,6 +356,17 @@ function RoomContent({
             )}
           </div>
         </div>
+        {(room.pluginId
+          ? hasAdminRole(session?.user.role)
+          : room.projectId
+            ? room.canManageMembers
+            : room.createdBy === userId) && (
+          <ChannelSettings
+            compact
+            projectId={room.projectId ?? undefined}
+            pluginId={room.pluginId ?? undefined}
+          />
+        )}
         <button
           data-group-chat-members
           type="button"

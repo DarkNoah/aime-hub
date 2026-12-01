@@ -1,0 +1,373 @@
+import assert from 'node:assert/strict';
+import test, { type TestContext } from 'node:test';
+import { randomBytes } from 'node:crypto';
+import { DataSource } from 'typeorm';
+import { Mastra } from '@mastra/core/mastra';
+import { InMemoryStore } from '@mastra/core/storage';
+import { createDataSource } from '@aime/db';
+import {
+  telegramSettingsSchema,
+  type ChannelScope,
+} from '@aime/shared/channels';
+import {
+  registerTelegramWebhook,
+  receiveTelegram,
+  type ChannelMessage,
+} from '../../mastra/channels/telegram.js';
+import { GroupChatService } from '../group-chats/service.js';
+import { ThreadService } from '../threads/service.js';
+import { ProjectService } from '../projects/service.js';
+import { ChannelService } from './service.js';
+import type { Auth } from '@aime/auth';
+import { createApp } from '../../app.js';
+import type { LanguageModelService } from '../models/language-model.js';
+import { fakeMemory } from '../../../../../scripts/fixtures/thread-memory.js';
+import { sessionStub } from '../../../../../scripts/fixtures/thread-session.js';
+
+const token = '100:offline-test';
+const mastra = () =>
+  new Mastra({ storage: new InMemoryStore(), logger: false });
+function telegramApi(t: TestContext) {
+  const registrations = new Map<string, string>();
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (input: string, init?: RequestInit) => {
+      const url = new URL(input);
+      assert.equal(url.origin, 'https://api.telegram.org');
+      const method = url.pathname.split('/').pop();
+      switch (method) {
+        case 'setWebhook': {
+          const payload = JSON.parse(String(init?.body));
+          assert.deepEqual(payload.allowed_updates, ['message']);
+          registrations.set(
+            new URL(payload.url).pathname,
+            payload.secret_token,
+          );
+          return Response.json({ ok: true, result: true });
+        }
+        case 'getMe':
+          return Response.json({
+            ok: true,
+            result: {
+              id: Number(url.pathname.split(':')[0].slice(4)),
+              is_bot: true,
+              first_name: 'Bot',
+              username: 'scope_test_bot',
+            },
+          });
+        case 'sendChatAction':
+          return Response.json({ ok: true, result: true });
+        default:
+          throw new Error('Unexpected Telegram method');
+      }
+    },
+  );
+  return registrations;
+}
+
+function update(
+  path: string,
+  secret: string,
+  messageId = 1,
+  sender = 123,
+  text = 'hello',
+  group = false,
+) {
+  return new Request('https://example.test' + path, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-telegram-bot-api-secret-token': secret,
+    },
+    body: JSON.stringify({
+      update_id: messageId,
+      message: {
+        message_id: messageId,
+        date: 1700000000,
+        chat: group
+          ? { id: -99, type: 'group', title: 'Room' }
+          : { id: 123, type: 'private' },
+        from: { id: sender, is_bot: false, first_name: 'Alice' },
+        text,
+      },
+    }),
+  });
+}
+
+test('official Telegram webhook verifies credentials, sender and awaits native delivery', async (t) => {
+  const registrations = telegramApi(t);
+  const id = '00000000-0000-4000-8000-000000000001';
+  const path = '/api/channels/telegram/' + id + '/webhook';
+  await registerTelegramWebhook(id, token, 'https://example.test');
+  const secret = registrations.get(path)!;
+  const messages: ChannelMessage[] = [];
+  const connection = { id, token, senderIds: ['123'] };
+  const handle = (request: Request) =>
+    receiveTelegram(mastra(), connection, request, async (message) => {
+      messages.push(message);
+    });
+  assert.equal((await handle(update(path, 'invalid'))).status, 403);
+  assert.equal((await handle(update(path, secret, 1, 456))).status, 200);
+  assert.equal(messages.length, 0);
+  assert.equal((await handle(update(path, secret))).status, 200);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].text, 'hello');
+  assert.equal(messages[0].senderId, '123');
+  await handle(update(path, secret, 2, 123, 'group conversation', true));
+  assert.equal(messages.length, 1);
+  await handle(update(path, secret, 3, 123, '@scope_test_bot hello', true));
+  assert.equal(messages.length, 2);
+  assert.match(messages[1].text, /hello/);
+  await assert.rejects(
+    receiveTelegram(mastra(), connection, update(path, secret), async () => {
+      throw new Error('target offline');
+    }),
+    /target offline/,
+  );
+});
+
+test(
+  'scoped Telegram webhook through Postgres room and fixed thread targets',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const url = process.env.TEST_DATABASE_URL!;
+    const schema = 'channels_' + randomBytes(6).toString('hex');
+    const options = createDataSource(url).options;
+    assert.equal(options.type, 'postgres');
+    const db = new DataSource({
+      ...options,
+      schema,
+      extra: { options: '-c search_path=' + schema },
+    });
+    await db.initialize();
+    t.after(async () => {
+      try {
+        await db.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      } finally {
+        await db.destroy();
+      }
+    });
+    await db.query(`CREATE SCHEMA "${schema}";
+    CREATE TABLE users(id text PRIMARY KEY,name text,username text,banned boolean DEFAULT false);
+    INSERT INTO users(id,name) VALUES ('alice','Alice'),('bob','Bob');
+    CREATE TABLE projects(id text PRIMARY KEY,name text,created_by text,metadata jsonb DEFAULT '{}',archived boolean DEFAULT false,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),deleted_at timestamptz);
+    CREATE TABLE project_members(project_id text,user_id text,role text,pinned boolean DEFAULT false,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),deleted_at timestamptz);
+    INSERT INTO projects(id,created_by) VALUES ('project000000001','alice');
+    INSERT INTO project_members(project_id,user_id,role) VALUES ('project000000001','alice','owner'), ('project000000001','bob','member');`);
+    const runner = db.createQueryRunner();
+    try {
+      for (const migration of db.migrations
+        .filter((m) => /GroupChat|ScopedChannels/.test(m.constructor.name))
+        .sort((a, b) =>
+          a.constructor.name
+            .slice(-13)
+            .localeCompare(b.constructor.name.slice(-13)),
+        )) {
+        await migration.up(runner);
+      }
+    } finally {
+      await runner.release();
+    }
+
+    const projects = new ProjectService(db);
+    const rooms = new GroupChatService(db, projects);
+    const memory = fakeMemory();
+    const accepted: { threadId: string; text: string }[] = [];
+    let failNext = false;
+    const threads = new ThreadService(
+      memory.memory,
+      {
+        async createWorkspace() {
+          return '/workspace';
+        },
+        async validate() {},
+        async open({ thread }) {
+          return sessionStub({
+            async send(input) {
+              if (failNext) {
+                failNext = false;
+                throw new Error('target offline');
+              }
+              assert.equal(input.parts[0].type, 'text');
+              accepted.push({ threadId: thread.id, text: input.parts[0].text });
+            },
+          });
+        },
+      },
+      projects,
+    );
+    t.after(() => threads.shutdown());
+    const intake = new DataSource({
+      type: 'postgres',
+      url,
+      poolSize: 3,
+      extra: { options: '-c search_path=' + schema },
+    });
+    await intake.initialize();
+    t.after(() => intake.destroy());
+    const service = new ChannelService(
+      intake,
+      mastra(),
+      rooms,
+      threads,
+      projects,
+      {
+        async assertAccess() {},
+        async isAdmin(user) {
+          return user === 'alice';
+        },
+      },
+      'test-only-encryption-secret',
+    );
+    const registrations = telegramApi(t);
+    const auth = {
+      api: {
+        getSession: async ({ headers }: { headers: Headers }) => {
+          const userId = headers.get('x-test-user');
+          return userId
+            ? { user: { id: userId }, session: { id: 'test' } }
+            : null;
+        },
+      },
+    } as unknown as Auth;
+    const app = createApp(auth, undefined, {
+      threads,
+      projects,
+      groupChats: rooms,
+      channels: service,
+      models: {} as LanguageModelService,
+      webOrigin: 'https://example.test',
+    });
+    const readConfig = (
+      userId: string,
+      scope: ChannelScope,
+      origin = 'https://example.test',
+    ) =>
+      app.request('/api/rpc/channels/get', {
+        method: 'POST',
+        headers: {
+          'x-test-user': userId,
+          'content-type': 'application/json',
+          origin,
+        },
+        body: JSON.stringify({ json: { scope } }),
+      });
+    const create = async (
+      scope: ChannelScope,
+      botToken: string,
+      fixed = false,
+    ) => {
+      const connection = await service.save(
+        'alice',
+        scope,
+        telegramSettingsSchema.parse({
+          enabled: true,
+          botToken,
+          senderIds: ['123'],
+          ...(fixed ? { target: { type: 'thread' } } : {}),
+        }),
+      );
+      await service.register('alice', scope, 'https://example.test');
+      return connection;
+    };
+    const send = (path: string, messageId = 1, sender = 123) => {
+      const req = update(path, registrations.get(path)!, messageId, sender);
+      return app.fetch(req);
+    };
+    const personal = await create({}, token);
+    const project = { projectId: 'project000000001' };
+    const team = await create(project, '200:another-offline-bot', true);
+    const plugin = { pluginId: 'notebook' };
+    const extension = await create(plugin, '300:plugin-offline-bot', true);
+    assert.equal((await readConfig('', {})).status, 401);
+    assert.equal((await readConfig('bob', project)).status, 403);
+    assert.equal(
+      (await readConfig('alice', {}, 'https://other.test')).status,
+      403,
+    );
+    assert.deepEqual(
+      (await (await readConfig('alice', {})).json()).json,
+      personal,
+    );
+    assert.equal(await service.get('bob', {}), null);
+    assert.notEqual(team.id, personal.id);
+    assert.equal(JSON.stringify(personal).includes(token), false);
+    const [credential] = await db.query(
+      'SELECT credential FROM channel_connections WHERE id=$1',
+      [personal.id],
+    );
+    assert.notEqual(credential.credential, token);
+    await assert.rejects(create(project, token), { code: 'CONFLICT' });
+    await assert.rejects(service.get('bob', project), { code: 'FORBIDDEN' });
+    await assert.rejects(service.get('bob', plugin), { code: 'FORBIDDEN' });
+    assert.equal((await send(personal.webhookPath, 1, 987)).status, 200);
+    assert.equal((await send(personal.webhookPath)).status, 200);
+    assert.equal((await send(personal.webhookPath)).status, 200);
+    const room = await rooms.openDefault('alice');
+    const [event] = await db.query(
+      "SELECT agent_id FROM group_chat_events WHERE room_id=$1 AND kind='messages'",
+      [room.id],
+    );
+    assert.equal(event.agent_id, room.botAgentId);
+    assert.equal(
+      (await rooms.messages('alice', room.id, { limit: 20 })).messages.length,
+      1,
+    );
+    assert.equal((await send(extension.webhookPath)).status, 200);
+    assert.equal((await service.threadOptions('alice', {})).length, 0);
+    assert.equal((await service.threadOptions('alice', plugin)).length, 1);
+
+    const responses = await Promise.all([
+      send(team.webhookPath, 2),
+      send(team.webhookPath, 3),
+      send(team.webhookPath, 3),
+    ]);
+    assert.deepEqual(
+      responses.map((r) => r.status),
+      [200, 200, 200],
+    );
+    const [bound] = await service.threadOptions('alice', project);
+    assert.ok(bound);
+    assert.deepEqual(
+      accepted.slice(1).map((v) => v.threadId),
+      [bound.id, bound.id],
+    );
+    assert.deepEqual((await service.get('alice', project))?.target, {
+      type: 'thread',
+      threadId: bound.id,
+    });
+    await assert.rejects(
+      service.save(
+        'alice',
+        {},
+        { ...personal, target: { type: 'thread', threadId: bound.id } },
+      ),
+      { code: 'FORBIDDEN' },
+    );
+
+    const selected = await threads.createThread('alice', {
+      projectId: project.projectId,
+      model: null,
+      reasoningEffort: 'auto',
+      title: 'Selected',
+    });
+    await service.save('alice', project, {
+      ...team,
+      target: { type: 'thread', threadId: selected.id },
+    });
+    failNext = true;
+    assert.equal((await send(team.webhookPath, 4)).status, 503);
+    assert.equal((await send(team.webhookPath, 4)).status, 200);
+    assert.equal(accepted.at(-1)?.threadId, selected.id);
+    await memory.memory.deleteThread(selected.id);
+    assert.equal((await send(team.webhookPath, 5)).status, 200);
+    assert.notEqual(accepted.at(-1)?.threadId, selected.id);
+    await service.save('alice', project, { ...team, enabled: false });
+    const count = accepted.length;
+    assert.equal((await send(team.webhookPath, 6)).status, 200);
+    assert.equal(accepted.length, count);
+    await service.remove('alice', {});
+    assert.equal((await send(personal.webhookPath, 7)).status, 404);
+  },
+);

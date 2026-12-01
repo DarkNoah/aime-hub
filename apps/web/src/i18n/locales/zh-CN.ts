@@ -1,6 +1,35 @@
 import type { en } from './en.js';
 
 export const zhCN = {
+  'channels.tokenError':
+    '无法验证 Telegram Bot token，请检查 token 及服务器到 Telegram 的网络连接。',
+  'channels.heading': '消息渠道',
+  'channels.description': '此范围内的 Telegram 消息会触发所选目标。',
+  'channels.enabled': '已启用',
+  'channels.disabled': '已停用',
+  'channels.unconfigured': '未配置',
+  'channels.enable': '启用 Telegram 渠道',
+  'channels.senders': '允许的 Telegram 用户 ID',
+  'channels.sendersHint':
+    '用逗号分隔数字 ID。这些用户可以通过私聊或在群里 @ 机器人，以配置者的身份触发任务。',
+  'channels.keepToken': '留空保留已保存的 token',
+  'channels.target': '触发目标',
+  'channels.room': '默认聊天室的 bot-agent',
+  'channels.thread': '固定聊天线程',
+  'channels.autoThread': '沿用绑定线程，没有时自动创建',
+  'channels.registerHint':
+    '保存后，请从公网 HTTPS 地址打开本页并注册回调。更换 Bot token 后需重新注册。',
+  'channels.register': '注册 Telegram 回调',
+  'channels.registered': 'Telegram 回调已注册',
+  'channels.registerError':
+    'Telegram 注册失败，请检查 Bot token 和公网 HTTPS 地址。',
+  'channels.saved': '消息渠道已保存',
+  'channels.invalid': '请填写有效的 Bot token 和 Telegram 用户数字 ID。',
+  'channels.botConflict': '此机器人已绑定到其他范围。',
+  'channels.remove': '移除连接',
+  'channels.confirmRemove': '确认移除连接',
+  'channels.removed': '消息渠道已移除',
+
   'issues.threadRequired':
     '此线程属于 Issue，请将 Issue 标记完成并保留任务记录。',
   'issues.heading': 'Issues',

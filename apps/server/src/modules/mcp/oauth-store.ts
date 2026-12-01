@@ -1,11 +1,5 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-  hkdfSync,
-  randomBytes,
-  randomUUID,
-} from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { SecretBox } from '../../lib/secret-box.js';
 import type { Pool } from 'pg';
 import type { OAuthStorage } from '@mastra/mcp';
 import { McpError } from './errors.js';
@@ -40,43 +34,17 @@ export interface McpOAuthStore {
 
 /** OAuth secrets never enter MCP configuration metadata or API responses. */
 export class PgMcpOAuthStore implements McpOAuthStore {
-  private readonly key: Buffer;
+  private readonly box: SecretBox;
   constructor(
     private readonly pool: Pick<Pool, 'query'>,
     secret: string,
   ) {
-    this.key = Buffer.from(
-      hkdfSync('sha256', secret, '', 'mcp-oauth-storage-v1', 32),
-    );
-  }
-
-  private encrypt(value: string, context: string) {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', this.key, iv);
-    cipher.setAAD(Buffer.from(context));
-    const encrypted = Buffer.concat([
-      cipher.update(value, 'utf8'),
-      cipher.final(),
-    ]);
-    return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString(
-      'base64',
-    );
+    this.box = new SecretBox(secret, 'mcp-oauth-storage-v1');
   }
 
   private decrypt(value: string, context: string) {
     try {
-      const data = Buffer.from(value, 'base64');
-      const decipher = createDecipheriv(
-        'aes-256-gcm',
-        this.key,
-        data.subarray(0, 12),
-      );
-      decipher.setAAD(Buffer.from(context));
-      decipher.setAuthTag(data.subarray(12, 28));
-      return Buffer.concat([
-        decipher.update(data.subarray(28)),
-        decipher.final(),
-      ]).toString('utf8');
+      return this.box.open(value, context);
     } catch {
       throw new McpError('MCP_OAUTH_STORAGE_FAILED', 500);
     }
@@ -147,7 +115,7 @@ export class PgMcpOAuthStore implements McpOAuthStore {
             serverId,
             generation,
             key,
-            this.encrypt(value, context(key)),
+            this.box.seal(value, context(key)),
             userId,
           ],
         );
@@ -186,7 +154,7 @@ export class PgMcpOAuthStore implements McpOAuthStore {
         hash,
         serverId,
         userId,
-        this.encrypt(payload, `session:${hash}:${userId}`),
+        this.box.seal(payload, `session:${hash}:${userId}`),
       ],
     );
   }

@@ -1,3 +1,4 @@
+import { ChannelSettings } from '@/components/channels/settings';
 import { IssueBoard } from '@/components/issues/board';
 import { isThreadActive } from '@aime/shared/threads';
 import { useEffect, useState, useSyncExternalStore } from 'react';
@@ -237,6 +238,9 @@ function ProjectSession({
               <Users />
               {t('projects.members')}
             </Button>
+            {project.role !== 'member' && (
+              <ChannelSettings projectId={projectId} />
+            )}
             {project.role !== 'member' && (
               <Button asChild variant="outline">
                 <Link

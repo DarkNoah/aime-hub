@@ -1407,8 +1407,8 @@ export class ThreadService {
       await this.scopeLocked(userId, id, () => this.runtime(userId, id));
   }
 
-  createThread(userId: string, input: CreateThreadInput) {
-    const create = () => this.create(userId, input);
+  createThread(userId: string, input: CreateThreadInput, threadId?: string) {
+    const create = () => this.create(userId, input, { threadId });
     return input.projectId
       ? this.locked(`project:${input.projectId}`, create)
       : create();
@@ -1421,7 +1421,7 @@ export class ThreadService {
     issueSourceThreadId?: string,
   ) {
     const create = () =>
-      this.create(userId, input, issueId, issueSourceThreadId);
+      this.create(userId, input, { issueId, issueSourceThreadId });
     return input.projectId
       ? this.locked(`project:${input.projectId}`, create)
       : create();
@@ -1446,8 +1446,15 @@ export class ThreadService {
   private async create(
     userId: string,
     input: CreateThreadInput,
-    issueId?: number,
-    issueSourceThreadId?: string,
+    {
+      issueId,
+      issueSourceThreadId,
+      threadId = nanoid(16),
+    }: {
+      issueId?: number;
+      issueSourceThreadId?: string;
+      threadId?: string;
+    } = {},
   ) {
     if (input.plugin)
       await this.runner.assertPluginAccess?.(input.plugin, userId);
@@ -1465,7 +1472,7 @@ export class ThreadService {
       pluginWorkspace ??
       (await this.runner.createWorkspace(userId, input.projectId));
     const thread = await this.memory.createThread({
-      threadId: nanoid(16),
+      threadId,
       resourceId: input.projectId
         ? `project:${input.projectId}`
         : `user:${userId}`,
@@ -1491,6 +1498,52 @@ export class ThreadService {
       thread: summary,
     });
     return summary;
+  }
+
+  /** Only ordinary chats belonging to the exact channel scope are valid targets. */
+  private channelTarget(
+    thread: StorageThreadType,
+    userId: string,
+    projectId?: string,
+    pluginId?: string,
+  ) {
+    return (
+      thread.resourceId ===
+        (projectId ? `project:${projectId}` : `user:${userId}`) &&
+      (thread.metadata?.plugin ?? undefined) === pluginId &&
+      isChatThread(thread) &&
+      !thread.metadata?.automation &&
+      !thread.metadata?.issueId
+    );
+  }
+
+  async channelThreadOptions(
+    userId: string,
+    projectId?: string,
+    pluginId?: string,
+  ) {
+    const threads = await this.listChatThreads(
+      projectId ? `project:${projectId}` : `user:${userId}`,
+    );
+    return threads
+      .filter((thread) =>
+        this.channelTarget(thread, userId, projectId, pluginId),
+      )
+      .map(({ id, title }) => ({ id, title: title || id }));
+  }
+
+  async channelThread(
+    userId: string,
+    id: string,
+    projectId?: string,
+    pluginId?: string,
+  ) {
+    const thread = await this.memory.getThreadById({ threadId: id });
+    if (!thread) return null;
+    if (!this.channelTarget(thread, userId, projectId, pluginId))
+      throw new ThreadError('FORBIDDEN', 403);
+    if (isArchived(thread)) return null;
+    return this.getThreadSummary(userId, id);
   }
 
   async listThreads(

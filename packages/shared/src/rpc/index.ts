@@ -1,3 +1,4 @@
+import { channelsContract } from './channels.js';
 import { issuesContract } from './issues.js';
 import { groupChatsContract, usersContract } from './group-chats.js';
 export { groupChatMessagesQuery } from './group-chats.js';
@@ -24,6 +25,7 @@ import { assetsContract } from './assets.js';
 import { systemSettingsContract } from './system-settings.js';
 
 export const apiContract = {
+  channels: channelsContract,
   issues: issuesContract,
   groupChats: groupChatsContract,
   users: usersContract,

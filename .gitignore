@@ -150,3 +150,4 @@ plugins/vibe-quant/**/__pycache__/
 !plugins/vibe-quant/tests/product-sync-routes.test.ts
 !plugins/vibe-quant/tests/product-archive-worker.test.ts
 !plugins/vibe-quant/tests/market-view.test.ts
+!apps/server/src/modules/channels/*.test.ts

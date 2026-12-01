@@ -1,6 +1,7 @@
 import { PluginGroupChats1780000042000 } from './migrations/1780000042000-plugin-group-chats.js';
 import { GroupChatMemberRoles1780000043000 } from './migrations/1780000043000-group-chat-member-roles.js';
 import { McpOAuth1780000044000 } from './migrations/1780000044000-mcp-oauth.js';
+import { ScopedChannels1780000046000 } from './migrations/1780000046000-scoped-channels.js';
 import { GroupChatBotPrompt1780000045000 } from './migrations/1780000045000-group-chat-bot-prompt.js';
 import { AutomationBotEvents1780000040000 } from './migrations/1780000040000-automation-bot-events.js';
 import { IssueOptionalThread1780000039000 } from './migrations/1780000039000-issue-optional-thread.js';
@@ -101,6 +102,7 @@ export function createDataSource(
       GeneratedAsset,
     ],
     migrations: [
+      ScopedChannels1780000046000,
       GroupChatBotPrompt1780000045000,
       McpOAuth1780000044000,
       GroupChatMemberRoles1780000043000,
