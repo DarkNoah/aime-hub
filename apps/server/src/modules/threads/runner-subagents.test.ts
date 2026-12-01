@@ -251,18 +251,21 @@ test(
     }
     assert.deepEqual(calls, ['parent', 'child', 'child', 'parent']);
     for (const call of parentModel.doStreamCalls) {
-      assert.deepEqual(
-        call.prompt
-          .filter(
-            (message) =>
-              message.role === 'system' &&
-              message.content.startsWith('<tools>'),
-          )
-          .map((message) => message.content),
-        [
-          '<tools>\nAdded deferred tool namespaces:\n- mcp__plain\n- mcp__wechat_mcp 微信多账号消息服务。\n</tools>',
-        ],
+      const firstConversation = call.prompt.findIndex(
+        (message) => message.role !== 'system',
       );
+      const namespaceMessages = call.prompt.filter(
+        (message) =>
+          message.role === 'system' && message.content.startsWith('<tools>'),
+      );
+      assert.deepEqual(namespaceMessages, [
+        {
+          role: 'system',
+          content:
+            '<tools>\nAdded deferred tool namespaces:\n- mcp__plain\n- mcp__wechat_mcp 微信多账号消息服务。\n</tools>',
+        },
+      ]);
+      assert.equal(call.prompt[firstConversation - 1], namespaceMessages[0]);
     }
     for (const call of [
       ...parentModel.doStreamCalls,

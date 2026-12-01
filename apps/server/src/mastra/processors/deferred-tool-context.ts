@@ -7,6 +7,7 @@ import type { Processor } from '@mastra/core/processors';
 import { RequestContext } from '@mastra/core/request-context';
 import type { ToolExecutionContext } from '@mastra/core/tools';
 import { jsonSchema, type Schema } from 'ai';
+import { systemPromptEnd } from './message-injection.js';
 
 const dispatchContext = new AsyncLocalStorage<RequestContext>();
 const commandNames = new Set(['exec', 'exec_command']);
@@ -165,11 +166,14 @@ export function deferredToolContext(
           (state.otherToolsPrompt ?? '');
         result = [{ ...system, content: content.trimEnd() }, ...rest];
       }
-      if (typeof state.namespacePrompt === 'string')
+      if (typeof state.namespacePrompt === 'string') {
+        const boundary = systemPromptEnd(result);
         result = [
+          ...result.slice(0, boundary),
           { role: 'system', content: state.namespacePrompt },
-          ...result,
+          ...result.slice(boundary),
         ];
+      }
       if (result !== prompt) return { prompt: result };
     },
   } satisfies Processor;

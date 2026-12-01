@@ -13,16 +13,20 @@ type MessageSource = (
   args: ProcessLLMRequestArgs,
 ) => readonly InjectedMessage[] | Promise<readonly InjectedMessage[]>;
 
+export function systemPromptEnd(prompt: Prompt): number {
+  const firstConversation = prompt.findIndex(
+    (message) => message.role !== 'system',
+  );
+  return firstConversation === -1 ? prompt.length : firstConversation;
+}
+
 /** Keep system context first and user context before the conversation history. */
 export function injectMessages(
   prompt: Prompt,
   messages: readonly InjectedMessage[],
 ): Prompt {
   if (!messages.length) return prompt;
-  const firstConversation = prompt.findIndex(
-    (message) => message.role !== 'system',
-  );
-  const boundary = firstConversation === -1 ? prompt.length : firstConversation;
+  const boundary = systemPromptEnd(prompt);
   return [
     ...messages.filter((message) => message.role === 'system'),
     ...prompt.slice(0, boundary),
