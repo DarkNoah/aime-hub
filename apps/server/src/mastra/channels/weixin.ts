@@ -147,14 +147,16 @@ export async function sendWeixinItem(
   );
 }
 
+export type WeixinInboundMessage = ChannelMessage & {
+  contextToken?: string;
+  media: MessageItem[];
+};
+
 export async function pollWeixin(
   mastra: Mastra,
   credentials: WeixinCredentials,
   cursor: string,
   signal: AbortSignal,
-  deliver: (
-    message: ChannelMessage & { contextToken?: string; media: MessageItem[] },
-  ) => Promise<void>,
 ) {
   const client = protocolClient(credentials, signal);
   const batch = await client.getUpdates({
@@ -178,6 +180,7 @@ export async function pollWeixin(
           !!item.voice_item?.text,
       ),
   );
+  const incoming: WeixinInboundMessage[] = [];
   if (messages.length) {
     const adapter = createWeixinAdapter({
       ...credentials,
@@ -193,7 +196,7 @@ export async function pollWeixin(
           const raw = originalById.get(msg.id) ?? (msg.raw as WeixinMessage);
           const media = (raw?.item_list ?? []).filter(hasWeixinMedia);
           if (!msg.author.isBot && (msg.text.trim() || media.length))
-            await deliver({
+            incoming.push({
               id: msg.id,
               senderId: msg.author.userId,
               text: msg.text.trim(),
@@ -240,7 +243,7 @@ export async function pollWeixin(
           });
           originalById.set(message.id, raw);
         }
-        // Postgres deduplicates successful deliveries. An unsuccessful batch must be replayable.
+        // Intake deduplicates persisted messages; SDK-side deduplication could skip a replay.
         await sdk.processMessage(adapter, message.threadId, message, {
           deduplicate: false,
           propagateHandlerErrors: true,
@@ -251,5 +254,9 @@ export async function pollWeixin(
       await channels.sdk?.shutdown();
     }
   }
-  return { expired: false, cursor: batch.get_updates_buf || cursor } as const;
+  return {
+    expired: false,
+    cursor: batch.get_updates_buf || cursor,
+    messages: incoming,
+  } as const;
 }

@@ -9,7 +9,8 @@ import type {
   WeixinSettings,
 } from '@aime/shared/channels';
 import { SecretBox } from '../../lib/secret-box.js';
-import { saveWeixinAttachments, type WeixinWorkspace } from './weixin-files.js';
+import type { WeixinWorkspace } from './weixin-files.js';
+import { WeixinInbox } from './weixin-inbox.js';
 import { WeixinReplies } from './weixin-replies.js';
 import {
   pollWeixin,
@@ -29,6 +30,7 @@ type Login = { code: string; origin: string; expires: number };
 type Binding = WeixinCredentials & { sender: string; expires: number };
 type Row = StoredTarget & {
   id: string;
+  revision: string;
   actor_id: string;
   external_bot_id: string;
   enabled: boolean;
@@ -48,15 +50,17 @@ function publicView(row: Row): WeixinConnection {
 
 export class WeixinChannels {
   readonly replies: WeixinReplies;
+  readonly inbox: WeixinInbox;
   constructor(
     private db: DataSource,
     private targets: ChannelTargets,
     private secrets: SecretBox,
     private mastra: Mastra,
-    private threads: WeixinWorkspace,
+    threads: WeixinWorkspace,
     runtimeDb: DataSource = db,
   ) {
     this.replies = new WeixinReplies(db, secrets, targets, runtimeDb, threads);
+    this.inbox = new WeixinInbox(db, secrets, targets, this.replies, threads);
   }
 
   private async loginContext(actor: string, scope: ChannelScope) {
@@ -201,6 +205,12 @@ export class WeixinChannels {
           data.target,
           old,
         );
+        const sameRoute =
+          !binding &&
+          old?.actor_id === actor &&
+          old.enabled === data.enabled &&
+          old.target === data.target.type &&
+          old.thread_id === threadId;
         const [row]: Row[] = await db.query(
           `INSERT INTO channel_connections
           (id,scope_key,provider,actor_id,external_bot_id,credential,sender_ids,enabled,target,thread_id,revision)
@@ -218,7 +228,7 @@ export class WeixinChannels {
             data.enabled,
             data.target.type,
             threadId,
-            randomUUID(),
+            sameRoute ? old.revision : randomUUID(),
           ],
         );
         const [poll] = await db.query(
@@ -274,51 +284,17 @@ export class WeixinChannels {
         { ...credentials, accountId: row.external_bot_id },
         cursor,
         signal,
-        ({ contextToken, media, ...message }) =>
-          this.targets.deliver(
-            {
-              id: row.id,
-              revision: row.revision,
-              provider: 'weixin',
-              displayName: '微信频道',
-              roomDelivery: 'bot-thread',
-            },
-            message,
-            async (db, target, inputId, actor) => {
-              let instructions =
-                '这条私信缺少微信回复凭据，请等对方发来新消息后再回复。';
-              if (contextToken) {
-                await this.replies.record(db, row.id, target, inputId, {
-                  accountId: row.external_bot_id,
-                  senderId: message.senderId,
-                  contextToken,
-                });
-                instructions = `回复原发件人请调用 reply_weixin，传入 messageId=${inputId}，可提供 text（回复正文）或 attachments（工作区附件），也可同时提供。`;
-              }
-              if (target.type === 'room')
-                instructions +=
-                  '这是一条私信。仅在聊天室成员需要知晓时，用 send_message 单独说明相关事项。';
-              const paths = await saveWeixinAttachments(
-                this.threads,
-                actor,
-                target.id,
-                inputId,
-                media,
-                signal,
-              );
-              const attachments = paths.length
-                ? '\n微信附件（工作区）：\n' + paths.join('\n')
-                : '';
-              return `\n${instructions}${attachments}\n\n微信用户消息：`;
-            },
-          ),
       );
       if (result.expired) needsLogin = true;
-      else cursor = result.cursor;
+      else {
+        await this.inbox.enqueue(row.id, row.revision, lease, result.messages);
+        if (result.messages.length && result.cursor !== cursor) delay = 0;
+        cursor = result.cursor;
+      }
     } catch {
       delay = signal.aborted ? 0 : 10;
     } finally {
-      // Do not advance a cursor past a failed delivery, rebind, or target change.
+      // Do not advance a cursor past failed intake, a rebind, or a target change.
       await this.db.query(
         `UPDATE weixin_channel_poll p SET lease=NULL,
         cursor=CASE WHEN c.revision=$3 THEN $4 ELSE p.cursor END,

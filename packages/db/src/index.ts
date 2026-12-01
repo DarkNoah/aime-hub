@@ -2,6 +2,7 @@ import { PluginGroupChats1780000042000 } from './migrations/1780000042000-plugin
 import { GroupChatMemberRoles1780000043000 } from './migrations/1780000043000-group-chat-member-roles.js';
 import { McpOAuth1780000044000 } from './migrations/1780000044000-mcp-oauth.js';
 import { WeixinChannelPolling1780000047000 } from './migrations/1780000047000-weixin-channel-polling.js';
+import { WeixinChannelBatches1780000049000 } from './migrations/1780000049000-weixin-channel-batches.js';
 import { WeixinChannelReplies1780000048000 } from './migrations/1780000048000-weixin-channel-replies.js';
 import { ScopedChannels1780000046000 } from './migrations/1780000046000-scoped-channels.js';
 import { GroupChatBotPrompt1780000045000 } from './migrations/1780000045000-group-chat-bot-prompt.js';
@@ -107,6 +108,7 @@ export function createDataSource(
       ScopedChannels1780000046000,
       WeixinChannelPolling1780000047000,
       WeixinChannelReplies1780000048000,
+      WeixinChannelBatches1780000049000,
       GroupChatBotPrompt1780000045000,
       McpOAuth1780000044000,
       GroupChatMemberRoles1780000043000,

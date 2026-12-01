@@ -10,6 +10,7 @@ import {
   symlink,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import type { MessageItem } from 'chat-adapter-weixin';
 import { wavFixture } from '../tools/file-content-fixtures.js';
@@ -41,6 +42,7 @@ import { buildAgent } from '../../mastra/agents/factory.js';
 import { ThreadService } from '../threads/service.js';
 import { ProjectService } from '../projects/service.js';
 import { ChannelService } from './service.js';
+import { WeixinWorker } from './weixin-worker.js';
 import type { Auth } from '@aime/auth';
 import { createApp } from '../../app.js';
 import type { LanguageModelService } from '../models/language-model.js';
@@ -245,21 +247,23 @@ test(
     });
     await intake.initialize();
     t.after(() => intake.destroy());
-    const service = new ChannelService(
-      intake,
-      mastra(),
-      rooms,
-      threads,
-      projects,
-      {
-        async assertAccess() {},
-        async isAdmin(user) {
-          return user === 'alice';
+    const createService = () =>
+      new ChannelService(
+        intake,
+        mastra(),
+        rooms,
+        threads,
+        projects,
+        {
+          async assertAccess() {},
+          async isAdmin(user) {
+            return user === 'alice';
+          },
         },
-      },
-      'test-only-encryption-secret',
-      db,
-    );
+        'test-only-encryption-secret',
+        db,
+      );
+    const service = createService();
     const registrations = telegramApi(t);
     const auth = {
       api: {
@@ -536,6 +540,7 @@ test(
         const botRun = wx.mock.method(threads, 'runGroupChat');
         let status = 'need_verifycode';
         let incomingId = 41;
+        let sender = 'scanner@im.wechat';
         let expired = false;
         let contextToken: string | undefined = 'fixture-reply-context';
         const sent: {
@@ -604,7 +609,7 @@ test(
                 if (expired) return Response.json({ ret: -14 });
                 const msg = {
                   message_id: incomingId,
-                  from_user_id: 'scanner@im.wechat',
+                  from_user_id: sender,
                   message_type: 1,
                   context_token: contextToken,
                   item_list: inboundItems,
@@ -691,8 +696,25 @@ test(
             'UPDATE weixin_channel_poll SET available_at=now() WHERE connection_id=$1',
             [saved.id],
           );
-        const poll = () => provider.pollOne(new AbortController().signal);
-        assert.equal(await poll(), true);
+        const signal = new AbortController().signal;
+        const ingest = () => provider.pollOne(signal);
+        const flush = () => provider.inbox.flushOne(signal);
+        const expireWindow = () =>
+          db.query(
+            "UPDATE weixin_channel_batches SET due_at=now()-interval '1 second', retry_at='-infinity' WHERE connection_id=$1",
+            [saved.id],
+          );
+        const poll = async () => {
+          const received = await ingest();
+          await expireWindow();
+          await flush();
+          return received;
+        };
+        assert.equal(await ingest(), true);
+        assert.equal(await flush(), false);
+        assert.equal(botRun.mock.callCount(), 0);
+        await expireWindow();
+        assert.equal(await flush(), true);
         const projectRoom = await rooms.openDefault('alice', project.projectId);
         const events = await rooms.messages('alice', projectRoom.id, {
           limit: 20,
@@ -874,8 +896,17 @@ test(
         inboundItems = media;
         incomingId++;
         await forceDue();
+        await ingest();
+        inboundItems = [
+          { type: 1, text_item: { text: 'these files belong together' } },
+        ];
+        incomingId++;
+        await forceDue();
         await poll();
         const mediaInput = accepted.at(-1)!;
+        assert.equal(botRun.mock.callCount(), 2);
+        assert.match(mediaInput.text, /第 2 条/);
+        assert.ok(mediaInput.text.endsWith('these files belong together'));
         assert.equal(mediaInput.threadId, bot.threadId);
         const paths = mediaInput.text
           .split('\n')
@@ -913,7 +944,7 @@ test(
         assert.equal(accepted.length, before);
         await forceDue();
         await poll();
-        assert.deepEqual(cursors, ['', '41', '42', '42']);
+        assert.deepEqual(cursors, ['', '41', '42', '43', '44']);
         assert.equal(accepted.length, before + 1);
         const fixed = accepted.at(-1)!;
         const match = /reply_weixin，传入 messageId=([\w-]+)/.exec(fixed.text);
@@ -994,6 +1025,174 @@ test(
         await poll();
         assert.match(accepted.at(-1)!.text, /缺少微信回复凭据/);
         assert.ok(!accepted.at(-1)!.text.includes('messageId='));
+        const receive = async (
+          text: string,
+          token?: string,
+          repeat = false,
+        ) => {
+          if (!repeat) incomingId++;
+          inboundItems = [{ type: 1, text_item: { text } }];
+          contextToken = token;
+          await forceDue();
+          assert.equal(await ingest(), true);
+        };
+        await wx.test(
+          'coalesces across polls, ignores replays and resumes one delivery with all reply contexts',
+          async () => {
+            const previous = accepted.length;
+            await receive('first question', 'first-context');
+            await db.query(
+              "UPDATE weixin_channel_batches SET due_at=now()+interval '1 second' WHERE connection_id=$1",
+              [saved.id],
+            );
+            const pending = () =>
+              db.query(
+                'SELECT payloads,due_at FROM weixin_channel_batches WHERE connection_id=$1 ORDER BY id',
+                [saved.id],
+              );
+            const [first] = await pending();
+            assert.equal(first.payloads.length, 1);
+            await receive('first question', 'first-context', true);
+            assert.deepEqual(await pending(), [first]);
+            await receive('second question', 'second-context');
+            const [second] = await pending();
+            assert.equal(second.payloads.length, 2);
+            assert.ok(second.due_at > first.due_at);
+            assert.doesNotMatch(
+              JSON.stringify(second.payloads),
+              /question|second-context/,
+            );
+            await receive('one more detail');
+            assert.equal(await flush(), false);
+            assert.equal(accepted.length, previous);
+            await provider.save('alice', project, {
+              enabled: true,
+              target: { type: 'thread', threadId: thread.id },
+            });
+            await expireWindow();
+            const results = await Promise.all([
+              createService().weixin.inbox.flushOne(signal),
+              flush(),
+            ]);
+            assert.equal(results.filter(Boolean).length, 1);
+            assert.equal(accepted.length, previous + 1);
+            const combined = accepted.at(-1)!;
+            assert.equal(combined.threadId, thread.id);
+            assert.match(
+              combined.text,
+              /first question[\s\S]*second question[\s\S]*one more detail/,
+            );
+            const ids = [
+              ...combined.text.matchAll(/第 \d+ 条 · messageId=([\w-]+)/g),
+            ].map((m) => m[1]);
+            assert.equal(ids.length, 2);
+            assert.notEqual(ids[0], ids[1]);
+            assert.ok(combined.text.includes('传入 messageId=' + ids[1]));
+            for (const [index, token] of [
+              'first-context',
+              'second-context',
+            ].entries()) {
+              assert.match(
+                await invoke(threadTool, ids[index], 'reply ' + index),
+                /已发送/,
+              );
+              assert.equal(sent.at(-1)?.context_token, token);
+            }
+          },
+        );
+        await wx.test(
+          'keeps elapsed windows separate and retries in sender order',
+          async () => {
+            const previous = accepted.length;
+            await receive('earlier burst', 'older');
+            await expireWindow();
+            await receive('later burst', 'newer');
+            failNext = true;
+            assert.equal(await flush(), true);
+            await db.query(
+              "UPDATE weixin_channel_batches SET due_at=now()-interval '1 second' WHERE connection_id=$1",
+              [saved.id],
+            );
+            assert.equal(await flush(), false);
+            assert.equal(accepted.length, previous);
+            await expireWindow();
+            assert.equal(await flush(), true);
+            assert.equal(await flush(), true);
+            assert.equal(accepted.length, previous + 2);
+            assert.ok(accepted[previous].text.endsWith('earlier burst'));
+            assert.ok(accepted[previous + 1].text.endsWith('later burst'));
+          },
+        );
+        await wx.test(
+          'keeps separate senders independent even with the same external message ID',
+          async () => {
+            const previous = accepted.length;
+            await receive('original sender', 'first-sender');
+            sender = 'second@im.wechat';
+            await db.query(
+              'UPDATE channel_connections SET sender_ids=array_append(sender_ids,$2) WHERE id=$1',
+              [saved.id, sender],
+            );
+            await receive('another sender', 'second-sender', true);
+            await expireWindow();
+            assert.equal(await flush(), true);
+            assert.equal(await flush(), true);
+            assert.equal(accepted.length, previous + 2);
+            assert.ok(accepted[previous].text.endsWith('original sender'));
+            assert.ok(
+              accepted[previous + 1].text.startsWith(
+                '[微信频道 · second@im.wechat]',
+              ),
+            );
+            assert.ok(accepted[previous + 1].text.endsWith('another sender'));
+            sender = 'scanner@im.wechat';
+          },
+        );
+        await wx.test(
+          'a restarted worker delivers after three quiet seconds without another incoming poll',
+          async () => {
+            const previous = accepted.length;
+            const start = performance.now();
+            await receive('waiting for delivery', 'worker-context');
+            await db.query(
+              "UPDATE weixin_channel_poll SET available_at=now()+interval '1 hour' WHERE connection_id=$1",
+              [saved.id],
+            );
+            const worker = new WeixinWorker(createService().weixin);
+            worker.start();
+            try {
+              const deadline = AbortSignal.timeout(12_000);
+              while (accepted.length === previous)
+                await sleep(50, undefined, { signal: deadline });
+              assert.ok(performance.now() - start >= 3000);
+              assert.equal(accepted.length, previous + 1);
+              assert.ok(
+                accepted[previous].text.endsWith('waiting for delivery'),
+              );
+            } finally {
+              await worker.stop();
+            }
+          },
+        );
+        await wx.test(
+          'a pending private message cannot move to a newly selected target',
+          async () => {
+            const previous = accepted.length;
+            const previousBotRuns = botRun.mock.callCount();
+            await receive('before target change', 'old-target');
+            await service.targets.setTarget('alice', project, saved.id, {
+              type: 'room',
+            });
+            await expireWindow();
+            assert.equal(await flush(), true);
+            assert.equal(accepted.length, previous);
+            assert.equal(botRun.mock.callCount(), previousBotRuns);
+            await service.targets.setTarget('alice', project, saved.id, {
+              type: 'thread',
+              threadId: thread.id,
+            });
+          },
+        );
         assert.equal(
           (await service.targets.getTarget('alice', project, saved.id)).type,
           'thread',

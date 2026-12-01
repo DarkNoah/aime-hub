@@ -20,10 +20,8 @@ export type StoredTarget = {
 type BoundTarget = StoredTarget & { actor_id: string };
 export type NativeChannelTarget = { type: 'room' | 'thread'; id: string };
 export type ChannelReplyTarget = NativeChannelTarget & { scopeKey: string };
-type PrepareReply = (
-  db: EntityManager,
+type FormatChannelBody = (
   target: NativeChannelTarget,
-  inputId: string,
   actor: string,
 ) => Promise<string>;
 type DeliveryRow = BoundTarget & {
@@ -40,6 +38,34 @@ export function readChannelTarget(row: StoredTarget): ChannelTarget {
 
 function stableId(...parts: string[]) {
   return createHash('sha256').update(JSON.stringify(parts)).digest('base64url');
+}
+
+type ChannelSource = {
+  id: string;
+  revision: string;
+  provider: string;
+  displayName: string;
+  roomDelivery?: 'bot-thread';
+};
+
+/** Weixin scopes new receipts by sender and still recognizes receipts saved before batching. */
+export async function acceptChannelMessage(
+  db: EntityManager,
+  connectionId: string,
+  accountId: string,
+  wireId: string,
+  senderId?: string,
+) {
+  const legacy = stableId(accountId, wireId);
+  const receipt = senderId ? stableId(accountId, senderId, wireId) : legacy;
+  const rows = await db.query(
+    `INSERT INTO channel_deliveries(connection_id,message_id)
+     SELECT $1,$2 WHERE NOT EXISTS (
+       SELECT 1 FROM channel_deliveries WHERE connection_id=$1 AND message_id=$3)
+     ON CONFLICT DO NOTHING RETURNING message_id`,
+    [connectionId, receipt, legacy],
+  );
+  return rows.length ? stableId(connectionId, receipt).slice(0, 32) : undefined;
 }
 
 export function nextChannelThreadId(
@@ -170,122 +196,116 @@ export class ChannelTargets {
     });
   }
 
-  async deliver(
-    source: {
-      id: string;
-      revision: string;
-      provider: string;
-      displayName: string;
-      roomDelivery?: 'bot-thread';
-    },
+  async deliver(source: ChannelSource, message: ChannelMessage) {
+    return this.db.transaction((db) =>
+      this.deliverInTransaction(db, source, message),
+    );
+  }
+
+  async deliverInTransaction(
+    db: EntityManager,
+    source: ChannelSource,
     message: ChannelMessage,
-    prepareReply?: PrepareReply,
+    accepted?: { inputId: string; formatBody: FormatChannelBody },
   ) {
     const { id, revision, provider, displayName } = source;
-    await this.db.transaction(async (db) => {
-      const [row]: DeliveryRow[] = await db.query(
-        'SELECT scope_key, actor_id, target, thread_id, external_bot_id, sender_ids FROM channel_connections WHERE id=$1 AND enabled AND revision=$2 AND provider=$3 FOR UPDATE',
-        [id, revision, provider],
+    const [row]: DeliveryRow[] = await db.query(
+      'SELECT scope_key, actor_id, target, thread_id, external_bot_id, sender_ids FROM channel_connections WHERE id=$1 AND enabled AND revision=$2 AND provider=$3 FOR UPDATE',
+      [id, revision, provider],
+    );
+    if (!row || !row.sender_ids.includes(message.senderId)) return;
+    const actor = row.actor_id;
+    const [active] = await db.query(
+      'SELECT id FROM users WHERE id=$1 AND NOT COALESCE(banned,false)',
+      [actor],
+    );
+    if (!active) return;
+    const scope = await this.managedScope(actor, row.scope_key);
+    const inputId =
+      accepted?.inputId ??
+      (await acceptChannelMessage(db, id, row.external_bot_id, message.id));
+    if (!inputId) return;
+    const messageText = async (target: NativeChannelTarget) => {
+      const body = accepted
+        ? await accepted.formatBody(target, actor)
+        : message.text;
+      return `[${displayName} · ${message.senderId}]\n${body}`;
+    };
+    if (row.target === 'room') {
+      const room = await this.rooms.openDefault(
+        actor,
+        scope.projectId,
+        scope.pluginId,
       );
-      if (!row || !row.sender_ids.includes(message.senderId)) return;
-      const actor = row.actor_id;
-      const [active] = await db.query(
-        'SELECT id FROM users WHERE id=$1 AND NOT COALESCE(banned,false)',
-        [actor],
-      );
-      if (!active) return;
-      const scope = await this.managedScope(actor, row.scope_key);
-      const messageId = stableId(row.external_bot_id, message.id);
-      const accepted = await db.query(
-        `INSERT INTO channel_deliveries(connection_id,message_id) VALUES ($1,$2)
-        ON CONFLICT DO NOTHING RETURNING message_id`,
-        [id, messageId],
-      );
-      if (!accepted.length) return;
-      const inputId = stableId(id, messageId).slice(0, 32);
-      const messageText = async (target: NativeChannelTarget) => {
-        const reply = prepareReply
-          ? await prepareReply(db, target, inputId, actor)
-          : '';
-        return `[${displayName} · ${message.senderId}]${reply}\n${message.text}`;
-      };
-      if (row.target === 'room') {
-        const room = await this.rooms.openDefault(
-          actor,
-          scope.projectId,
-          scope.pluginId,
-        );
-        if (source.roomDelivery === 'bot-thread') {
-          const bot = room.agents.find((agent) => agent.id === room.botAgentId);
-          if (!bot?.enabled)
-            throw new Error('Channel target bot is unavailable');
-          await this.threads.runGroupChat(actor, bot.threadId, {
-            ...bot.settings,
-            id: inputId,
-            isImmediate: true,
-            createdBy: actor,
-            parts: [
-              {
-                type: 'text',
-                text: await messageText({ type: 'room', id: bot.threadId }),
-              },
-            ],
-          });
-          return;
-        }
-        await this.rooms.send(actor, room.id, {
+      if (source.roomDelivery === 'bot-thread') {
+        const bot = room.agents.find((agent) => agent.id === room.botAgentId);
+        if (!bot?.enabled) throw new Error('Channel target bot is unavailable');
+        await this.threads.runGroupChat(actor, bot.threadId, {
+          ...bot.settings,
           id: inputId,
-          text: await messageText({ type: 'room', id: room.id }),
+          isImmediate: true,
+          createdBy: actor,
+          parts: [
+            {
+              type: 'text',
+              text: await messageText({ type: 'room', id: bot.threadId }),
+            },
+          ],
         });
         return;
       }
-      const lookup = (threadId: string) =>
-        this.threads.channelThread(
-          actor,
-          threadId,
-          scope.projectId,
-          scope.pluginId,
-        );
-      let thread = row.thread_id ? await lookup(row.thread_id) : null;
+      await this.rooms.send(actor, room.id, {
+        id: inputId,
+        text: await messageText({ type: 'room', id: room.id }),
+      });
+      return;
+    }
+    const lookup = (threadId: string) =>
+      this.threads.channelThread(
+        actor,
+        threadId,
+        scope.projectId,
+        scope.pluginId,
+      );
+    let thread = row.thread_id ? await lookup(row.thread_id) : null;
+    if (!thread) {
+      // Deterministic across transaction retries, including a crash after Mastra created its thread.
+      const nextId = nextChannelThreadId(id, revision, row.thread_id);
+      thread = await lookup(nextId);
       if (!thread) {
-        // Deterministic across transaction retries, including a crash after Mastra created its thread.
-        const nextId = nextChannelThreadId(id, revision, row.thread_id);
-        thread = await lookup(nextId);
-        if (!thread) {
-          const settings = scope.projectId
-            ? await this.projects.preferences(actor, scope.projectId)
-            : chatSettingsSchema.parse({});
-          thread = await this.threads.createThread(
-            actor,
-            {
-              ...settings,
-              title: displayName,
-              projectId: scope.projectId,
-              plugin: scope.pluginId,
-              usePluginWorkspace: !!scope.pluginId,
-            },
-            nextId,
-          );
-        }
-        await db.query(
-          'UPDATE channel_connections SET thread_id=$2 WHERE id=$1',
-          [id, thread.id],
+        const settings = scope.projectId
+          ? await this.projects.preferences(actor, scope.projectId)
+          : chatSettingsSchema.parse({});
+        thread = await this.threads.createThread(
+          actor,
+          {
+            ...settings,
+            title: displayName,
+            projectId: scope.projectId,
+            plugin: scope.pluginId,
+            usePluginWorkspace: !!scope.pluginId,
+          },
+          nextId,
         );
       }
-      await this.threads.run(actor, thread.id, {
-        id: inputId,
-        model: thread.model,
-        agentId: thread.agentId,
-        reasoningEffort: thread.reasoningEffort,
-        parts: [
-          {
-            type: 'text',
-            text: await messageText({ type: 'thread', id: thread.id }),
-          },
-        ],
-        isImmediate: false,
-        createdBy: actor,
-      });
+      await db.query(
+        'UPDATE channel_connections SET thread_id=$2 WHERE id=$1',
+        [id, thread.id],
+      );
+    }
+    await this.threads.run(actor, thread.id, {
+      id: inputId,
+      model: thread.model,
+      agentId: thread.agentId,
+      reasoningEffort: thread.reasoningEffort,
+      parts: [
+        {
+          type: 'text',
+          text: await messageText({ type: 'thread', id: thread.id }),
+        },
+      ],
+      isImmediate: false,
+      createdBy: actor,
     });
   }
 }

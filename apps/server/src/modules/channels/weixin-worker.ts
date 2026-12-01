@@ -9,22 +9,31 @@ export class WeixinWorker {
     if (this.controller) return;
     this.controller = new AbortController();
     const { signal } = this.controller;
-    this.workers = Array.from({ length: 4 }, () => this.run(signal));
+    this.workers = Array.from({ length: 4 }, () =>
+      this.run(signal, () => this.channels.pollOne(signal), 5000),
+    );
+    // Long-poll requests can all be busy while a conversation becomes quiet.
+    this.workers.push(
+      this.run(signal, () => this.channels.inbox.flushOne(signal), 500),
+    );
   }
   async stop() {
     this.controller?.abort();
     await Promise.all(this.workers);
     this.controller = undefined;
   }
-  private async run(signal: AbortSignal) {
+  private async run(
+    signal: AbortSignal,
+    work: () => Promise<boolean>,
+    interval: number,
+  ) {
     while (!signal.aborted) {
       try {
-        if (await this.channels.pollOne(signal)) continue;
+        if (await work()) continue;
       } catch {
-        if (!signal.aborted)
-          console.error('Weixin channel polling database unavailable');
+        if (!signal.aborted) console.error('Weixin channel worker unavailable');
       }
-      await sleep(5000, undefined, { signal }).catch(() => {});
+      await sleep(interval, undefined, { signal }).catch(() => {});
     }
   }
 }

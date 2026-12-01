@@ -5,7 +5,7 @@ export const zhCN = {
     '无法验证 Telegram Bot token，请检查 token 及服务器到 Telegram 的网络连接。',
   'channels.weixinName': '微信',
   'channels.weixinDescription':
-    '私信直接进入目标线程，附件保存在工作区。agent 可回复文字和附件。选择聊天室时，由 bot-agent 私下处理。',
+    '同一人连续发来的私信会在停顿 3 秒后合并送入目标线程，附件保存在工作区。agent 可回复文字和附件。选择聊天室时，由 bot-agent 私下处理。',
   'channels.weixinHint': '用自己的微信扫码绑定机器人，然后选择消息触发的目标。',
   'channels.weixinEnable': '启用微信渠道',
   'channels.weixinScan': '请用微信扫描二维码。',

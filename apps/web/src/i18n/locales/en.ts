@@ -3,7 +3,7 @@ export const en = {
     'Could not verify this bot token. Check the token and server connectivity to Telegram.',
   'channels.weixinName': 'Weixin',
   'channels.weixinDescription':
-    'Private messages go to the target thread, with attachments saved in its workspace. The agent can reply with text and files. Room bots handle these messages privately.',
+    'After a sender pauses for 3 seconds, their messages go to the target thread together. Attachments are saved in its workspace. The agent can reply with text and files. Room bots handle these messages privately.',
   'channels.weixinHint':
     'Scan with your own Weixin account to link the bot, then choose where messages go.',
   'channels.weixinEnable': 'Enable Weixin channel',
