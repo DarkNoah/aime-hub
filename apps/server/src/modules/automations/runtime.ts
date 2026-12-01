@@ -59,7 +59,8 @@ export function createAutomationRuntime({
   agents: Pick<AgentService, 'getConfig'>;
   models: Pick<LanguageModelService, 'getLanguageModel'>;
   projects: Pick<ProjectService, 'get' | 'assertMember'>;
-  tools: Pick<ToolService, 'buildTools'>;
+  tools: Pick<ToolService, 'buildTools'> &
+    Partial<Pick<ToolService, 'getMcpNamespaces'>>;
   workspaceRoot: string;
   scheduleHooks: ScheduleHooks<Mastra>;
   threads?: Pick<
@@ -402,7 +403,16 @@ export function createAutomationRuntime({
   const agent = new Agent({
     id: automationAgentId,
     name: 'Scheduled task',
-    inputProcessors: [deferredToolContext()],
+    inputProcessors: [
+      deferredToolContext(
+        undefined,
+        async (context) =>
+          tools.getMcpNamespaces?.(
+            context,
+            (await execution(context)).config.disabledTools,
+          ) ?? [],
+      ),
+    ],
     outputProcessors: [commandDisposition],
     memory: async ({ requestContext }) =>
       // The scheduler also reads thread metadata before it creates a run context.

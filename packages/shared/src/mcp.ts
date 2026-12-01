@@ -152,6 +152,7 @@ export type McpUpdate = z.infer<typeof mcpUpdateSchema>;
 export type McpStatus = z.infer<typeof mcpStatusSchema>;
 export type McpServer = McpInput & {
   id: string;
+  description?: string;
   status: 'draft' | 'published' | 'archived';
   revision: string;
   connectionStatus: 'unloaded' | 'loading' | 'loaded' | 'error';

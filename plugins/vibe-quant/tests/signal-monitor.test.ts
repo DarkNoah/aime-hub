@@ -26,6 +26,29 @@ import type {
 
 const config = () =>
   monitorSchema.parse({ ...input(randomUUID(), actual), warmup_days: 1 });
+test('legacy monitor settings match the engine that produced the saved history', async (t) => {
+  const store = new MonitorStore(
+    { clickhouseDatabase: 'test' } as QuantConfig,
+    'test',
+  );
+  for (const [simulation_engine, expectedSlip] of [
+    ['builtin', 0],
+    ['tqsdk', 2],
+  ] as const) {
+    const legacy = {
+      ...config(),
+      simulation_engine,
+      slippage_ticks: 2,
+      participation_rate: undefined,
+    };
+    const read = t.mock.method(store, 'rows', async () => [
+      { payload: JSON.stringify({ config: legacy }) },
+    ]);
+    const record = await store.get('legacy');
+    assert.equal(record.config.slippage_ticks, expectedSlip);
+    read.mock.restore();
+  }
+});
 test('monitor creation uses shared strategies and enforces administrator, version binding and parameter validation', async () => {
   const value = config(),
     calls: unknown[] = [];
@@ -96,6 +119,8 @@ test('monitor creation uses shared strategies and enforces administrator, versio
   assert.equal(defaults.version_id, value.version_id);
   assert.equal(defaults.duration, value.duration);
   assert.equal(defaults.initial_cash, 1_000_000);
+  assert.equal(defaults.participation_rate, 1);
+  assert.equal(defaults.slippage_ticks, 0);
   assert.equal(defaults.rules.lot_size, 1);
   assert.deepEqual(defaults.events, { entry: true, exit: true });
   assert.deepEqual(
@@ -191,6 +216,20 @@ test('monitor creation uses shared strategies and enforces administrator, versio
   };
   assert.equal((await request(current)).status, 201);
   assert.equal(
+    (await request({ ...current, participation_rate: 0.5, slippage_ticks: 2 }))
+      .status,
+    201,
+  );
+  const fills = (calls.at(-2) as unknown[])[4] as ReturnType<typeof config>;
+  assert.equal(fills.participation_rate, 0.5);
+  assert.equal(fills.slippage_ticks, 2);
+  for (const invalid of [
+    { participation_rate: 0 },
+    { participation_rate: 1.01 },
+    { slippage_ticks: -1 },
+  ])
+    assert.equal((await request({ ...current, ...invalid })).status, 400);
+  assert.equal(
     (await request({ ...current, option_execution: { mode: 'unknown' } }))
       .status,
     400,
@@ -205,6 +244,8 @@ test('monitor creation uses shared strategies and enforces administrator, versio
 test('editing market parameters uses the loaded version and rebuilds only when effective inputs change', async () => {
   const cfg = {
     ...config(),
+    participation_rate: undefined,
+    slippage_ticks: undefined,
     duration: 180,
     parameters: { fast: 5 },
     option_execution: { mode: 'time_value_third' as const },
@@ -256,9 +297,11 @@ test('editing market parameters uses the loaded version and rebuilds only when e
   );
   const path = '/strategies/monitors/monitor';
   const response = await app.request(path + '/parameters');
+  const legacyFills = { participation_rate: 0.1, slippage_ticks: 0 };
   assert.deepEqual(await response.json(), {
     defaults: { fast: 10, slow: 30, duration: 60 },
     current: { fast: 5, slow: 30, duration: 180 },
+    fill_settings: legacyFills,
     revision: 7,
     canEdit: false,
   });
@@ -266,14 +309,28 @@ test('editing market parameters uses the loaded version and rebuilds only when e
     parameter_overrides: unknown,
     admin = 'yes',
     recalculate = false,
+    fills = {},
   ) =>
     app.request(path, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', admin },
-      body: JSON.stringify({ revision: 7, parameter_overrides, recalculate }),
+      body: JSON.stringify({
+        revision: 7,
+        parameter_overrides,
+        recalculate,
+        ...fills,
+      }),
     });
   assert.equal((await patch({ fast: 7 }, 'no')).status, 403);
   assert.equal((await patch({ duration: 17 })).status, 400);
+  assert.equal(
+    (await patch(undefined, 'no', false, { slippage_ticks: 1 })).status,
+    403,
+  );
+  assert.equal(
+    (await patch(undefined, 'yes', false, { participation_rate: 0 })).status,
+    400,
+  );
   assert.equal(writes, 0);
   assert.equal((await patch({ slow: 30, fast: 5, duration: 180 })).status, 200);
   assert.equal(calculation, undefined);
@@ -281,16 +338,34 @@ test('editing market parameters uses the loaded version and rebuilds only when e
   assert.equal((await patch(same, 'no', true)).status, 403);
   assert.equal((await patch(same, 'yes', true)).status, 200);
   assert.deepEqual(calculation, {
+    ...legacyFills,
     parameters: cfg.parameters,
     duration: cfg.duration,
   });
   assert.equal((await patch({ fast: 7, duration: '300' })).status, 200);
   assert.deepEqual(calculation, {
+    ...legacyFills,
     parameters: { ...version, fast: 7, duration: 300 },
     duration: 300,
   });
   assert.equal((await patch({})).status, 200);
-  assert.deepEqual(calculation, { parameters: version, duration: 60 });
+  assert.deepEqual(calculation, {
+    ...legacyFills,
+    parameters: version,
+    duration: 60,
+  });
+  const updatedFills = { participation_rate: 0.2, slippage_ticks: 1 };
+  assert.equal(
+    (await patch(undefined, 'yes', false, updatedFills)).status,
+    200,
+  );
+  assert.deepEqual(calculation, {
+    ...updatedFills,
+    parameters: cfg.parameters,
+    duration: cfg.duration,
+  });
+  assert.equal((await patch(undefined, 'yes', false, legacyFills)).status, 200);
+  assert.equal(calculation, undefined);
   assert.deepEqual(cfg.parameters, { fast: 5 });
 });
 
@@ -592,6 +667,7 @@ class Signals(Strategy):
           history_version: number;
           runner: {
             manifest: {
+              config: { slippage_ticks: number; participation_rate: number };
               runtime_hash: string;
               checkpoint_version?: number;
               resumed_runtime_hash?: string;
@@ -599,6 +675,14 @@ class Signals(Strategy):
           };
         };
         assert.equal(saved.history_version, 3);
+        assert.equal(
+          saved.runner.manifest.config.slippage_ticks,
+          settings.slippage_ticks,
+        );
+        assert.equal(
+          saved.runner.manifest.config.participation_rate,
+          settings.participation_rate,
+        );
         const upgraded = structuredClone(saved);
         delete upgraded.runner.manifest.checkpoint_version;
         upgraded.runner.manifest.runtime_hash =

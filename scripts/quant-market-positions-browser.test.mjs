@@ -817,6 +817,8 @@ test(
       const input = route.request().postDataJSON();
       assert.equal(input.version_id, version.id);
       assert.deepEqual(input.parameter_overrides, { ...defaults, fast: 7 });
+      assert.equal(input.participation_rate, 0.2);
+      assert.equal(input.slippage_ticks, 1);
       loaded = {
         ...monitors[0],
         id: 'custom-run',
@@ -830,6 +832,9 @@ test(
           ...monitors[0].config,
           symbol: input.symbol,
           display_symbol: input.display_symbol,
+          option_execution: input.option_execution,
+          participation_rate: input.participation_rate,
+          slippage_ticks: input.slippage_ticks,
           parameters: input.parameter_overrides,
         },
       };
@@ -844,6 +849,7 @@ test(
         json: {
           defaults,
           current: loaded.config.parameters,
+          fill_settings: { participation_rate: 0.2, slippage_ticks: 1 },
           revision: 1,
           canEdit: true,
         },
@@ -854,6 +860,8 @@ test(
       assert.deepEqual(input, {
         revision: 1,
         parameter_overrides: { ...defaults, duration: 300 },
+        participation_rate: 0.5,
+        slippage_ticks: 0,
       });
       loaded = {
         ...loaded,
@@ -863,6 +871,8 @@ test(
         config: {
           ...loaded.config,
           duration: 300,
+          participation_rate: input.participation_rate,
+          slippage_ticks: input.slippage_ticks,
           parameters: input.parameter_overrides,
         },
       };
@@ -872,6 +882,22 @@ test(
     await page.getByRole('button', { name: '策略菜单' }).click();
     await page.getByRole('menuitem', { name: '添加策略提示' }).click();
     const picker = page.getByRole('dialog', { name: /添加策略提示/ });
+    await picker.getByLabel('信号标的').fill('KQ.m@CFFEX.IM');
+    await picker.getByLabel('信号标的').press('Tab');
+    assert.equal(await picker.getByLabel('成交量参与率').inputValue(), '0.1');
+    await picker.getByLabel('成交量参与率').fill('0');
+    await picker
+      .getByRole('alert')
+      .filter({ hasText: '参与率须大于' })
+      .waitFor();
+    assert.equal(
+      await picker
+        .getByRole('button', { name: '添加', exact: true })
+        .isDisabled(),
+      true,
+    );
+    await picker.getByLabel('成交量参与率').fill('0.2');
+    await picker.getByLabel('滑点（最小跳动数）').fill('1');
     await picker.getByRole('spinbutton', { name: 'fast' }).fill('7');
     await picker.getByRole('button', { name: '添加', exact: true }).click();
     await picker.waitFor({ state: 'hidden' });
@@ -882,6 +908,13 @@ test(
     await visibility.click();
     await card.getByRole('button', { name: '编辑 参数测试 参数' }).click();
     const editor = page.getByRole('dialog', { name: '策略参数 · 参数测试' });
+    assert.equal(await editor.getByLabel('成交量参与率').inputValue(), '0.2');
+    assert.equal(
+      await editor.getByLabel('滑点（最小跳动数）').inputValue(),
+      '1',
+    );
+    await editor.getByLabel('成交量参与率').fill('0.5');
+    await editor.getByLabel('滑点（最小跳动数）').fill('0');
     assert.equal(
       await editor.getByRole('spinbutton', { name: 'fast' }).inputValue(),
       '7',

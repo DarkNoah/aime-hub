@@ -61,14 +61,61 @@ export const commandDisposition = {
   },
 } satisfies Processor;
 
+type NamespaceSource = (
+  context: RequestContext,
+) => Promise<readonly { id: string; description?: string }[]> | undefined;
+
+const namespaceHeader = '<tools>\nAdded deferred tool namespaces:';
+
+export function isMcpNamespacePrompt(content: unknown) {
+  return (
+    typeof content === 'string' &&
+    content.startsWith(namespaceHeader + '\n') &&
+    content.endsWith('\n</tools>')
+  );
+}
+
+async function namespacePrompt(
+  source: NamespaceSource,
+  context: RequestContext,
+) {
+  try {
+    const namespaces = await source(context);
+    if (!namespaces?.length) return;
+    const lines = namespaces.map(({ id, description }) => {
+      const summary = description
+        ?.trim()
+        .replace(/\s+/g, ' ')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;');
+      return summary ? `- ${id} ${summary}` : `- ${id}`;
+    });
+    return [namespaceHeader, ...lines, '</tools>'].join('\n');
+  } catch {
+    // A failed MCP catalog must not prevent an otherwise independent model call.
+    console.warn('MCP namespaces unavailable for this model step');
+  }
+}
+
 /** Each queued execution keeps the author and browser binding of its model step. */
-export function deferredToolContext(runContext?: RequestContext) {
+export function deferredToolContext(
+  runContext?: RequestContext,
+  getNamespaces?: NamespaceSource,
+) {
   return {
     id: 'deferred-tool-context',
-    async processInputStep({ tools, requestContext, state }) {
+    async processInputStep({ tools, activeTools, requestContext, state }) {
       const source = runContext ?? requestContext;
+      state.namespacePrompt = undefined;
       if (!source || (!tools?.exec && !tools?.exec_command)) return;
       const snapshot = new RequestContext(source.entries());
+      if (
+        getNamespaces &&
+        tools.exec &&
+        (!activeTools || activeTools.includes('exec'))
+      )
+        state.namespacePrompt = await namespacePrompt(getNamespaces, snapshot);
       const stepTools = { ...tools };
       const promptTools = tools as Record<string, BackgroundPromptTool>;
       state.nativePrompt = generateBackgroundTaskSystemPrompt(promptTools);
@@ -106,17 +153,24 @@ export function deferredToolContext(runContext?: RequestContext) {
       // Mastra appends a shared scheduler guide to the first system message.
       // Keep it for tools that support the full set of native scheduling options.
       const [system, ...rest] = prompt;
+      let result = prompt;
       if (
-        system?.role !== 'system' ||
-        typeof state.nativePrompt !== 'string' ||
-        !state.nativePrompt ||
-        !system.content.endsWith(state.nativePrompt)
-      )
-        return;
-      const content =
-        system.content.slice(0, -state.nativePrompt.length) +
-        (state.otherToolsPrompt ?? '');
-      return { prompt: [{ ...system, content: content.trimEnd() }, ...rest] };
+        system?.role === 'system' &&
+        typeof state.nativePrompt === 'string' &&
+        state.nativePrompt &&
+        system.content.endsWith(state.nativePrompt)
+      ) {
+        const content =
+          system.content.slice(0, -state.nativePrompt.length) +
+          (state.otherToolsPrompt ?? '');
+        result = [{ ...system, content: content.trimEnd() }, ...rest];
+      }
+      if (typeof state.namespacePrompt === 'string')
+        result = [
+          { role: 'system', content: state.namespacePrompt },
+          ...result,
+        ];
+      if (result !== prompt) return { prompt: result };
     },
   } satisfies Processor;
 }

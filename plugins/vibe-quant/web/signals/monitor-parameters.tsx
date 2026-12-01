@@ -13,7 +13,11 @@ import {
   Skeleton,
 } from '@app/plugin-ui';
 import { toast } from 'sonner';
-import type { SignalMonitor } from '../../signal-types';
+import type { SignalMonitor, MonitorFillSettings } from '../../signal-types';
+import {
+  MonitorFillFields,
+  useMonitorFillFields,
+} from './monitor-fill-settings';
 import { runVersionName } from '../../strategy-version';
 import { errorText, parseObject } from '../strategies/format';
 
@@ -21,6 +25,7 @@ type Parameters = Record<string, unknown>;
 interface ParameterSnapshot {
   defaults: Parameters;
   current: Parameters;
+  fill_settings: MonitorFillSettings;
   revision: number;
   canEdit: boolean;
 }
@@ -78,11 +83,16 @@ export function MonitorParametersDialog({
     parameters: Parameters,
     revision: number,
     recalculate: boolean,
+    fillSettings?: MonitorFillSettings,
   ) => Promise<void>;
 }) {
   const [snapshot, setSnapshot] = useState<ParameterSnapshot>();
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
+  const fills = useMonitorFillFields({
+    ...item.config,
+    ...snapshot?.fill_settings,
+  });
   useEffect(() => {
     const abort = new AbortController();
     void pluginRequest<ParameterSnapshot>(
@@ -102,13 +112,20 @@ export function MonitorParametersDialog({
   }, [pluginId, item.id]);
 
   const unchanged =
-    !!snapshot && value === JSON.stringify(snapshot.current, null, 2);
+    !!snapshot &&
+    !fills.changed &&
+    value === JSON.stringify(snapshot.current, null, 2);
   const rebuild = unchanged && !!item.config.option_execution;
 
   async function save() {
-    if (!snapshot || busy) return;
+    if (!snapshot || busy || fills.invalidRate || fills.invalidSlip) return;
     try {
-      await onSave(parseObject(value), snapshot.revision, rebuild);
+      await onSave(
+        parseObject(value),
+        snapshot.revision,
+        rebuild,
+        fills.changed ? fills.settings : undefined,
+      );
     } catch (cause) {
       toast.error(errorText(cause));
     }
@@ -136,12 +153,18 @@ export function MonitorParametersDialog({
           viewportProps={{ className: 'max-h-[60svh] [&>div]:block!' }}
         >
           {snapshot ? (
-            <MonitorParameterFields
-              value={value}
-              onChange={setValue}
-              defaults={snapshot.defaults}
-              readOnly={busy || !snapshot.canEdit}
-            />
+            <div className="space-y-4 px-1">
+              <MonitorFillFields
+                fields={fills}
+                disabled={busy || !snapshot.canEdit}
+              />
+              <MonitorParameterFields
+                value={value}
+                onChange={setValue}
+                defaults={snapshot.defaults}
+                readOnly={busy || !snapshot.canEdit}
+              />
+            </div>
           ) : error ? (
             <p role="alert" className="text-sm text-destructive">
               {error}
@@ -156,7 +179,12 @@ export function MonitorParametersDialog({
           </Button>
           {snapshot?.canEdit && (
             <Button
-              disabled={busy || (unchanged && !rebuild)}
+              disabled={
+                busy ||
+                fills.invalidRate ||
+                fills.invalidSlip ||
+                (unchanged && !rebuild)
+              }
               onClick={() => void save()}
             >
               {busy

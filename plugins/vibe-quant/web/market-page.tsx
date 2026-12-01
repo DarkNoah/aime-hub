@@ -730,10 +730,19 @@ export function MarketPage({
           item={parameterMonitor}
           busy={!!hints.busy}
           onClose={() => setParameterMonitor(undefined)}
-          onSave={async (parameter_overrides, revision, recalculate) => {
+          onSave={async (
+            parameter_overrides,
+            revision,
+            recalculate,
+            fillSettings,
+          ) => {
             const next = await hints.change(
               { ...parameterMonitor, revision },
-              { parameter_overrides, ...(recalculate && { recalculate }) },
+              {
+                parameter_overrides,
+                ...fillSettings,
+                ...(recalculate && { recalculate }),
+              },
             );
             if (!next) return;
             if (next.id !== parameterMonitor.id) {

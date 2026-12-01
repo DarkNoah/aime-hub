@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { pluginRequest } from '@app/plugin-sdk/web';
 import { toast } from 'sonner';
-import type { MarketStrategyHint, SignalMonitor } from '../../signal-types';
+import type {
+  MarketStrategyHint,
+  MonitorFillSettings,
+  SignalMonitor,
+} from '../../signal-types';
 import { errorText } from '../strategies/format';
 
 export function useStrategyHints(
@@ -77,11 +81,12 @@ export function useStrategyHints(
     item: SignalMonitor,
     patch: Partial<
       Pick<SignalMonitor, 'enabled' | 'notifications_enabled' | 'notifications'>
-    > & {
-      deleted?: boolean;
-      parameter_overrides?: Record<string, unknown>;
-      recalculate?: boolean;
-    },
+    > &
+      Partial<MonitorFillSettings> & {
+        deleted?: boolean;
+        parameter_overrides?: Record<string, unknown>;
+        recalculate?: boolean;
+      },
   ) {
     if (pending.current) return false;
     pending.current = true;

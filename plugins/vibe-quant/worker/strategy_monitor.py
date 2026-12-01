@@ -287,7 +287,8 @@ def main():
                     config=RunConfig(initial_cash=config['initial_cash'], start=first, checkpoint_interval=60,
                                      benchmark_symbol=config['symbol'], pnl_mode='points' if points else 'currency',
                                      option_execution=config.get('option_execution'),
-                                     participation_rate=0.1 if config.get('option_execution') else 1,
+                                     participation_rate=config.get('participation_rate', 0.1 if config.get('option_execution') else 1),
+                                     slippage_ticks=config.get('slippage_ticks', 0),
                                      point_cost=config.get('point_cost', 0)),
                     params={**config['parameters'], 'symbol':config['symbol'], 'duration':config['duration'], 'execution_model':execution_model},
                     output_dir=directory / 'runs', on_event=output)

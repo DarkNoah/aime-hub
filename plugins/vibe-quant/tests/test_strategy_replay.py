@@ -54,6 +54,16 @@ def run(directory, snapshot, indices, strategy=SOURCE):
 
 
 class StrategyReplayTest(unittest.TestCase):
+    def test_option_entry_uses_saved_volume_participation_and_slippage(self):
+        snap, ticker = fixture(main=True, volumes=(13, 9, 20, 20, 20))
+        cfg = snap['config']
+        cfg.update(execution_model='actual_contract', initial_cash=100000, parameters={}, slippage_ticks=1)
+        for rate, expected in [(0.1, []), (0.2, [(ticker, 100.2)])]:
+            cfg['participation_rate'] = rate
+            with self.subTest(rate=rate), tempfile.TemporaryDirectory() as directory:
+                frames = run(Path(directory), snap, [1, 2])
+                self.assertEqual([(s['symbol'], round(s['price'], 2)) for s in frames[1]['signals']], expected)
+
     def test_frames_retain_causal_positions_protection_and_exits(self):
         with tempfile.TemporaryDirectory() as directory:
             frames = run(Path(directory), raw(), [1, 2, 3, 4, 5, 6])

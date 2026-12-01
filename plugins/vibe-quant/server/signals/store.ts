@@ -1,6 +1,9 @@
 import { SignalHistoryStore } from './history.js';
 import { normalizeOptionParameters } from '../../strategy-types.js';
-import { monitorExecutionModel } from '../../signal-types.js';
+import {
+  monitorExecutionModel,
+  monitorFillSettings,
+} from '../../signal-types.js';
 import { randomUUID } from 'node:crypto';
 import type {
   SignalMonitor,
@@ -34,6 +37,12 @@ export type MonitorRuntime = {
 };
 function readMonitor(payload: string): StoredMonitor {
   const row: StoredMonitor = JSON.parse(payload);
+  // Built-in monitors created before participation was persisted always ran with zero slippage.
+  if (
+    row.config.participation_rate === undefined &&
+    row.config.simulation_engine !== 'tqsdk'
+  )
+    row.config.slippage_ticks = 0;
   row.config = normalizeOptionParameters(row.config);
   return row;
 }
@@ -122,6 +131,7 @@ export class MonitorStore extends ClickHouseClient {
       engine: row.engine,
       config: {
         ...row.config,
+        ...monitorFillSettings(row.config),
         execution_model: monitorExecutionModel(row.config),
       },
       enabled: row.enabled,
@@ -159,7 +169,11 @@ export class MonitorStore extends ClickHouseClient {
       strategy_id,
       version_number,
       engine,
-      config: { ...config, execution_model: monitorExecutionModel(config) },
+      config: {
+        ...config,
+        ...monitorFillSettings(config),
+        execution_model: monitorExecutionModel(config),
+      },
       enabled: true,
       ...notificationOptions,
       deleted: false,
@@ -187,7 +201,10 @@ export class MonitorStore extends ClickHouseClient {
       SignalMonitor,
       'notifications' | 'notifications_enabled'
     > = {},
-    calculation?: Pick<SignalMonitorInput, 'parameters' | 'duration'>,
+    calculation?: Pick<
+      SignalMonitorInput,
+      'parameters' | 'duration' | 'slippage_ticks' | 'participation_rate'
+    >,
   ) {
     const previous = await this.get(id, owner);
     if (previous.deleted) {

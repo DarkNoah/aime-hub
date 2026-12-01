@@ -10,7 +10,11 @@ import type { PluginContext } from '@app/plugin-sdk/server';
 import type { SyncStatus } from '../../shared.js';
 import type { QuantConfig } from '../config.js';
 import type { StrategySignal } from '../../signal-types.js';
-import { monitorExecutionModel, signalPnlLabels } from '../../signal-types.js';
+import {
+  monitorExecutionModel,
+  monitorFillSettings,
+  signalPnlLabels,
+} from '../../signal-types.js';
 import { strategyNotifications } from '../../strategy-notifications.js';
 import type { StrategyStore } from '../strategies/store.js';
 import { StrategyError } from '../strategies/schema.js';
@@ -305,6 +309,7 @@ export class SignalWorker {
         join(directory, 'config.json'),
         JSON.stringify({
           ...row.config,
+          ...monitorFillSettings(row.config),
           monitor_id: row.id,
           execution_model: monitorExecutionModel(row.config),
           parameters: { ...version.parameters, ...row.config.parameters },

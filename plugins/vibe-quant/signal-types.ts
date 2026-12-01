@@ -45,6 +45,7 @@ export interface SignalMonitorInput extends Pick<
   simulation_engine?: 'builtin' | 'tqsdk';
   tq_options?: BacktestInput['tq_options'];
   slippage_ticks?: number;
+  participation_rate?: number;
   history_start?: number;
   /** Chart attachment is independent of the instrument used for calculation. */
   display_symbol?: string;
@@ -70,6 +71,34 @@ export function monitorExecutionModel(
 }
 export function isIndexSymbol(symbol: string) {
   return /^(SSE\.000|SZSE\.399)/.test(symbol);
+}
+export type MonitorFillSettings = Pick<
+  BacktestInput,
+  'participation_rate' | 'slippage_ticks'
+>;
+type FillConfig = Pick<
+  SignalMonitorInput,
+  | 'symbol'
+  | 'execution_model'
+  | 'simulation_engine'
+  | 'option_execution'
+  | keyof MonitorFillSettings
+>;
+
+export function usesVolumeParticipation(config: FillConfig) {
+  return (
+    config.simulation_engine !== 'tqsdk' &&
+    monitorExecutionModel(config) !== 'points'
+  );
+}
+
+export function monitorFillSettings(config: FillConfig): MonitorFillSettings {
+  return {
+    participation_rate: usesVolumeParticipation(config)
+      ? (config.participation_rate ?? (config.option_execution ? 0.1 : 1))
+      : 1,
+    slippage_ticks: config.slippage_ticks ?? 0,
+  };
 }
 export interface SignalMonitor {
   id: string;

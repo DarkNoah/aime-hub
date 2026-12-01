@@ -1,6 +1,10 @@
 import { createProviderInstance } from '../../mastra/providers/registry.js';
 import type { ResolveIssues } from '../../mastra/tools/issue.js';
 import type { McpService } from '../mcp/service.js';
+import {
+  isNonInteractiveTool,
+  NON_INTERACTIVE_TOOLS_CONTEXT,
+} from './non-interactive.js';
 import type { KnowledgeService } from '../knowledge/service.js';
 import type { AudioService } from '../audio/service.js';
 import type { ResolveAutomations } from '../../mastra/tools/automations.js';
@@ -70,6 +74,7 @@ export class ToolService {
     private readonly assets?: Pick<AssetService, 'record'>,
     private readonly mcp?: {
       getTools(userId?: string): Promise<ToolsInput>;
+      getNamespaces?: McpService['getNamespaces'];
       authorizations?: McpService['authorizations'];
     },
     private readonly plugins?: PluginService,
@@ -430,6 +435,20 @@ export class ToolService {
           : undefined,
       },
       options,
+    );
+  }
+
+  getMcpNamespaces(context: RequestContext, disabledTools: readonly string[]) {
+    const actor = context.get('userId');
+    const disabled = new Set(disabledTools);
+    const nonInteractive = context.get(NON_INTERACTIVE_TOOLS_CONTEXT);
+    return (
+      this.mcp?.getNamespaces?.(
+        typeof actor === 'string' ? actor : undefined,
+        (tool) =>
+          !disabled.has(tool.id) &&
+          (!nonInteractive || isNonInteractiveTool(tool)),
+      ) ?? Promise.resolve([])
     );
   }
 

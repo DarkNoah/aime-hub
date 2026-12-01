@@ -16,7 +16,10 @@ import type {
   StrategyReplayBatch,
   StrategyReplayFrame,
 } from '../../replay-types.js';
-import { monitorExecutionModel } from '../../signal-types.js';
+import {
+  monitorExecutionModel,
+  monitorFillSettings,
+} from '../../signal-types.js';
 import type { BacktestInput } from '../../strategy-types.js';
 import type { MarketStore } from '../clickhouse.js';
 import type { QuantConfig } from '../config.js';
@@ -237,8 +240,7 @@ export class StrategyReplaySessions {
           parameters: { ...version.parameters, ...monitor.config.parameters },
           start: Math.max(1, input.from - monitor.config.warmup_days * 86400),
           end: times.at(-1)!,
-          slippage_ticks: 0,
-          participation_rate: monitor.config.option_execution ? 0.1 : 1,
+          ...monitorFillSettings(monitor.config),
           annualization: 252,
           risk_free_rate: 0,
           benchmark_symbol: monitor.config.symbol,

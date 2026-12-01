@@ -215,7 +215,14 @@ export function AdminMcpPage() {
       try {
         saved([await api.mcp.get({ params: { id: server.id } })]);
       } catch {
-        saved([{ ...server, connectionStatus: 'error', toolCount: undefined }]);
+        saved([
+          {
+            ...server,
+            connectionStatus: 'error',
+            toolCount: undefined,
+            description: undefined,
+          },
+        ]);
       }
       toast.error(t(mcpErrorKey(cause)));
     } finally {
@@ -375,6 +382,11 @@ export function AdminMcpPage() {
                             {t(`mcp.status.${server.status}`)}
                           </Badge>
                         </div>
+                        {server.description && (
+                          <p className="text-sm whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]">
+                            {server.description}
+                          </p>
+                        )}
                         <p className="truncate font-mono text-xs text-muted-foreground">
                           {endpoint(server)}
                         </p>

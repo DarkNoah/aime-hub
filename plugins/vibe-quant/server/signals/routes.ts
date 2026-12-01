@@ -17,6 +17,8 @@ import {
   isIndexSymbol,
   monitorParameters,
   monitorExecutionModel,
+  monitorFillSettings,
+  usesVolumeParticipation,
   strategyHintDuration,
 } from '../../signal-types.js';
 import {
@@ -37,6 +39,7 @@ export const monitorSchema = z.object({
   display_engine: z.enum(['tqsdk', 'tushare', 'tdx']).optional(),
   tq_options: shape.tq_options,
   slippage_ticks: shape.slippage_ticks.optional(),
+  participation_rate: shape.participation_rate.optional(),
   history_start: shape.start.optional(),
   version_id: shape.version_id,
   symbol: shape.symbol,
@@ -181,6 +184,7 @@ export function signalRoutes(
         { ...version.parameters, ...row.config.parameters },
         row.config.duration,
       ),
+      fill_settings: monitorFillSettings(row.config),
       revision: row.revision,
       canEdit: !!c.get('isAdmin'),
     });
@@ -360,10 +364,10 @@ export function signalRoutes(
               history_start:
                 parsed.data.history_start ??
                 Math.floor(Date.now() / 1000) - 3650 * 86400,
-              slippage_ticks: parsed.data.slippage_ticks ?? 0,
             }
           : {}),
         ...calculation,
+        ...monitorFillSettings(parsed.data),
         ...(points || parsed.data.option_execution
           ? { execution_model: executionModel }
           : {}),
@@ -406,6 +410,8 @@ export function signalRoutes(
         notifications_enabled: z.boolean().optional(),
         notifications: strategyNotificationsSchema.optional(),
         parameter_overrides: overridesSchema,
+        slippage_ticks: monitorSchema.shape.slippage_ticks,
+        participation_rate: monitorSchema.shape.participation_rate,
         recalculate: z.boolean().optional(),
         deleted: z.boolean().optional(),
       })
@@ -415,13 +421,18 @@ export function signalRoutes(
     const owner = c.get('userId'),
       row = await monitors.get(c.req.param('id'), owner);
     const overrides = parsed.data.parameter_overrides;
+    const { participation_rate, slippage_ticks } = parsed.data;
+    const editsCalculation =
+      overrides !== undefined ||
+      participation_rate !== undefined ||
+      slippage_ticks !== undefined;
     const recalculate = parsed.data.recalculate === true;
     if (recalculate && (!overrides || !row.config.option_execution))
       throw new StrategyError('INVALID_MONITOR_CONFIG');
-    if (overrides && parsed.data.deleted)
+    if (editsCalculation && parsed.data.deleted)
       throw new StrategyError('INVALID_MONITOR_CONFIG');
     if (
-      overrides ||
+      editsCalculation ||
       (parsed.data.enabled && !parsed.data.deleted && !row.enabled)
     ) {
       if (!c.get('isAdmin'))
@@ -429,26 +440,42 @@ export function signalRoutes(
       await editable(row.strategy_id);
     }
     let calculation;
-    if (overrides) {
+    if (editsCalculation) {
       if (row.deleted) throw new StrategyError('MONITOR_NOT_FOUND', 404);
-      const version = await records.version(owner, row.config.version_id);
-      const next = resolveMonitorParameters(version.parameters, overrides);
-      const current = monitorParameters(
-        { ...version.parameters, ...row.config.parameters },
-        row.config.duration,
-      );
+      const currentFills = monitorFillSettings(row.config);
+      const fills = {
+        slippage_ticks: slippage_ticks ?? currentFills.slippage_ticks,
+        participation_rate:
+          participation_rate ?? currentFills.participation_rate,
+      };
       if (
-        !isDeepStrictEqual(
-          current,
-          monitorParameters(next.parameters, next.duration),
-        )
+        !usesVolumeParticipation(row.config) &&
+        fills.participation_rate !== 1
       )
-        calculation = next;
-      else if (recalculate)
-        calculation = {
-          parameters: row.config.parameters,
-          duration: row.config.duration,
-        };
+        throw new StrategyError('INVALID_MONITOR_CONFIG');
+      let next = {
+        parameters: row.config.parameters,
+        duration: row.config.duration,
+      };
+      let changed = !isDeepStrictEqual(currentFills, fills);
+      if (overrides) {
+        const version = await records.version(owner, row.config.version_id);
+        const updated = resolveMonitorParameters(version.parameters, overrides);
+        const current = monitorParameters(
+          { ...version.parameters, ...row.config.parameters },
+          row.config.duration,
+        );
+        if (
+          !isDeepStrictEqual(
+            current,
+            monitorParameters(updated.parameters, updated.duration),
+          )
+        ) {
+          next = updated;
+          changed = true;
+        }
+      }
+      if (changed || recalculate) calculation = { ...next, ...fills };
     }
     const result = await monitors.update(
       owner,

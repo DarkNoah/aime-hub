@@ -32,6 +32,10 @@ import {
   useOptionAvailability,
 } from '../strategies/option-execution-settings';
 import { MonitorParameterFields } from './monitor-parameters';
+import {
+  MonitorFillFields,
+  useMonitorFillFields,
+} from './monitor-fill-settings';
 
 export function StrategyPicker({
   pluginId,
@@ -68,6 +72,11 @@ export function StrategyPicker({
     SignalMonitor['config']['option_execution']
   >(defaultOptionExecution);
   const optionExecution = !native && available ? options : undefined;
+  const fills = useMonitorFillFields({
+    symbol: sourceSymbol.trim(),
+    simulation_engine: simulationEngine,
+    option_execution: optionExecution,
+  });
   const [selected, setSelected] = useState('');
   const [primaryVersion, setPrimaryVersion] = useState<StrategyVersion>();
   const [parameters, setParameters] = useState('');
@@ -132,7 +141,8 @@ export function StrategyPicker({
 
   async function add() {
     const strategy = items?.find((item) => item.id === selected);
-    if (!strategy || !version || busy) return;
+    if (!strategy || !version || busy || fills.invalidRate || fills.invalidSlip)
+      return;
     setBusy(true);
     setError('');
     try {
@@ -147,6 +157,7 @@ export function StrategyPicker({
             symbol: sourceSymbol.trim(),
             display_symbol: symbol,
             simulation_engine: simulationEngine,
+            ...fills.settings,
             option_execution: optionExecution,
             ...(native
               ? {
@@ -288,6 +299,7 @@ export function StrategyPicker({
                 </p>
               </div>
             )}
+            <MonitorFillFields fields={fills} disabled={busy || !canRun} />
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}
@@ -372,6 +384,8 @@ export function StrategyPicker({
               !version ||
               !sourceSymbol.trim() ||
               available === undefined ||
+              fills.invalidRate ||
+              fills.invalidSlip ||
               !canRun ||
               busy
             }

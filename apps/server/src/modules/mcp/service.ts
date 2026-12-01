@@ -26,6 +26,18 @@ type Client = ReturnType<typeof createMcpClient>;
 type ToolMap = Awaited<ReturnType<Client['listTools']>>;
 type Connection = { client: Client; revision: string; tools: ToolMap };
 
+function identifier(value: string) {
+  return value.replace(/[^a-zA-Z0-9_]/g, '_');
+}
+
+function namespace(name: string) {
+  return `mcp__${identifier(name)}`;
+}
+
+function serverDescription(connection: Connection, name: string) {
+  return connection.client.getServerInstructions()[name]?.trim() || undefined;
+}
+
 /** Connection configuration lives in native MCP client metadata, without a transport discriminator. */
 export class McpService {
   private mutations = Promise.resolve();
@@ -56,7 +68,7 @@ export class McpService {
       revision,
       status: row.status,
       ...this.runtimeState(
-        { id: row.id, revision, status: row.status, config },
+        { id: row.id, name, revision, status: row.status, config },
         userId,
       ),
       createdAt: row.createdAt.toISOString(),
@@ -65,9 +77,9 @@ export class McpService {
   }
 
   private runtimeState(
-    server: Pick<McpServer, 'id' | 'revision' | 'status' | 'config'>,
+    server: Pick<McpServer, 'id' | 'name' | 'revision' | 'status' | 'config'>,
     userId?: string,
-  ): Pick<McpServer, 'connectionStatus' | 'toolCount'> {
+  ): Pick<McpServer, 'connectionStatus' | 'toolCount' | 'description'> {
     if (server.status !== 'published') return { connectionStatus: 'unloaded' };
     const key = this.connectionKey(server, userId);
     const state = this.loadStates.get(key);
@@ -77,6 +89,7 @@ export class McpService {
     return connection?.revision === server.revision
       ? {
           connectionStatus: 'loaded',
+          description: serverDescription(connection, server.name),
           toolCount: Object.keys(connection.tools).length,
         }
       : { connectionStatus: 'unloaded' };
@@ -300,10 +313,14 @@ export class McpService {
   }
 
   /** Agents share the process-owned clients. Constructing an Agent never creates a client. */
-  async getTools(userId?: string): Promise<ToolMap> {
+  private async catalog(
+    userId?: string,
+    allowed?: (tool: ToolMap[string]) => boolean,
+  ) {
     if (this.stopping) throw new McpError('MCP_UNAVAILABLE', 503);
     const servers = await this.published();
     const tools: ToolMap = {};
+    const namespaces = new Map<string, string | undefined>();
     for (const server of servers) {
       if (server.config.oauth) {
         if (
@@ -327,15 +344,40 @@ export class McpService {
       );
       // Read only: slow admin connection checks must not stall ongoing chats.
       // Missing connections are recovered by startup or an explicit connection test.
-      if (connection?.revision === server.revision) {
-        for (const [name, tool] of Object.entries(connection.tools)) {
-          if (Object.hasOwn(tools, name))
-            throw new McpError('MCP_TOOL_NAME_CONFLICT', 409);
-          tools[name] = tool;
-        }
+      if (connection?.revision !== server.revision) continue;
+      for (const [name, tool] of Object.entries(connection.tools)) {
+        if (Object.hasOwn(tools, name))
+          throw new McpError('MCP_TOOL_NAME_CONFLICT', 409);
+        tools[name] = tool;
+      }
+      if (
+        allowed &&
+        Object.values(connection.tools).some(
+          (tool) => tool.execute && allowed(tool),
+        )
+      ) {
+        const id = namespace(server.name);
+        namespaces.set(
+          id,
+          namespaces.get(id) ?? serverDescription(connection, server.name),
+        );
       }
     }
-    return tools;
+    return { tools, namespaces };
+  }
+
+  async getTools(userId?: string): Promise<ToolMap> {
+    return (await this.catalog(userId)).tools;
+  }
+
+  async getNamespaces(
+    userId: string | undefined,
+    allowed: (tool: ToolMap[string]) => boolean,
+  ) {
+    const { namespaces } = await this.catalog(userId, allowed);
+    return [...namespaces]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([id, description]) => ({ id, description }));
   }
 
   /** Read the native catalog over the resident client; serialize reads with connection replacement. */
@@ -598,12 +640,10 @@ export class McpService {
     return Object.fromEntries(
       Object.entries(tools).map(([nativeName, tool]) => {
         // MCP tools run inside exec: preserve full names instead of applying provider name limits.
-        const identifier = (value: string) =>
-          value.replace(/[^a-zA-Z0-9_]/g, '_');
         const toolName = nativeName.startsWith(`${server.name}_`)
           ? nativeName.slice(server.name.length + 1)
           : nativeName;
-        const name = `mcp__${identifier(server.name)}__${identifier(toolName)}`;
+        const name = `${namespace(server.name)}__${identifier(toolName)}`;
         if (names.has(name)) throw new McpError('MCP_TOOL_NAME_CONFLICT', 409);
         names.add(name);
         const execute = tool.execute;

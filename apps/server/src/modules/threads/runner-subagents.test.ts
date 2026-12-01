@@ -35,6 +35,7 @@ test(
       ...getAgent('code')!,
       id: 'test:worker',
       instructions: 'CHILD_INSTRUCTIONS',
+      disabledTools: ['mcp__wechat_mcp__read'],
       model: 'mock/child',
       agents: {
         self: 'testWorker',
@@ -66,6 +67,10 @@ test(
         );
         calls.push('child');
         assert.match(JSON.stringify(options.prompt), /CHILD_INSTRUCTIONS/);
+        assert.doesNotMatch(
+          JSON.stringify(options.prompt),
+          /<tools>|mcp__wechat_mcp/,
+        );
         childEnvironments.push(
           JSON.stringify(options.prompt).match(
             /You are powered by the model named [^.]+\./g,
@@ -190,7 +195,18 @@ test(
       } as unknown as LanguageModelService,
       root,
       undefined,
-      { buildTools: async () => ({ read_file: readFile, exec }) },
+      {
+        buildTools: async () => ({ read_file: readFile, exec }),
+        getMcpNamespaces: async (context, disabled) => {
+          assert.equal(context.get('userId'), 'alice');
+          return disabled.includes('mcp__wechat_mcp__read')
+            ? []
+            : [
+                { id: 'mcp__plain', description: undefined },
+                { id: 'mcp__wechat_mcp', description: '微信多账号消息服务。' },
+              ];
+        },
+      },
       {
         getConfig: async () => parent,
         getAgent: async (_id, options) => buildAgent(parent, options),
@@ -234,6 +250,20 @@ test(
       await delay(10);
     }
     assert.deepEqual(calls, ['parent', 'child', 'child', 'parent']);
+    for (const call of parentModel.doStreamCalls) {
+      assert.deepEqual(
+        call.prompt
+          .filter(
+            (message) =>
+              message.role === 'system' &&
+              message.content.startsWith('<tools>'),
+          )
+          .map((message) => message.content),
+        [
+          '<tools>\nAdded deferred tool namespaces:\n- mcp__plain\n- mcp__wechat_mcp 微信多账号消息服务。\n</tools>',
+        ],
+      );
+    }
     for (const call of [
       ...parentModel.doStreamCalls,
       ...childModel.doStreamCalls,

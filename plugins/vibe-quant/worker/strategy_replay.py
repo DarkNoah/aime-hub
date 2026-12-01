@@ -53,6 +53,7 @@ def replay(directory):
                                          pnl_mode='points' if config.get('execution_model') == 'points' else 'currency',
                                          option_execution=config.get('option_execution'),
                                          participation_rate=config.get('participation_rate', 1),
+                                         slippage_ticks=config.get('slippage_ticks', 0),
                                          point_cost=config.get('point_cost', 0), benchmark_symbol=config['symbol']),
                         params={**config['parameters'], 'symbol': config['symbol'], 'duration': config['duration'],
                                 'execution_model': config['execution_model']},

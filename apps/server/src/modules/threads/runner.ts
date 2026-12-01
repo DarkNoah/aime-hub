@@ -78,6 +78,7 @@ import { ModelCompatibilityProcessor } from '../../mastra/processors/model-compa
 import {
   commandDisposition,
   deferredToolContext,
+  isMcpNamespacePrompt,
 } from '../../mastra/processors/deferred-tool-context.js';
 import { MemoryMDProcessor } from '../../mastra/processors/memory-md.js';
 import { IncompleteToolCallsProcessor } from '../../mastra/processors/incomplete-tool-calls.js';
@@ -113,7 +114,8 @@ export function createChatRunner(
   models: LanguageModelService,
   workspaceRoot: string,
   projects?: Pick<ProjectService, 'get'>,
-  tools?: Pick<ToolService, 'buildTools'>,
+  tools?: Pick<ToolService, 'buildTools'> &
+    Partial<Pick<ToolService, 'getMcpNamespaces'>>,
   agents?: Pick<AgentService, 'getConfig' | 'getAgent'> &
     Partial<Pick<AgentService, 'available'>>,
   usage?: Pick<UsageService, 'record'> &
@@ -554,7 +556,9 @@ export function createChatRunner(
                   inputModalities(await childModel()),
                 ),
                 compatibility,
-                deferredToolContext(),
+                deferredToolContext(undefined, (context) =>
+                  tools?.getMcpNamespaces?.(context, child.disabledTools),
+                ),
               ],
               outputProcessors: [compatibility, commandDisposition],
               instructions: async () =>
@@ -915,7 +919,9 @@ export function createChatRunner(
               ...inputProcessors,
               compatibility,
               interrupted,
-              deferredToolContext(requestContext),
+              deferredToolContext(requestContext, (context) =>
+                tools?.getMcpNamespaces?.(context, config.disabledTools),
+              ),
             ],
             outputProcessors: [
               interrupted,
@@ -948,12 +954,13 @@ export function createChatRunner(
               }
             },
             delegation: {
-              // Each child supplies its own model identity in its environment block.
+              // Each child supplies its own model identity and permitted MCP namespaces.
               messageFilter: ({ messages }) =>
                 messages.filter(
                   (message) =>
                     message.role !== 'system' ||
-                    message.content !== environmentPrompt,
+                    (message.content !== environmentPrompt &&
+                      !isMcpNamespacePrompt(message.content)),
                 ),
             },
             onStepFinish: async (event) => {
