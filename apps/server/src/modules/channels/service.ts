@@ -63,6 +63,8 @@ export class ChannelService {
       | 'createThread'
       | 'run'
       | 'runGroupChat'
+      | 'withWorkspaceFiles'
+      | 'resolveWorkspaceFile'
     >,
     projects: Pick<ProjectService, 'assertMember' | 'preferences'>,
     plugins: Pick<PluginRoomAccess, 'assertAccess' | 'isAdmin'>,
@@ -76,6 +78,7 @@ export class ChannelService {
       this.targets,
       new SecretBox(secret, 'weixin-channel-v1'),
       mastra,
+      threads,
       runtimeDb,
     );
   }

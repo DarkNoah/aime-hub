@@ -9,6 +9,7 @@ import type {
   WeixinSettings,
 } from '@aime/shared/channels';
 import { SecretBox } from '../../lib/secret-box.js';
+import { saveWeixinAttachments, type WeixinWorkspace } from './weixin-files.js';
 import { WeixinReplies } from './weixin-replies.js';
 import {
   pollWeixin,
@@ -52,9 +53,10 @@ export class WeixinChannels {
     private targets: ChannelTargets,
     private secrets: SecretBox,
     private mastra: Mastra,
+    private threads: WeixinWorkspace,
     runtimeDb: DataSource = db,
   ) {
-    this.replies = new WeixinReplies(db, secrets, targets, runtimeDb);
+    this.replies = new WeixinReplies(db, secrets, targets, runtimeDb, threads);
   }
 
   private async loginContext(actor: string, scope: ChannelScope) {
@@ -272,7 +274,7 @@ export class WeixinChannels {
         { ...credentials, accountId: row.external_bot_id },
         cursor,
         signal,
-        ({ contextToken, ...message }) =>
+        ({ contextToken, media, ...message }) =>
           this.targets.deliver(
             {
               id: row.id,
@@ -282,7 +284,7 @@ export class WeixinChannels {
               roomDelivery: 'bot-thread',
             },
             message,
-            async (db, target, inputId) => {
+            async (db, target, inputId, actor) => {
               let instructions =
                 '这条私信缺少微信回复凭据，请等对方发来新消息后再回复。';
               if (contextToken) {
@@ -291,12 +293,23 @@ export class WeixinChannels {
                   senderId: message.senderId,
                   contextToken,
                 });
-                instructions = `回复原发件人请调用 reply_weixin，传入 messageId=${inputId} 和 text（回复正文）。`;
+                instructions = `回复原发件人请调用 reply_weixin，传入 messageId=${inputId}，可提供 text（回复正文）或 attachments（工作区附件），也可同时提供。`;
               }
               if (target.type === 'room')
                 instructions +=
                   '这是一条私信。仅在聊天室成员需要知晓时，用 send_message 单独说明相关事项。';
-              return `\n${instructions}\n\n微信用户消息：`;
+              const paths = await saveWeixinAttachments(
+                this.threads,
+                actor,
+                target.id,
+                inputId,
+                media,
+                signal,
+              );
+              const attachments = paths.length
+                ? '\n微信附件（工作区）：\n' + paths.join('\n')
+                : '';
+              return `\n${instructions}${attachments}\n\n微信用户消息：`;
             },
           ),
       );

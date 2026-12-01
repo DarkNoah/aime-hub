@@ -26,10 +26,19 @@ export function normalizeTranscriptionAudio(
   return normalizeAudio(data, signal);
 }
 
+/** Weixin SILK encoding expects a mono PCM source at a known sample rate. */
+export function normalizeWeixinVoice(data: Buffer, signal: AbortSignal) {
+  return normalizeAudio(data, signal, { forceConvert: true, timeoutMs: 60000 });
+}
+
 async function normalizeAudio(
   data: Buffer,
   signal?: AbortSignal,
-  options: { maxBytes?: number; timeoutMs?: number } = {},
+  options: {
+    maxBytes?: number;
+    timeoutMs?: number;
+    forceConvert?: boolean;
+  } = {},
 ) {
   const maxBytes = options.maxBytes ?? Infinity;
   signal?.throwIfAborted();
@@ -53,7 +62,7 @@ async function normalizeAudio(
     )
       throw new ThreadError('AUDIO_INVALID');
   }
-  if (mimeType === 'audio/wav') {
+  if (mimeType === 'audio/wav' && !options.forceConvert) {
     try {
       wavMetadata(data);
       return data;

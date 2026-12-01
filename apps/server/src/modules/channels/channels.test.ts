@@ -1,9 +1,23 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { randomBytes, randomUUID } from 'node:crypto';
+import {
+  mkdtemp,
+  readFile,
+  writeFile,
+  rm,
+  realpath,
+  symlink,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { MessageItem } from 'chat-adapter-weixin';
+import { wavFixture } from '../tools/file-content-fixtures.js';
+import type { WeixinReply } from '../../mastra/tools/reply-weixin.js';
 import { DataSource } from 'typeorm';
 import { Mastra } from '@mastra/core/mastra';
 import { InMemoryStore } from '@mastra/core/storage';
+import { CompositeFilesystem, LocalFilesystem } from '@mastra/core/workspace';
 import { RequestContext } from '@mastra/core/request-context';
 import type { ToolExecutionContext } from '@mastra/core/tools';
 import type { ToolsInput } from '@mastra/core/agent';
@@ -183,6 +197,11 @@ test(
 
     const projects = new ProjectService(db);
     const rooms = new GroupChatService(db, projects);
+    const workspace = await realpath(
+      await mkdtemp(join(tmpdir(), 'weixin-channel-test-')),
+    );
+    t.after(() => rm(workspace, { recursive: true, force: true }));
+    let compositeProject = false;
     const memory = fakeMemory();
     const accepted: { threadId: string; text: string }[] = [];
     let failNext = false;
@@ -190,7 +209,16 @@ test(
       memory.memory,
       {
         async createWorkspace() {
-          return '/workspace';
+          return workspace;
+        },
+        async projectFilesystem() {
+          const local = (path: string) =>
+            new LocalFilesystem({ basePath: path, contained: true });
+          return compositeProject
+            ? new CompositeFilesystem({
+                mounts: { '/.uploads': local(join(workspace, '.uploads')) },
+              })
+            : local(workspace);
         },
         async validate() {},
         async open({ thread }) {
@@ -514,14 +542,41 @@ test(
           client_id: string;
           context_token: string;
           to_user_id: string;
-          item_list: { text_item: { text: string } }[];
+          item_list: MessageItem[];
         }[] = [];
         const cursors: string[] = [];
+        const hello: MessageItem[] = [
+          { type: 1, text_item: { text: 'hello weixin' } },
+        ];
+        let inboundItems = hello;
+        let failUpload = false;
+        const encrypted = new Map<string, Buffer>();
+        let downloads = 0;
         wx.mock.method(
           globalThis,
           'fetch',
           async (input: string | URL, init: RequestInit) => {
             const url = new URL(input);
+            if (url.hostname === 'novac2c.cdn.weixin.qq.com') {
+              assert.equal(
+                new Headers(init.headers).has('authorization'),
+                false,
+              );
+              const param = url.searchParams.get('encrypted_query_param')!;
+              if (url.pathname.endsWith('/upload')) {
+                if (failUpload) {
+                  failUpload = false;
+                  return new Response('', { status: 503 });
+                }
+                encrypted.set(param, Buffer.from(init.body as Uint8Array));
+                return new Response(null, {
+                  headers: { 'x-encrypted-param': param },
+                });
+              }
+              assert.equal(url.pathname, '/c2c/download');
+              downloads++;
+              return new Response(new Uint8Array(encrypted.get(param)!));
+            }
             assert.equal(url.origin, 'https://ilinkai.weixin.qq.com');
             switch (url.pathname) {
               case '/ilink/bot/get_bot_qrcode':
@@ -552,7 +607,7 @@ test(
                   from_user_id: 'scanner@im.wechat',
                   message_type: 1,
                   context_token: contextToken,
-                  item_list: [{ type: 1, text_item: { text: 'hello weixin' } }],
+                  item_list: inboundItems,
                 };
                 return Response.json({
                   ret: 0,
@@ -567,6 +622,15 @@ test(
                   ],
                 });
               }
+              case '/ilink/bot/getuploadurl': {
+                const body = JSON.parse(String(init.body));
+                assert.equal(body.to_user_id, 'scanner@im.wechat');
+                assert.equal(
+                  new Headers(init.headers).get('authorization'),
+                  'Bearer fixture-bot-token',
+                );
+                return Response.json({ upload_param: body.filekey });
+              }
               case '/ilink/bot/sendmessage': {
                 assert.equal(
                   new Headers(init.headers).get('authorization'),
@@ -576,8 +640,7 @@ test(
                 sent.push(msg);
                 assert.equal(msg.message_type, 2);
                 assert.equal(msg.message_state, 2);
-                assert.equal(msg.item_list[0].type, 1);
-                const text = msg.item_list[0].text_item.text;
+                const text = msg.item_list[0].text_item?.text;
                 if (text === 'timeout') throw new Error('connection reset');
                 if (text === 'reject') return Response.json({ ret: -2 });
                 return Response.json({ ret: 0 });
@@ -679,7 +742,7 @@ test(
         const invoke = (
           tool: ToolsInput[string],
           messageId: string,
-          text: string,
+          content: string | Omit<WeixinReply, 'messageId'>,
           actor = 'alice',
           signal?: AbortSignal,
         ) => {
@@ -688,14 +751,20 @@ test(
           return (
             tool as {
               execute(
-                input: { messageId: string; text: string },
+                input: WeixinReply,
                 ctx: ToolExecutionContext,
               ): Promise<string>;
             }
-          ).execute({ messageId, text }, {
-            requestContext,
-            abortSignal: signal,
-          } as ToolExecutionContext);
+          ).execute(
+            {
+              messageId,
+              ...(typeof content === 'string' ? { text: content } : content),
+            },
+            {
+              requestContext,
+              abortSignal: signal,
+            } as ToolExecutionContext,
+          );
         };
         assert.deepEqual(
           await provider.replies.tools({ ...room, scopeKey: 'user:alice' }),
@@ -723,7 +792,7 @@ test(
         assert.equal(sent.length, 1);
         assert.equal(sent[0].context_token, contextToken);
         assert.equal(sent[0].to_user_id, 'scanner@im.wechat');
-        assert.equal(sent[0].item_list[0].text_item.text, 'hello');
+        assert.equal(sent[0].item_list[0].text_item?.text, 'hello');
         assert.ok(sent[0].client_id);
         assert.deepEqual(
           (await rooms.messages('alice', projectRoom.id, { limit: 20 }))
@@ -750,6 +819,89 @@ test(
         );
         assert.equal(sent.length, 2);
         assert.match(await invoke(roomTool, roomMessage.id, 'reject'), /拒绝/);
+        const png = Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFOkAAAAASUVORK5CYII=',
+          'base64',
+        );
+        const doc = Buffer.from('workspace attachment');
+        const wav = wavFixture();
+        await Promise.all([
+          writeFile(join(workspace, 'plot.png'), png),
+          writeFile(join(workspace, 'report.pdf'), doc),
+          writeFile(join(workspace, 'voice.wav'), wav),
+        ]);
+        await symlink('/etc/passwd', join(workspace, 'outside'));
+        assert.match(
+          await invoke(roomTool, roomMessage.id, {
+            attachments: [{ path: 'outside' }],
+          }),
+          /读取失败/,
+        );
+        const mediaReply = {
+          text: 'documents',
+          attachments: [
+            { path: 'plot.png' },
+            { path: 'report.pdf' },
+            { path: 'voice.wav', as: 'voice' as const },
+          ],
+        };
+        const start = sent.length;
+        failUpload = true;
+        assert.match(
+          await invoke(roomTool, roomMessage.id, mediaReply),
+          /1\/4/,
+        );
+        assert.equal(sent.length, start + 1);
+        assert.match(
+          await invoke(roomTool, roomMessage.id, mediaReply),
+          /已发送/,
+        );
+        assert.deepEqual(
+          sent.slice(start).map((m) => m.item_list[0].type),
+          [1, 2, 4, 3],
+        );
+        assert.match(
+          await invoke(roomTool, roomMessage.id, mediaReply),
+          /已发送/,
+        );
+        assert.equal(sent.length, start + 4);
+        const media = sent
+          .slice(start + 1)
+          .map((m) => structuredClone(m.item_list[0]));
+        assert.equal(media[2].voice_item?.encode_type, 6);
+        assert.ok(media[2].voice_item!.playtime! >= 980);
+        media[1].file_item!.file_name = '../../report.pdf';
+        inboundItems = media;
+        incomingId++;
+        await forceDue();
+        await poll();
+        const mediaInput = accepted.at(-1)!;
+        assert.equal(mediaInput.threadId, bot.threadId);
+        const paths = mediaInput.text
+          .split('\n')
+          .filter((line) => line.startsWith('.tmp/weixin/'));
+        assert.equal(paths.length, 3, mediaInput.text);
+        assert.equal(downloads, 3);
+        assert.ok(paths.every((path) => !path.includes('..')));
+        const files = await Promise.all(
+          paths.map((path) => readFile(join(workspace, path))),
+        );
+        assert.ok(files[0].equals(png));
+        assert.ok(files[1].equals(doc));
+        assert.equal(files[2].toString('ascii', 0, 4), 'RIFF');
+        const mediaId = /messageId=([\w-]+)/.exec(mediaInput.text)![1];
+        assert.match(
+          await invoke(roomTool, mediaId, {
+            attachments: [{ path: paths[1] }],
+          }),
+          /已发送/,
+        );
+        assert.deepEqual(
+          (await rooms.messages('alice', projectRoom.id, { limit: 20 }))
+            .messages,
+          [],
+        );
+        inboundItems = hello;
         await service.targets.setTarget('alice', project, saved.id, {
           type: 'thread',
         });
@@ -761,7 +913,7 @@ test(
         assert.equal(accepted.length, before);
         await forceDue();
         await poll();
-        assert.deepEqual(cursors, ['', '41', '41']);
+        assert.deepEqual(cursors, ['', '41', '42', '42']);
         assert.equal(accepted.length, before + 1);
         const fixed = accepted.at(-1)!;
         const match = /reply_weixin，传入 messageId=([\w-]+)/.exec(fixed.text);
@@ -795,7 +947,47 @@ test(
           await invoke(threadTool, match[1], 'thread reply'),
           /已发送/,
         );
-        assert.equal(sent.at(-1)?.item_list[0].text_item.text, 'thread reply');
+        assert.equal(sent.at(-1)?.item_list[0].text_item?.text, 'thread reply');
+        // One invalid attachment must not discard the transcript or the original voice.
+        compositeProject = true;
+        const voice = structuredClone(media[2]);
+        voice.voice_item!.text = 'voice transcript';
+        const invalid = structuredClone(media[1]);
+        invalid.file_item!.media!.aes_key = 'invalid';
+        inboundItems = [voice, invalid];
+        incomingId++;
+        await forceDue();
+        const countBefore = accepted.length;
+        failNext = true;
+        await poll();
+        assert.equal(accepted.length, countBefore);
+        await forceDue();
+        await poll();
+        assert.equal(accepted.length, countBefore + 1);
+        const received = accepted.at(-1)!;
+        assert.equal(received.threadId, thread.id);
+        assert.match(received.text, /voice transcript/);
+        assert.match(received.text, /附件 2 未保存/);
+        const voicePath = received.text
+          .split('\n')
+          .find((line) => line.startsWith('.uploads/.tmp/weixin/'))!;
+        assert.ok(voicePath?.endsWith('/voice.wav'), received.text);
+        const fixedMediaId = /messageId=([\w-]+)/.exec(received.text)![1];
+        assert.match(
+          await invoke(threadTool, fixedMediaId, {
+            attachments: [{ path: voicePath }],
+          }),
+          /已发送/,
+        );
+        assert.equal(
+          sent.at(-1)?.item_list[0].file_item?.file_name,
+          'voice.wav',
+        );
+        assert.equal(
+          (await readFile(join(workspace, voicePath))).toString('ascii', 0, 4),
+          'RIFF',
+        );
+        inboundItems = hello;
         incomingId++;
         contextToken = undefined;
         await forceDue();

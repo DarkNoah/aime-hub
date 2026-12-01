@@ -24,6 +24,7 @@ type PrepareReply = (
   db: EntityManager,
   target: NativeChannelTarget,
   inputId: string,
+  actor: string,
 ) => Promise<string>;
 type DeliveryRow = BoundTarget & {
   scope_key: string;
@@ -204,7 +205,7 @@ export class ChannelTargets {
       const inputId = stableId(id, messageId).slice(0, 32);
       const messageText = async (target: NativeChannelTarget) => {
         const reply = prepareReply
-          ? await prepareReply(db, target, inputId)
+          ? await prepareReply(db, target, inputId, actor)
           : '';
         return `[${displayName} · ${message.senderId}]${reply}\n${message.text}`;
       };

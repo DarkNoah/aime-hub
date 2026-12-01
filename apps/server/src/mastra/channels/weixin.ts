@@ -1,10 +1,12 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { hasWeixinMedia } from './weixin-media.js';
 import { AgentChannels } from '@mastra/core/channels';
 import type { Mastra } from '@mastra/core/mastra';
 import {
   createWeixinAdapter,
   WeixinProtocolClient,
   type WeixinMessage,
+  type MessageItem,
 } from 'chat-adapter-weixin';
 import type { ChannelMessage } from '@aime/shared/channels';
 
@@ -98,7 +100,10 @@ export type WeixinCredentials = {
   token: string;
   baseUrl: string;
 };
-function protocolClient(credentials: WeixinCredentials, signal: AbortSignal) {
+export function protocolClient(
+  credentials: WeixinCredentials,
+  signal: AbortSignal,
+) {
   return new WeixinProtocolClient({
     baseUrl: weixinApiOrigin(credentials.baseUrl),
     token: credentials.token,
@@ -118,12 +123,12 @@ function protocolClient(credentials: WeixinCredentials, signal: AbortSignal) {
   });
 }
 
-export async function sendWeixinText(
+export async function sendWeixinItem(
   credentials: WeixinCredentials,
   recipient: string,
   contextToken: string,
   clientId: string,
-  text: string,
+  item: MessageItem,
   signal: AbortSignal,
 ) {
   await protocolClient(credentials, signal).sendMessage(
@@ -135,7 +140,7 @@ export async function sendWeixinText(
         message_type: 2,
         message_state: 2,
         context_token: contextToken,
-        item_list: [{ type: 1, text_item: { text } }],
+        item_list: [item],
       },
     },
     { timeoutMs: 15_000 },
@@ -148,7 +153,7 @@ export async function pollWeixin(
   cursor: string,
   signal: AbortSignal,
   deliver: (
-    message: ChannelMessage & { contextToken?: string },
+    message: ChannelMessage & { contextToken?: string; media: MessageItem[] },
   ) => Promise<void>,
 ) {
   const client = protocolClient(credentials, signal);
@@ -167,7 +172,10 @@ export async function pollWeixin(
       raw.from_user_id &&
       !raw.group_id &&
       raw.item_list?.some(
-        (item) => item.type === 1 && item.text_item?.text?.trim(),
+        (item) =>
+          (item.type === 1 && item.text_item?.text?.trim()) ||
+          hasWeixinMedia(item) ||
+          !!item.voice_item?.text,
       ),
   );
   if (messages.length) {
@@ -175,17 +183,22 @@ export async function pollWeixin(
       ...credentials,
       polling: { enabled: false },
     });
+    // Routing is independent of media decoding. Keep the original envelope for
+    // per-attachment error reporting if the SDK rejects a malformed media key.
+    const originalById = new Map<string, WeixinMessage>();
     const channels = new AgentChannels({
       adapters: { weixin: { adapter, typingStatus: false } },
       handlers: {
         onDirectMessage: async (_thread, msg) => {
-          if (!msg.author.isBot && msg.text.trim())
+          const raw = originalById.get(msg.id) ?? (msg.raw as WeixinMessage);
+          const media = (raw?.item_list ?? []).filter(hasWeixinMedia);
+          if (!msg.author.isBot && (msg.text.trim() || media.length))
             await deliver({
               id: msg.id,
               senderId: msg.author.userId,
               text: msg.text.trim(),
-              contextToken: (msg.raw as WeixinMessage | undefined)
-                ?.context_token,
+              contextToken: raw?.context_token,
+              media,
             });
         },
         onMention: false,
@@ -201,12 +214,38 @@ export async function pollWeixin(
       if (!sdk) throw new Error('Weixin channel failed to initialize');
       for (const raw of messages) {
         signal.throwIfAborted();
-        const message = adapter.parseMessage(raw);
+        let message;
+        try {
+          message = adapter.parseMessage(raw);
+        } catch (error) {
+          if (!raw.item_list?.some(hasWeixinMedia)) throw error;
+          const routingItems = raw.item_list.map(
+            ({ type, text_item, voice_item, ref_msg }) => ({
+              type,
+              text_item,
+              ref_msg,
+              voice_item: voice_item?.text
+                ? { text: voice_item.text }
+                : undefined,
+            }),
+          );
+          message = adapter.parseMessage({
+            ...raw,
+            client_id:
+              raw.client_id ??
+              (raw.seq == null
+                ? createHash('sha256').update(JSON.stringify(raw)).digest('hex')
+                : undefined),
+            item_list: routingItems,
+          });
+          originalById.set(message.id, raw);
+        }
         // Postgres deduplicates successful deliveries. An unsuccessful batch must be replayable.
         await sdk.processMessage(adapter, message.threadId, message, {
           deduplicate: false,
           propagateHandlerErrors: true,
         });
+        originalById.delete(message.id);
       }
     } finally {
       await channels.sdk?.shutdown();

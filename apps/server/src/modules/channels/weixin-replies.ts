@@ -2,8 +2,18 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { DataSource, EntityManager } from 'typeorm';
 import { ORPCError } from '@orpc/server';
 import type { SecretBox } from '../../lib/secret-box.js';
-import { sendWeixinText } from '../../mastra/channels/weixin.js';
-import { createWeixinReplyTool } from '../../mastra/tools/reply-weixin.js';
+import type { MessageItem } from 'chat-adapter-weixin';
+import { readReplyFile, type WeixinWorkspace } from './weixin-files.js';
+import { uploadWeixinAttachment } from '../../mastra/channels/weixin-media.js';
+import {
+  protocolClient,
+  sendWeixinItem,
+  type WeixinCredentials,
+} from '../../mastra/channels/weixin.js';
+import {
+  createWeixinReplyTool,
+  type WeixinReply,
+} from '../../mastra/tools/reply-weixin.js';
 import {
   nextChannelThreadId,
   type ChannelReplyTarget,
@@ -24,6 +34,7 @@ export class WeixinReplies {
     private secrets: SecretBox,
     private targets: ChannelTargets,
     private runtimeDb: DataSource,
+    private threads: WeixinWorkspace,
   ) {}
 
   async record(
@@ -67,21 +78,19 @@ export class WeixinReplies {
     )
       return {};
     return {
-      reply_weixin: createWeixinReplyTool((actor, messageId, text, signal) =>
-        this.send(connection.id, target, actor, messageId, text, signal),
+      reply_weixin: createWeixinReplyTool((actor, reply, signal) =>
+        this.send(connection.id, target, actor, reply, signal),
       ),
     };
   }
 
-  private async send(
+  private async authorize(
     connectionId: string,
     target: ChannelReplyTarget,
     actor: string,
     messageId: string,
-    text: string,
     signal: AbortSignal,
   ) {
-    const hash = createHash('sha256').update(text).digest('hex');
     const denied =
       '当前会话无法回复这条微信消息。请检查消息编号、渠道账号和触发目标。';
     try {
@@ -91,7 +100,7 @@ export class WeixinReplies {
         return denied;
       throw error;
     }
-    const claim = await this.db.transaction(async (db) => {
+    return this.db.transaction(async (db) => {
       // The agent may start during admission. Wait for that delivery to commit, then
       // read the receipt in a fresh statement snapshot, including its actual target.
       await db.query(
@@ -124,63 +133,178 @@ export class WeixinReplies {
         !row.sender_ids.includes(context.senderId)
       )
         return denied;
-      const credentials = {
+      const credentials: WeixinCredentials = {
         ...JSON.parse(this.secrets.open(row.credential, row.id)),
         accountId: context.accountId,
       };
       signal.throwIfAborted();
-      const reserved = await db.query(
-        `INSERT INTO weixin_reply_attempts(message_id,content_hash) VALUES ($1,$2)
-        ON CONFLICT DO NOTHING RETURNING message_id`,
-        [messageId, hash],
-      );
-      if (!reserved.length) {
-        const [prior] = await db.query(
-          'SELECT sent FROM weixin_reply_attempts WHERE message_id=$1 AND content_hash=$2',
-          [messageId, hash],
-        );
-        return prior?.sent
-          ? '这条回复已发送到微信。'
-          : '这条回复已尝试发送，结果尚未确认，请勿重复发送。';
-      }
       return { credentials, context };
     });
-    if (typeof claim === 'string') return claim;
+  }
+
+  private async send(
+    connectionId: string,
+    target: ChannelReplyTarget,
+    actor: string,
+    reply: WeixinReply,
+    signal: AbortSignal,
+  ) {
+    const { messageId } = reply;
+    const route = () =>
+      this.authorize(connectionId, target, actor, messageId, signal);
+    const initial = await route();
+    if (typeof initial === 'string') return initial;
+    const text = reply.text?.trim();
+    const parts: (
+      { text: string } | { path: string; as?: 'file' | 'voice' }
+    )[] = [...(text ? [{ text }] : []), ...(reply.attachments ?? [])];
+    let completed = 0;
+    for (const part of parts) {
+      signal.throwIfAborted();
+      const current = completed ? await route() : initial;
+      if (typeof current === 'string') return current;
+      let hash: string;
+      let prepare: () => Promise<MessageItem>;
+      if ('text' in part) {
+        // Keep the receipt keys of replies sent before attachments were supported.
+        hash = createHash('sha256').update(part.text).digest('hex');
+        prepare = async () => ({ type: 1, text_item: { text: part.text } });
+      } else {
+        let file: Awaited<ReturnType<typeof readReplyFile>>;
+        try {
+          file = await readReplyFile(
+            this.threads,
+            actor,
+            target.id,
+            part.path,
+            signal,
+          );
+        } catch {
+          return signal.aborted
+            ? '用户中止了操作'
+            : `已完成 ${completed}/${parts.length} 项，附件读取失败：${part.path}。请检查当前工作区的文件路径和大小。`;
+        }
+        hash = createHash('sha256')
+          .update(JSON.stringify(['attachment', part.as ?? 'auto', file.name]))
+          .update(file.data)
+          .digest('hex');
+        prepare = () =>
+          uploadWeixinAttachment(
+            protocolClient(current.credentials, signal),
+            current.context.senderId,
+            file.name,
+            file.data,
+            part.as,
+            signal,
+          );
+      }
+      const result = await this.sendPart(
+        messageId,
+        hash,
+        current,
+        prepare,
+        signal,
+        'path' in part ? route : undefined,
+      );
+      if (!result.ok)
+        return parts.length > 1
+          ? `已完成 ${completed}/${parts.length} 项。${result.message}`
+          : result.message;
+      completed++;
+    }
+    return parts.length > 1
+      ? `已发送到微信，共 ${completed} 项。`
+      : '已发送到微信。';
+  }
+
+  private async sendPart(
+    messageId: string,
+    hash: string,
+    route: { credentials: WeixinCredentials; context: ReplyContext },
+    prepare: () => Promise<MessageItem>,
+    signal: AbortSignal,
+    refresh?: () => ReturnType<WeixinReplies['authorize']>,
+  ) {
+    const key = [messageId, hash];
+    const previous = async () => {
+      const [row] = await this.db.query(
+        'SELECT sent FROM weixin_reply_attempts WHERE message_id=$1 AND content_hash=$2',
+        key,
+      );
+      return (
+        row && {
+          ok: row.sent as boolean,
+          message: row.sent
+            ? '已发送到微信。'
+            : '这条回复已尝试发送，结果尚未确认，请勿重复发送。',
+        }
+      );
+    };
+    const prior = await previous();
+    if (prior) return prior;
+    let item: MessageItem;
+    try {
+      signal.throwIfAborted();
+      item = await prepare();
+    } catch {
+      return {
+        ok: false,
+        message: signal.aborted
+          ? '用户中止了操作'
+          : '微信附件准备或上传失败。本项可以重试；语音也可以按文件发送。',
+      };
+    }
+    if (refresh) {
+      const updated = await refresh();
+      if (typeof updated === 'string') return { ok: false, message: updated };
+      route = updated;
+    }
+    signal.throwIfAborted();
+    // Reserve immediately before the external send. A failed or interrupted
+    // CDN upload has no recipient-visible effect and can always be retried.
+    const reserved = await this.db.query(
+      `INSERT INTO weixin_reply_attempts(message_id,content_hash) VALUES ($1,$2)
+      ON CONFLICT DO NOTHING RETURNING message_id`,
+      key,
+    );
+    if (!reserved.length)
+      return (
+        (await previous()) ?? { ok: false, message: '发送状态已变化，请重试。' }
+      );
     const release = () =>
       this.db.query(
         'DELETE FROM weixin_reply_attempts WHERE message_id=$1 AND content_hash=$2',
-        [messageId, hash],
+        key,
       );
     if (signal.aborted) {
       await release();
-      return '用户中止了操作';
+      return { ok: false, message: '用户中止了操作' };
     }
     try {
-      await sendWeixinText(
-        claim.credentials,
-        claim.context.senderId,
-        claim.context.contextToken,
+      await sendWeixinItem(
+        route.credentials,
+        route.context.senderId,
+        route.context.contextToken,
         randomUUID(),
-        text,
+        item,
         signal,
       );
     } catch (error) {
-      // Only an explicit iLink business error confirms the request was refused.
-      if (
+      const refused =
         error instanceof Error &&
-        error.message.startsWith('sendMessage failed: ret=')
-      ) {
-        await release();
-        return '微信拒绝了这条回复，请检查渠道登录状态或请对方再发一条私信。';
-      }
-      return signal.aborted
+        error.message.startsWith('sendMessage failed: ret=');
+      if (refused) await release();
+      const message = signal.aborted
         ? '用户中止了操作'
-        : '微信发送结果未确认，请勿重复发送。';
+        : refused
+          ? '微信拒绝了这条回复，请检查渠道登录状态或请对方再发一条私信。'
+          : '微信发送结果未确认，请勿重复发送。';
+      return { ok: false, message };
     }
     await this.db.query(
       'UPDATE weixin_reply_attempts SET sent=true WHERE message_id=$1 AND content_hash=$2',
-      [messageId, hash],
+      key,
     );
-    return '已发送到微信。';
+    return { ok: true, message: '已发送到微信。' };
   }
 }
