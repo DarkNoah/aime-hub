@@ -1,4 +1,4 @@
-import { ChannelSettings } from '@/components/channels/settings';
+import { ChannelsLink } from '@/components/channels/link';
 import { hasAdminRole } from '@aime/shared';
 import { useAuthSession } from '@/features/auth/session-context';
 import {
@@ -361,7 +361,7 @@ function RoomContent({
           : room.projectId
             ? room.canManageMembers
             : room.createdBy === userId) && (
-          <ChannelSettings
+          <ChannelsLink
             compact
             projectId={room.projectId ?? undefined}
             pluginId={room.pluginId ?? undefined}

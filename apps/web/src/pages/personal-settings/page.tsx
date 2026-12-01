@@ -1,4 +1,4 @@
-import { ChannelSettings } from '@/components/channels/settings';
+import { ChannelsLink } from '@/components/channels/link';
 import {
   useCallback,
   useContext,
@@ -294,7 +294,7 @@ export function PersonalSettingsPage() {
     <div className="mx-auto max-w-4xl space-y-8">
       <PageHeader
         title={t('nav.personalSettings')}
-        actions={<ChannelSettings />}
+        actions={<ChannelsLink />}
         description={t('personalSettings.description')}
       />
       <Tabs defaultValue="profile" className="gap-6">

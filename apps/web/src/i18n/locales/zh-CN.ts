@@ -4,6 +4,13 @@ export const zhCN = {
   'channels.tokenError':
     '无法验证 Telegram Bot token，请检查 token 及服务器到 Telegram 的网络连接。',
   'channels.heading': '消息渠道',
+  'channels.personalDescription': '管理接入个人工作区的消息渠道。',
+  'channels.projectDescription': '管理本项目的消息渠道。每个项目单独配置。',
+  'channels.pluginDescription': '管理 {{name}} 插件工作区的消息渠道。',
+  'channels.telegramDescription':
+    '接收发给机器人的私信，以及群聊中 @机器人的消息。',
+  'channels.configure': '配置 {{name}}',
+  'channels.threadLoadError': '无法加载可选的聊天线程。',
   'channels.description': '此范围内的 Telegram 消息会触发所选目标。',
   'channels.enabled': '已启用',
   'channels.disabled': '已停用',

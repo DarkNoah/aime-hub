@@ -23,7 +23,7 @@ import { PersonalChatSettingsProvider } from '@/components/chat/personal-chat-se
 import { ThreadNavigationProvider } from '@/components/chat/thread-navigation-provider';
 import { Sidebar } from './sidebar';
 import { RoomUnreadProvider } from '@/pages/group-chats/unread-provider';
-import { adminNavigation } from './navigation';
+import { adminNavigation, workspaceNavigation } from './navigation';
 import { NotificationProvider } from '@/features/notifications/notification-provider';
 import { BrowserDock } from '@/components/browser/dock';
 import { BrowserPanelOpenContext } from '@/components/browser/layout-context';
@@ -88,23 +88,19 @@ function LayoutContent() {
   const title =
     (isGroupChat && !isProject
       ? 'groupChat.heading'
-      : location.pathname === '/knowledge'
-        ? 'nav.knowledge'
-        : location.pathname === '/automations'
-          ? 'nav.automations'
-          : location.pathname === '/skills'
-            ? 'nav.skills'
-            : location.pathname === '/agents'
-              ? 'localAgents.title.personal'
-              : location.pathname === '/settings'
-                ? 'nav.personalSettings'
-                : isProject
-                  ? 'nav.projects'
-                  : isChat
-                    ? 'nav.chats'
-                    : adminNavigation.find(
-                        (item) => item.to === location.pathname,
-                      )?.label) ?? 'nav.home';
+      : location.pathname === '/channels' ||
+          (location.pathname.startsWith('/plugins/') &&
+            location.pathname.endsWith('/channels'))
+        ? 'channels.heading'
+        : location.pathname === '/settings'
+          ? 'nav.personalSettings'
+          : isProject
+            ? 'nav.projects'
+            : isChat
+              ? 'nav.chats'
+              : [...workspaceNavigation, ...adminNavigation].find(
+                  (item) => item.to === location.pathname,
+                )?.label) ?? 'nav.home';
 
   useEffect(() => {
     const desktop = window.matchMedia('(min-width: 768px)');

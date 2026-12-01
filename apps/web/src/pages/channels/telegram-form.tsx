@@ -1,6 +1,5 @@
 import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Cable } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   telegramSettingsSchema,
@@ -9,15 +8,6 @@ import {
 } from '@aime/shared/channels';
 import { api, apiErrorCode } from '@/lib/rpc';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/password-input';
 import { Label } from '@/components/ui/label';
@@ -30,43 +20,6 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-
-export function ChannelSettings({
-  projectId,
-  pluginId,
-  compact,
-}: ChannelScope & { compact?: boolean }) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button
-          variant={compact ? 'ghost' : 'outline'}
-          size={compact ? 'icon-sm' : 'default'}
-          aria-label={t('channels.heading')}
-          title={t('channels.heading')}
-        >
-          <Cable />
-          {!compact && t('channels.heading')}
-        </Button>
-      </DialogTrigger>
-      {open && (
-        <DialogContent className="flex max-h-[90dvh] flex-col">
-          <DialogHeader>
-            <DialogTitle>{t('channels.heading')}</DialogTitle>
-            <DialogDescription>{t('channels.description')}</DialogDescription>
-          </DialogHeader>
-          <ChannelEditor
-            key={JSON.stringify([projectId, pluginId])}
-            projectId={projectId}
-            pluginId={pluginId}
-          />
-        </DialogContent>
-      )}
-    </Dialog>
-  );
-}
 
 const channelErrors: Record<
   string,
@@ -83,77 +36,32 @@ const channelErrors: Record<
 
 type ThreadOption = { id: string; title: string };
 
-function ChannelEditor({ projectId, pluginId }: ChannelScope) {
-  const { t } = useTranslation();
-  const [loaded, setLoaded] = useState<{
-    connection: TelegramConnection | null;
-    threads: ThreadOption[];
-  }>();
-  const [error, setError] = useState(false);
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    const options = { signal: controller.signal };
-    const input = { scope: { projectId, pluginId } };
-    void Promise.all([
-      api.channels.get(input, options),
-      api.channels.threads(input, options),
-    ])
-      .then(([connection, threads]) => {
-        if (!controller.signal.aborted) setLoaded({ connection, threads });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setError(true);
-      });
-    return () => controller.abort();
-  }, [projectId, pluginId, retry]);
-  if (error)
-    return (
-      <div role="alert">
-        {t('errors.generic')}{' '}
-        <Button
-          variant="outline"
-          onClick={() => {
-            setError(false);
-            setRetry((n) => n + 1);
-          }}
-        >
-          {t('chat.retry')}
-        </Button>
-      </div>
-    );
-  if (!loaded) return <p role="status">{t('chat.loading')}</p>;
-  return (
-    <TelegramForm
-      scope={{ projectId, pluginId }}
-      initial={loaded.connection}
-      threads={loaded.threads}
-    />
-  );
-}
-
-function TelegramForm({
+export function TelegramForm({
   scope,
-  initial,
-  threads,
+  saved,
+  onSave,
+  onRemove,
+  pending,
+  setPending,
 }: {
   scope: ChannelScope;
-  initial: TelegramConnection | null;
-  threads: ThreadOption[];
+  saved: TelegramConnection | null;
+  onSave: (connection: TelegramConnection) => void;
+  onRemove: () => void;
+  pending: boolean;
+  setPending: (pending: boolean) => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
-  const [saved, setSaved] = useState(initial);
-  const [enabled, setEnabled] = useState(initial?.enabled ?? true);
+  const [enabled, setEnabled] = useState(saved?.enabled ?? true);
   const [token, setToken] = useState('');
-  const [senders, setSenders] = useState(initial?.senderIds.join(', ') ?? '');
+  const [senders, setSenders] = useState(saved?.senderIds.join(', ') ?? '');
   const [target, setTarget] = useState<'room' | 'thread'>(
-    initial?.target.type ?? 'room',
+    saved?.target.type ?? 'room',
   );
   const [threadId, setThreadId] = useState(
-    initial?.target.type === 'thread' ? (initial.target.threadId ?? '') : '',
+    saved?.target.type === 'thread' ? (saved.target.threadId ?? '') : '',
   );
-  const [pending, setPending] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const data = telegramSettingsSchema.safeParse({
     enabled,
@@ -204,7 +112,7 @@ function TelegramForm({
               scope,
               data: data.data,
             });
-            setSaved(value);
+            onSave(value);
             setSenders(value.senderIds.join(', '));
             setThreadId(
               value.target.type === 'thread'
@@ -219,21 +127,12 @@ function TelegramForm({
       >
         <fieldset disabled={pending} className="space-y-4">
           <div className="flex items-center gap-2">
-            <span className="font-semibold">Telegram</span>
-            <Badge variant="secondary">
-              {t(
-                !saved
-                  ? 'channels.unconfigured'
-                  : saved.enabled
-                    ? 'channels.enabled'
-                    : 'channels.disabled',
-              )}
-            </Badge>
+            <Label htmlFor={id + '-enabled'}>{t('channels.enable')}</Label>
             <Switch
+              id={id + '-enabled'}
               className="ml-auto"
               checked={enabled}
               onCheckedChange={setEnabled}
-              aria-label={t('channels.enable')}
             />
           </div>
           <div className="space-y-1.5">
@@ -277,34 +176,13 @@ function TelegramForm({
             </Select>
           </div>
           {target === 'thread' && (
-            <div className="space-y-1.5">
-              <Label htmlFor={id + '-thread'}>{t('channels.thread')}</Label>
-              <Select
-                value={threadId || 'auto'}
-                onValueChange={(v) => setThreadId(v === 'auto' ? '' : v)}
-                disabled={pending}
-              >
-                <SelectTrigger id={id + '-thread'} className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="auto">
-                    {t('channels.autoThread')}
-                  </SelectItem>
-                  {threadId &&
-                    !threads.some((item) => item.id === threadId) && (
-                      <SelectItem value={threadId} disabled>
-                        {threadId}
-                      </SelectItem>
-                    )}
-                  {threads.map((item) => (
-                    <SelectItem value={item.id} key={item.id}>
-                      {item.title}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <ThreadSelect
+              id={id + '-thread'}
+              scope={scope}
+              threadId={threadId}
+              onChange={setThreadId}
+              pending={pending}
+            />
           )}
           {saved && (
             <div className="space-y-1.5 rounded-md border p-3">
@@ -346,13 +224,7 @@ function TelegramForm({
                   }
                   void perform(async () => {
                     await api.channels.removeTelegram({ scope });
-                    setSaved(null);
-                    setEnabled(true);
-                    setToken('');
-                    setSenders('');
-                    setTarget('room');
-                    setThreadId('');
-                    setConfirmRemove(false);
+                    onRemove();
                     toast.success(t('channels.removed'));
                   });
                 }}
@@ -369,5 +241,85 @@ function TelegramForm({
         </fieldset>
       </form>
     </ScrollArea>
+  );
+}
+
+function ThreadSelect({
+  id,
+  scope: { projectId, pluginId },
+  threadId,
+  onChange,
+  pending,
+}: {
+  id: string;
+  scope: ChannelScope;
+  threadId: string;
+  onChange: (value: string) => void;
+  pending: boolean;
+}) {
+  const { t } = useTranslation();
+  const [threads, setThreads] = useState<ThreadOption[]>();
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    void api.channels
+      .threads(
+        { scope: { projectId, pluginId } },
+        { signal: controller.signal },
+      )
+      .then((result) => {
+        if (!controller.signal.aborted) {
+          setThreads(result);
+          setError(false);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError(true);
+      });
+    return () => controller.abort();
+  }, [projectId, pluginId, attempt]);
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{t('channels.thread')}</Label>
+      <Select
+        value={threadId || 'auto'}
+        onValueChange={(v) => onChange(v === 'auto' ? '' : v)}
+        disabled={pending}
+      >
+        <SelectTrigger id={id} className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="auto">{t('channels.autoThread')}</SelectItem>
+          {threadId && !threads?.some((item) => item.id === threadId) && (
+            <SelectItem value={threadId} disabled>
+              {threadId}
+            </SelectItem>
+          )}
+          {threads?.map((item) => (
+            <SelectItem value={item.id} key={item.id}>
+              {item.title}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 text-xs text-muted-foreground"
+        >
+          {t('channels.threadLoadError')}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setAttempt((n) => n + 1)}
+          >
+            {t('chat.retry')}
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }

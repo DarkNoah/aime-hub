@@ -2,6 +2,16 @@ export const en = {
   'channels.tokenError':
     'Could not verify this bot token. Check the token and server connectivity to Telegram.',
   'channels.heading': 'Message channels',
+  'channels.personalDescription':
+    'Manage the message channels connected to your personal workspace.',
+  'channels.projectDescription':
+    'Manage message channels for this project. Each project has its own settings.',
+  'channels.pluginDescription':
+    'Manage message channels for the {{name}} plugin workspace.',
+  'channels.telegramDescription':
+    'Receive direct messages to your bot and @mentions in group chats.',
+  'channels.configure': 'Configure {{name}}',
+  'channels.threadLoadError': 'Could not load the available chat threads.',
   'channels.description':
     'Incoming Telegram messages trigger the selected target in this scope.',
   'channels.enabled': 'Enabled',

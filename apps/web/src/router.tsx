@@ -47,6 +47,9 @@ const PersonalAutomationsPage = lazy(() =>
     default: m.PersonalAutomationsPage,
   })),
 );
+const ChannelsPage = lazy(() =>
+  import('@/pages/channels/page').then((m) => ({ default: m.ChannelsPage })),
+);
 const PersonalSkillsPage = lazy(() =>
   import('@/pages/skills/page').then((m) => ({
     default: m.PersonalSkillsPage,
@@ -250,6 +253,16 @@ const routeTree = rootRoute.addChildren([
         personalGroupChatRoute,
         createRoute({
           getParentRoute: () => layoutRoute,
+          path: '/channels',
+          component: ChannelsPage,
+        }),
+        createRoute({
+          getParentRoute: () => layoutRoute,
+          path: '/plugins/$pluginId/channels',
+          component: ChannelsPage,
+        }),
+        createRoute({
+          getParentRoute: () => layoutRoute,
           path: '/group-chats/plugins/$pluginId',
           validateSearch: validateGroupChatSearch,
           component: GroupChatsPage,
@@ -330,6 +343,11 @@ const routeTree = rootRoute.addChildren([
         }),
         projectRoute.addChildren([
           projectGroupChatRoute,
+          createRoute({
+            getParentRoute: () => projectRoute,
+            path: 'channels',
+            component: ChannelsPage,
+          }),
           createRoute({
             getParentRoute: () => projectRoute,
             path: 'environment-variables',
