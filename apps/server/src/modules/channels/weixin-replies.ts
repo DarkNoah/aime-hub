@@ -2,12 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { DataSource, EntityManager } from 'typeorm';
 import { ORPCError } from '@orpc/server';
 import type { SecretBox } from '../../lib/secret-box.js';
+import { ThreadError } from '../threads/errors.js';
 import type { MessageItem } from 'chat-adapter-weixin';
 import { readReplyFile, type WeixinWorkspace } from './weixin-files.js';
 import { uploadWeixinAttachment } from '../../mastra/channels/weixin-media.js';
 import {
   protocolClient,
   sendWeixinItem,
+  weixinApiOrigin,
   type WeixinCredentials,
 } from '../../mastra/channels/weixin.js';
 import {
@@ -55,14 +57,58 @@ export class WeixinReplies {
     );
   }
 
-  async tools(target: ChannelReplyTarget): Promise<ToolsInput> {
+  private credentials(row: {
+    id: string;
+    credential: string;
+    external_bot_id: string;
+  }): WeixinCredentials | undefined {
+    try {
+      const { token, baseUrl } = JSON.parse(
+        this.secrets.open(row.credential, row.id),
+      );
+      if (
+        typeof token === 'string' &&
+        token.trim() &&
+        row.external_bot_id.trim()
+      )
+        return {
+          token,
+          baseUrl: weixinApiOrigin(baseUrl),
+          accountId: row.external_bot_id,
+        };
+    } catch {
+      // An unreadable or incomplete saved binding requires a new login.
+    }
+  }
+
+  private async canManage(actor: string, scopeKey: string) {
+    try {
+      await this.targets.managedScope(actor, scopeKey);
+      return true;
+    } catch (error) {
+      if (
+        (error instanceof ORPCError || error instanceof ThreadError) &&
+        [403, 404].includes(error.status)
+      )
+        return false;
+      throw error;
+    }
+  }
+
+  async tools(
+    target: ChannelReplyTarget,
+    actor: string,
+    worker: AbortSignal,
+  ): Promise<ToolsInput> {
     const [connection] = await this.runtimeDb.query(
-      `SELECT c.id, c.thread_id, c.revision FROM channel_connections c
+      `SELECT c.id,c.thread_id,c.revision,c.external_bot_id,c.credential FROM channel_connections c
+      JOIN users u ON u.id=c.actor_id
       JOIN weixin_channel_poll p ON p.connection_id=c.id WHERE c.provider='weixin'
       AND c.scope_key=$1 AND c.target=$2 AND c.enabled AND NOT p.needs_login
+      AND c.actor_id=$4 AND NOT COALESCE(u.banned,false) AND cardinality(c.sender_ids)>0
       AND ($2 <> 'room' OR EXISTS (SELECT 1 FROM group_chat_agents a
         WHERE a.thread_id=$3 AND a.role='bot' AND a.enabled AND NOT a.deleting))`,
-      [target.scopeKey, target.type, target.id],
+      [target.scopeKey, target.type, target.id, actor],
     );
     if (!connection) return {};
     // The first native run can open while delivery is committing its newly created thread ID.
@@ -77,9 +123,23 @@ export class WeixinReplies {
         )
     )
       return {};
+    if (
+      !this.credentials(connection) ||
+      !(await this.canManage(actor, target.scopeKey)) ||
+      worker.aborted
+    )
+      return {};
     return {
-      reply_weixin: createWeixinReplyTool((actor, reply, signal) =>
-        this.send(connection.id, target, actor, reply, signal),
+      reply_weixin: createWeixinReplyTool((caller, reply, signal) =>
+        worker.aborted
+          ? Promise.resolve('微信渠道已停止。')
+          : this.send(
+              connection.id,
+              target,
+              caller,
+              reply,
+              AbortSignal.any([signal, worker]),
+            ),
       ),
     };
   }
@@ -93,13 +153,7 @@ export class WeixinReplies {
   ) {
     const denied =
       '当前会话无法回复这条微信消息。请检查消息编号、渠道账号和触发目标。';
-    try {
-      await this.targets.managedScope(actor, target.scopeKey);
-    } catch (error) {
-      if (error instanceof ORPCError && [403, 404].includes(error.status))
-        return denied;
-      throw error;
-    }
+    if (!(await this.canManage(actor, target.scopeKey))) return denied;
     return this.db.transaction(async (db) => {
       // The agent may start during admission. Wait for that delivery to commit, then
       // read the receipt in a fresh statement snapshot, including its actual target.
@@ -133,10 +187,8 @@ export class WeixinReplies {
         !row.sender_ids.includes(context.senderId)
       )
         return denied;
-      const credentials: WeixinCredentials = {
-        ...JSON.parse(this.secrets.open(row.credential, row.id)),
-        accountId: context.accountId,
-      };
+      const credentials = this.credentials(row);
+      if (!credentials) return denied;
       signal.throwIfAborted();
       return { credentials, context };
     });

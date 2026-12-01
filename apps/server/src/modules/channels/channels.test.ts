@@ -656,6 +656,17 @@ test(
           },
         );
         const provider = service.weixin;
+        const runtimeChannel = createService().weixin;
+        // Exercise the production tool resolver while the fixture controls inbound polls.
+        wx.mock.method(runtimeChannel, 'pollOne', async () => false);
+        wx.mock.method(runtimeChannel.inbox, 'flushOne', async () => false);
+        const replyWorker = new WeixinWorker(runtimeChannel);
+        wx.after(() => replyWorker.stop());
+        const asActor = (userId: string) => {
+          const requestContext = new RequestContext();
+          requestContext.set('userId', userId);
+          return { requestContext };
+        };
         const login = await provider.startLogin('alice', project);
         assert.equal(login.qr, 'https://example.test/test-qr');
         await assert.rejects(provider.checkLogin('alice', {}, login.ticket), {
@@ -744,7 +755,7 @@ test(
           {
             model: 'test/model',
             buildTools: async () => ({}),
-            sessionTools: () => provider.replies.tools(room),
+            sessionTools: (actor) => replyWorker.replyTools(room, actor),
           },
           {
             role: 'bot',
@@ -757,8 +768,17 @@ test(
           },
           async () => assert.fail(),
         );
-        const { reply_weixin: roomTool, send_message } =
-          await leader.listTools();
+        assert.ok(
+          !('reply_weixin' in (await leader.listTools(asActor('alice')))),
+        );
+        replyWorker.start();
+        assert.ok(!('reply_weixin' in (await leader.listTools())));
+        assert.ok(
+          !('reply_weixin' in (await leader.listTools(asActor('bob')))),
+        );
+        const { reply_weixin: roomTool, send_message } = await leader.listTools(
+          asActor('alice'),
+        );
         assert.ok(send_message);
         assert.ok(roomTool);
         const invoke = (
@@ -789,7 +809,10 @@ test(
           );
         };
         assert.deepEqual(
-          await provider.replies.tools({ ...room, scopeKey: 'user:alice' }),
+          await replyWorker.replyTools(
+            { ...room, scopeKey: 'user:alice' },
+            'alice',
+          ),
           {},
         );
         assert.match(
@@ -959,11 +982,32 @@ test(
         const agent = buildAgent(getAgent('default')!, {
           model: 'test/model',
           buildTools: async () => ({}),
-          sessionTools: () => provider.replies.tools(thread),
+          sessionTools: (actor) => replyWorker.replyTools(thread, actor),
         });
-        const { reply_weixin: threadTool } = await agent.listTools();
+        const { reply_weixin: threadTool } = await agent.listTools(
+          asActor('alice'),
+        );
+        assert.ok(threadTool);
+        const hasFixedTool = async () =>
+          'reply_weixin' in (await agent.listTools(asActor('alice')));
+        const hasRoomTool = async () =>
+          'reply_weixin' in (await leader.listTools(asActor('alice')));
+        assert.equal(await hasRoomTool(), false);
+        await wx.test(
+          'a fixed-thread agent refreshes its tools after disabling and re-enabling the channel',
+          async () => {
+            const target = { type: 'thread' as const, threadId: thread.id };
+            await provider.save('alice', project, { enabled: false, target });
+            assert.equal(await hasFixedTool(), false);
+            await provider.save('alice', project, { enabled: true, target });
+            assert.equal(await hasFixedTool(), true);
+          },
+        );
         assert.deepEqual(
-          await provider.replies.tools({ ...thread, id: 'some-other-thread' }),
+          await replyWorker.replyTools(
+            { ...thread, id: 'some-other-thread' },
+            'alice',
+          ),
           {},
         );
         assert.match(
@@ -1201,6 +1245,7 @@ test(
         expired = true;
         await poll();
         assert.equal((await provider.get('alice', project))?.needsLogin, true);
+        assert.equal(await hasFixedTool(), false);
         assert.match(
           await invoke(threadTool, match[1], 'after expiry'),
           /无法回复/,
@@ -1216,7 +1261,51 @@ test(
         await provider.save('alice', project, { ...settings, enabled: false });
         assert.equal((await provider.get('alice', project))?.needsLogin, false);
         assert.equal(await poll(), false);
+        assert.equal(await hasRoomTool(), false);
+        await provider.save('alice', project, {
+          enabled: true,
+          target: { type: 'room' },
+        });
+        assert.equal(await hasRoomTool(), true);
+        await wx.test(
+          'tool discovery honors binding credentials and worker lifecycle on an existing agent',
+          async () => {
+            await db.query(
+              "UPDATE project_members SET deleted_at=now() WHERE project_id=$1 AND user_id='alice'",
+              [project.projectId],
+            );
+            assert.equal(await hasRoomTool(), false);
+            await db.query(
+              "UPDATE project_members SET deleted_at=NULL WHERE project_id=$1 AND user_id='alice'",
+              [project.projectId],
+            );
+            const [original] = await db.query(
+              'SELECT credential FROM channel_connections WHERE id=$1',
+              [saved.id],
+            );
+            await db.query(
+              "UPDATE channel_connections SET credential='' WHERE id=$1",
+              [saved.id],
+            );
+            assert.equal(await hasRoomTool(), false);
+            await db.query(
+              'UPDATE channel_connections SET credential=$2 WHERE id=$1',
+              [saved.id, original.credential],
+            );
+            assert.equal(await hasRoomTool(), true);
+            await replyWorker.stop();
+            assert.equal(await hasRoomTool(), false);
+            assert.match(
+              await invoke(roomTool, roomMessage.id, 'after shutdown'),
+              /已停止/,
+            );
+            replyWorker.start();
+            assert.equal(await hasRoomTool(), true);
+          },
+        );
         await provider.remove('alice', project);
+        assert.equal(await hasRoomTool(), false);
+        assert.equal(await hasFixedTool(), false);
         assert.equal(await provider.get('alice', project), null);
         assert.equal(
           await provider.pollOne(new AbortController().signal),

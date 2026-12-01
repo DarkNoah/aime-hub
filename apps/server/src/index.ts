@@ -293,7 +293,7 @@ const chatRunner = createChatRunner(
   async () => (await systemSettings.get()).messageCompressionTokens,
   new NetworkCaptureStore({ secret: env.BETTER_AUTH_SECRET }),
   (ids) => users.skillPublisherNames(ids),
-  (target) => channels.weixin.replies.tools(target),
+  (target, actor) => weixinWorker.replyTools(target, actor),
 );
 const threads = new ThreadService(
   memory,

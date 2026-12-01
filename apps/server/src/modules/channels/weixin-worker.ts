@@ -1,10 +1,20 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { ToolsInput } from '@mastra/core/agent';
+import type { ChannelReplyTarget } from './targets.js';
 import type { WeixinChannels } from './weixin.js';
 
 export class WeixinWorker {
   private controller?: AbortController;
   private workers: Promise<void>[] = [];
   constructor(private channels: WeixinChannels) {}
+  async replyTools(
+    target: ChannelReplyTarget,
+    actor: string,
+  ): Promise<ToolsInput> {
+    const signal = this.controller?.signal;
+    if (!signal || signal.aborted) return {};
+    return this.channels.replies.tools(target, actor, signal);
+  }
   start() {
     if (this.controller) return;
     this.controller = new AbortController();

@@ -134,7 +134,10 @@ export function createChatRunner(
   skillPublisherNames?: (
     userIds: string[],
   ) => Promise<ReadonlyMap<string, string>>,
-  channelReplyTools?: (target: ChannelReplyTarget) => Promise<ToolsInput>,
+  channelReplyTools?: (
+    target: ChannelReplyTarget,
+    userId: string,
+  ) => Promise<ToolsInput>,
 ): ChatRunner & { browsers: ThreadBrowsers } {
   const getConfig = async (
     id?: string | null,
@@ -509,15 +512,18 @@ export function createChatRunner(
             channelReplyTools &&
             roomBinding?.role !== 'worker' &&
             scope.type !== 'system'
-              ? () =>
-                  channelReplyTools({
-                    scopeKey:
-                      typeof thread.metadata?.plugin === 'string'
-                        ? 'plugin:' + thread.metadata.plugin
-                        : thread.resourceId,
-                    type: roomBinding ? 'room' : 'thread',
-                    id: thread.id,
-                  })
+              ? (author) =>
+                  channelReplyTools(
+                    {
+                      scopeKey:
+                        typeof thread.metadata?.plugin === 'string'
+                          ? 'plugin:' + thread.metadata.plugin
+                          : thread.resourceId,
+                      type: roomBinding ? 'room' : 'thread',
+                      id: thread.id,
+                    },
+                    author,
+                  )
               : undefined,
           localSubagents: () =>
             loadLocalAgents(workspaceRoot, userId, projectId),

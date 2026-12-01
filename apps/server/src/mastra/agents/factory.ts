@@ -16,7 +16,7 @@ export type AgentRuntimeOptions = Omit<
   instructions?: AgentConfig['instructions'];
   buildTools?: ToolService['buildTools'];
   /** Tools bound to the parent conversation. Child agents get their own tool configuration. */
-  sessionTools?: () => Promise<ToolsInput>;
+  sessionTools?: (userId: string) => Promise<ToolsInput>;
   defaultToolConfigs?: ToolDefaultConfigs;
   /** Pin a stored configuration that the runtime has already resolved. */
   versionId?: string;
@@ -138,13 +138,18 @@ function buildAgentInstance(
     description: config.description,
     instructions: runtime.instructions ?? config.instructions,
     agents,
-    tools: async () => ({
-      ...(await createTools(
-        undefined,
-        defaultToolConfigs,
-        config.disabledTools,
-      )),
-      ...(await sessionTools?.()),
-    }),
+    tools: async ({ requestContext }) => {
+      const actor = requestContext.get('userId');
+      return {
+        ...(await createTools(
+          undefined,
+          defaultToolConfigs,
+          config.disabledTools,
+        )),
+        ...(sessionTools && typeof actor === 'string'
+          ? await sessionTools(actor)
+          : {}),
+      };
+    },
   });
 }
