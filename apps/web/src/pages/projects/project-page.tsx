@@ -1,4 +1,4 @@
-import { ChannelsLink } from '@/components/channels/link';
+import { ChannelsSettingsSheet } from '@/components/channels/settings-sheet';
 import { IssueBoard } from '@/components/issues/board';
 import { isThreadActive } from '@aime/shared/threads';
 import { useEffect, useState, useSyncExternalStore } from 'react';
@@ -64,7 +64,6 @@ export function ProjectPage() {
   const { projectId = '', threadId } = useParams({ strict: false });
   const location = useLocation();
   if (
-    location.pathname.endsWith('/channels') ||
     location.pathname.endsWith('/automations') ||
     location.pathname.endsWith('/agents') ||
     location.pathname.endsWith('/environment-variables') ||
@@ -164,6 +163,7 @@ function ProjectSession({
   if (chat)
     return (
       <ChatPanel
+        channelScope={project.role === 'member' ? undefined : { projectId }}
         projectId={projectId}
         initialSettings={project.settings}
         threadId={threadId}
@@ -240,7 +240,7 @@ function ProjectSession({
               {t('projects.members')}
             </Button>
             {project.role !== 'member' && (
-              <ChannelsLink projectId={projectId} />
+              <ChannelsSettingsSheet projectId={projectId} />
             )}
             {project.role !== 'member' && (
               <Button asChild variant="outline">

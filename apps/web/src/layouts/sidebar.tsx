@@ -5,7 +5,6 @@ import { useState } from 'react';
 import { nanoid } from 'nanoid';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
-  Cable,
   ChevronsUpDown,
   Home,
   LoaderCircle,
@@ -132,16 +131,6 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               <MessagesSquare className="size-4" />
               {t('groupChat.heading')}
               <RoomUnreadDot className="ml-auto" />
-            </Link>
-            <Link
-              to="/channels"
-              className={linkClass}
-              activeProps={activeProps}
-              inactiveProps={inactiveProps}
-              onClick={onNavigate}
-            >
-              <Cable className="size-4" />
-              {t('channels.heading')}
             </Link>
             <PluginNavigation onNavigate={onNavigate} />
             <ProjectSidebar onNavigate={onNavigate} />

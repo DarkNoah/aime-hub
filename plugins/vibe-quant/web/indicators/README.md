@@ -40,6 +40,16 @@ RSI 使用 Wilder RMA，等待完整周期的价格变化后输出，不用零�
 
 行情接口没有 Pine 的收盘确认标志。本移植沿用现有指标的全量重算方式，末根 K 线的触碰、突破及拐点在盘中可能出现或撤回；与原稿仅在 `barstate.isconfirmed` 更新触碰 / 突破的实时行为有区别（[Pine bar states](https://www.tradingview.com/pine-script-docs/concepts/bar-states/)）。尚未进行 TradingView 同源逐根对照。
 
+## 支撑阻力通道
+
+入口为「主图指标 → 支撑阻力通道」，默认关闭。根据用户提供的 **Support Resistance Channels**（© LonesomeTheBlue，MPL-2.0）移植，原稿保存在 `main/sr-channel/source.pine`。默认拐点周期 10、最高 / 最低价来源、最大通道宽度 5%、最小强度 1、最多 6 条通道、回溯 290 根；可切换收盘 / 开盘价来源，并可开启 SMA / EMA 两条均线、拐点 H / L 标记和突破箭头。颜色均支持独立不透明度，参数与显示状态本地保存。
+
+拐点确认沿用 Pine `ta.pivothigh` / `ta.pivotlow` 的规则：左右各检查设定周期，右侧相等的极值让位给最后一个。通道从每个拐点出发，把宽度范围内的其余拐点合并为一组，再按最近 300 根 K 线的最高 / 最低价范围限制最大宽度；不足 300 根时 `ta.highest` / `ta.lowest` 为 `na`，与原稿一致暂不生成通道。强度先按每个成员拐点 20 分计数，再累加回溯范围内最高价或最低价落入通道的 K 线数；最低强度按 20 分折算拐点数量。脚本内部最多保留 10 条通道，按强度排序后只显示设置的数量。
+
+通道箱体向左右延伸到图表边缘：价格在通道上方显示阻力色，在下方显示支撑色，处于通道内显示中性色。突破检查只在当前收盘不位于任何已显示通道内时执行；上一根收盘未越过、当前收盘严格越过通道上沿或下沿才标记，因此同一根 K 线最多各有一个阻力 / 支撑突破箭头，价格相等不触发。原稿的 `alertcondition` 未移植，本指标只绘图，不发送策略通知。
+
+拐点标记在确认后回画到拐点 K 线，和原稿 `offset = -prd` 一致；为避免自定义绘制图元一次承载全部历史标签，拐点与突破标记合并只保留最近 50 个，接近 Pine 默认 `max_labels_count`。计算基于全部已加载历史，末根 K 线也参与拐点确认，盘中新 K 线可能使待确认拐点、通道位置和突破标记变化。尚未进行 TradingView 同源逐根对照，也未校验不同数据源在开盘前 / 休市时段的 K 线差异。
+
 ## 成交量分布
 
 成交量分布入口为「主图指标 → 成交量分布」，默认关闭。保留 stock-rl 的 30 个价格档、70% 价值区间、固定范围（5/15/30 分钟、1–5 小时、1/2/3/5 天）和默认隐藏当前未完成区间。横向分布占区间宽度的 42%，显示 POC、VAH、VAL、VWAP；POC 并列取较低价格档，价值区间从 POC 向成交量较大的邻档扩展，并列向上。设置沿用统一弹窗及本地保存。
@@ -92,6 +102,7 @@ SMC 保留参考实现的收盘价突破、单次 pivot 突破、内部 5 根 / 
 ```sh
 node --import tsx --test plugins/vibe-quant/tests/indicators.test.ts plugins/vibe-quant/tests/smc.test.ts plugins/vibe-quant/tests/indicator-renderer.test.ts plugins/vibe-quant/tests/volume-profile.test.ts
 node --import tsx --test plugins/vibe-quant/tests/logistic-sr.test.ts
+node --import tsx --test plugins/vibe-quant/tests/sr-channel.test.ts
 node --import tsx --test plugins/vibe-quant/tests/rsi.test.ts
 ```
 

@@ -51,6 +51,7 @@ function ThreadPageSession({ threadId }: { threadId?: string }) {
   if (!ready) return <LoadingState className="p-6" />;
   return (
     <ChatPanel
+      channelScope={{}}
       threadId={threadId}
       onThreadCreated={(thread) => {
         updateThread(thread);

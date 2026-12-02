@@ -1,6 +1,12 @@
 import type { en } from './en.js';
 
 export const zhCN = {
+  'channels.createWebhook': '新建 Webhook',
+  'channels.editWebhook': '编辑 {{name}}',
+  'channels.edit': '编辑',
+  'channels.noWebhooks': '尚未创建 Webhook',
+  'channels.webhookName': '连接名称（可选）',
+  'channels.webhookNamePlaceholder': '例如 GitHub 构建通知',
   'channels.additionalPrompt': 'Bot 附加提示词（可选）',
   'channels.additionalPromptHint':
     '每次投递时随消息送入聊天室 Bot 的私有线程。Bot 可在成员需要知晓时另发摘要。',
@@ -32,6 +38,7 @@ export const zhCN = {
   'channels.weixinConfirm': '确认',
   'channels.weixinLoginFailed': '微信绑定失败，请重新扫码。',
   'channels.weixinAccount': '机器人账号 · {{account}}',
+  'channels.backToWebhooks': '返回 Webhook 列表',
   'channels.heading': '消息渠道',
   'channels.personalDescription': '管理接入个人工作区的消息渠道。',
   'channels.projectDescription': '管理本项目的消息渠道。每个项目单独配置。',

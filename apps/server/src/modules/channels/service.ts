@@ -133,7 +133,7 @@ export class ChannelService {
         const [saved]: ConnectionRow[] = await db.query(
           `INSERT INTO channel_connections (id,scope_key,provider,actor_id,external_bot_id,credential,sender_ids,enabled,target,thread_id,revision,additional_prompt)
            VALUES ($1,$2,'telegram',$3,$4,$5,$6,$7,$8,$9,$10,$11)
-           ON CONFLICT (scope_key,provider) DO UPDATE SET actor_id=EXCLUDED.actor_id, external_bot_id=EXCLUDED.external_bot_id,
+           ON CONFLICT (scope_key,provider,connection_key) DO UPDATE SET actor_id=EXCLUDED.actor_id, external_bot_id=EXCLUDED.external_bot_id,
            credential=EXCLUDED.credential, sender_ids=EXCLUDED.sender_ids, enabled=EXCLUDED.enabled, target=EXCLUDED.target,
            thread_id=EXCLUDED.thread_id, revision=EXCLUDED.revision, additional_prompt=EXCLUDED.additional_prompt RETURNING *`,
           [

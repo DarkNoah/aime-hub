@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import type { ChannelScope } from '@aime/shared/channels';
 import type { UIMessage } from 'ai';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
@@ -32,6 +33,7 @@ import { ChatWorkspaceMenuContext } from './layout-context';
 import { ThreadPluginBadge } from './thread-plugin-badge';
 
 export type ChatPanelProps = {
+  channelScope?: ChannelScope;
   threadId?: string | null;
   projectId?: string;
   initialSettings?: ChatSettings;
@@ -88,7 +90,11 @@ function ChatPanelWorkspace(props: ChatPanelProps) {
       )}
       aria-label={t(props.projectId ? 'projects.chat' : 'chat.personal')}
     >
-      <ChatWorkspace {...snapshot} projectId={props.projectId}>
+      <ChatWorkspace
+        {...snapshot}
+        projectId={props.projectId}
+        channelScope={props.channelScope}
+      >
         <ChatPanelSession
           key={props.threadId ?? `new:${props.draftKey ?? 0}`}
           {...props}

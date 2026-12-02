@@ -344,7 +344,20 @@ test('skill scripts use existing APIs with scoped identity, ownership, paging an
   );
   const client = createAppApi({ env, fetchImpl });
   const catalog = await client.list();
-  assert.equal(catalog.length, 22);
+  assert.equal(catalog.length, 28);
+  assert.deepEqual(
+    (await client.list('Webhook'))
+      .map((operation: { operationId: string }) => operation.operationId)
+      .sort(),
+    [
+      'channels.createWebhook',
+      'channels.listWebhooks',
+      'channels.removeWebhook',
+      'channels.saveWebhook',
+      'channels.threads',
+      'channels.triggerWebhook',
+    ],
+  );
   assert.ok(catalog.some((operation: { operationId: string }) => operation.operationId === 'threads.toolGroup'));
   assert.ok(
     catalog.some(

@@ -1,3 +1,5 @@
+import { hasAdminRole } from '@aime/shared';
+import { ChannelsSettingsSheet } from '@/components/channels/settings-sheet';
 import { useEffect, useState } from 'react';
 import { useParams, useSearch } from '@tanstack/react-router';
 import type { GroupChatDetail } from '@aime/shared/group-chats';
@@ -11,17 +13,22 @@ import { RoomSwitcher } from './components/room-switcher';
 
 export function GroupChatsPage() {
   const { projectId, pluginId } = useParams({ strict: false });
-  const { roomId } = useSearch({ strict: false });
+  const { roomId, channels } = useSearch({ strict: false });
   const { data } = useAuthSession();
   if (!data) return null;
   return (
-    <DefaultRoom
-      key={`${data.user.id}:${pluginId ? `plugin:${pluginId}` : projectId ? `project:${projectId}` : 'personal'}:${roomId ?? 'default'}`}
-      projectId={projectId}
-      pluginId={pluginId}
-      userId={data.user.id}
-      requestedRoomId={roomId}
-    />
+    <>
+      <DefaultRoom
+        key={`${data.user.id}:${pluginId ? `plugin:${pluginId}` : projectId ? `project:${projectId}` : 'personal'}:${roomId ?? 'default'}`}
+        projectId={projectId}
+        pluginId={pluginId}
+        userId={data.user.id}
+        requestedRoomId={roomId}
+      />
+      {channels && pluginId && hasAdminRole(data.user.role) && (
+        <ChannelsSettingsSheet pluginId={pluginId} />
+      )}
+    </>
   );
 }
 

@@ -36,6 +36,7 @@ export type ChannelConnection<
 export type ChannelMessage = { id: string; text: string; senderId: string };
 
 export const webhookSettingsSchema = channelSettingsSchema.extend({
+  name: z.string().trim().max(80).optional(),
   secret: z
     .string()
     .trim()
@@ -45,7 +46,12 @@ export const webhookSettingsSchema = channelSettingsSchema.extend({
     .optional(),
 });
 export type WebhookSettings = z.infer<typeof webhookSettingsSchema>;
-export type WebhookConnection = ChannelConnection & { webhookPath: string };
+export const webhookConnectionSchema = channelSettingsSchema.extend({
+  id: z.uuid(),
+  name: z.string(),
+  webhookPath: z.string(),
+});
+export type WebhookConnection = z.infer<typeof webhookConnectionSchema>;
 
 export const telegramSettingsSchema = channelSettingsSchema.extend({
   botToken: z

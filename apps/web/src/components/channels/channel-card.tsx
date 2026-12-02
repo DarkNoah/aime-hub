@@ -1,24 +1,16 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
-import { Settings2 } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ChannelScope, ChannelConnection } from '@aime/shared/channels';
 import { Badge } from '@/components/ui/badge';
 import { ChannelTargetSummary } from '@/components/channels/target-summary';
 import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-} from '@/components/ui/card';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog';
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
 import { apiErrorCode } from '@/lib/rpc';
 
 export type ChannelFormProps<C extends ChannelConnection> = {
@@ -34,7 +26,7 @@ export function ChannelCard<C extends ChannelConnection>({
   scope: { projectId, pluginId },
   name,
   description,
-  dialogDescription,
+  hint,
   icon,
   load,
   Form,
@@ -43,7 +35,7 @@ export function ChannelCard<C extends ChannelConnection>({
   scope: ChannelScope;
   name: string;
   description: string;
-  dialogDescription: string;
+  hint: string;
   icon: ReactNode;
   load: (
     input: { scope: ChannelScope },
@@ -87,28 +79,38 @@ export function ChannelCard<C extends ChannelConnection>({
             : 'channels.disabled';
   const configure = t('channels.configure', { name });
   return (
-    <Card className="min-w-0 gap-5 py-5">
-      <CardContent className="space-y-4 px-5">
-        <div className="flex items-center justify-between gap-3">
-          {icon}
-          {!error && (
-            <Badge
-              variant={status === 'channels.enabled' ? 'default' : 'outline'}
-            >
-              {t(status)}
-            </Badge>
-          )}
+    <Collapsible open={open} onOpenChange={setOpen} asChild>
+      <Card className="min-w-0 gap-0 py-0">
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            aria-label={configure}
+            disabled={connection === undefined || pending}
+            className="group flex w-full items-center gap-3 rounded-xl p-3 text-left outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+          >
+            {icon}
+            <span className="min-w-0 flex-1 font-semibold">{name}</span>
+            {!error && (
+              <Badge
+                variant={status === 'channels.enabled' ? 'default' : 'outline'}
+              >
+                {t(status)}
+              </Badge>
+            )}
+            <ChevronDown
+              aria-hidden
+              className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180"
+            />
+          </button>
+        </CollapsibleTrigger>
+        <div className="space-y-1 px-3 pb-3 text-sm text-muted-foreground">
+          <p>{description}</p>
+          {connection && <ChannelTargetSummary target={connection.target} />}
         </div>
-        <div className="space-y-1.5">
-          <h2 className="text-lg leading-tight font-semibold">{name}</h2>
-          <CardDescription>{description}</CardDescription>
-        </div>
-      </CardContent>
-      <CardFooter className="mt-auto flex-wrap justify-between gap-3 border-t px-5 pt-4">
-        {error ? (
+        {error && (
           <div
             role="alert"
-            className="flex w-full flex-wrap items-center justify-between gap-2 text-sm"
+            className="flex items-center justify-between gap-2 border-t p-3 text-sm"
           >
             {t(error)}
             <Button
@@ -122,44 +124,26 @@ export function ChannelCard<C extends ChannelConnection>({
               {t('chat.retry')}
             </Button>
           </div>
-        ) : (
-          <>
-            {connection && <ChannelTargetSummary target={connection.target} />}
-            <Dialog open={open} onOpenChange={setOpen}>
-              <DialogTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="ml-auto"
-                  disabled={connection === undefined || pending}
-                >
-                  <Settings2 />
-                  {configure}
-                </Button>
-              </DialogTrigger>
-              {open && connection !== undefined && (
-                <DialogContent className="flex max-h-[90dvh] flex-col">
-                  <DialogHeader>
-                    <DialogTitle>{configure}</DialogTitle>
-                    <DialogDescription>{dialogDescription}</DialogDescription>
-                  </DialogHeader>
-                  <Form
-                    scope={{ projectId, pluginId }}
-                    saved={connection}
-                    onSave={setConnection}
-                    onRemove={() => {
-                      setConnection(null);
-                      setOpen(false);
-                    }}
-                    pending={pending}
-                    setPending={setPending}
-                  />
-                </DialogContent>
-              )}
-            </Dialog>
-          </>
         )}
-      </CardFooter>
-    </Card>
+        <CollapsibleContent>
+          {open && connection !== undefined && (
+            <div className="space-y-3 border-t p-3">
+              <p className="text-sm text-muted-foreground">{hint}</p>
+              <Form
+                scope={{ projectId, pluginId }}
+                saved={connection}
+                onSave={setConnection}
+                onRemove={() => {
+                  setConnection(null);
+                  setOpen(false);
+                }}
+                pending={pending}
+                setPending={setPending}
+              />
+            </div>
+          )}
+        </CollapsibleContent>
+      </Card>
+    </Collapsible>
   );
 }

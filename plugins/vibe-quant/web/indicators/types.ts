@@ -86,6 +86,8 @@ export interface IndicatorDrawing {
   style?: string;
   lineWidth?: number;
   border?: boolean;
+  /** Extend the drawing to the left edge of the pane, like Pine extend.both. */
+  extendLeft?: boolean;
   extendRight?: boolean;
   text?: string;
   /** Optional filled background for compact event badges. */

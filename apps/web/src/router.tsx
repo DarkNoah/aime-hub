@@ -47,9 +47,6 @@ const PersonalAutomationsPage = lazy(() =>
     default: m.PersonalAutomationsPage,
   })),
 );
-const ChannelsPage = lazy(() =>
-  import('@/pages/channels/page').then((m) => ({ default: m.ChannelsPage })),
-);
 const PersonalSkillsPage = lazy(() =>
   import('@/pages/skills/page').then((m) => ({
     default: m.PersonalSkillsPage,
@@ -207,10 +204,15 @@ const adminRoute = createRoute({
   path: 'admin',
   component: RequireAdmin,
 });
+const validateChannelsSearch = (
+  search: Record<string, unknown>,
+): { channels?: boolean } =>
+  search.channels === true ? { channels: true } : {};
 // Keep the same project page mounted across draft and existing conversation routes.
 const projectRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/projects/$projectId',
+  validateSearch: validateChannelsSearch,
   component: ProjectPage,
 });
 const projectChatRoute = createRoute({
@@ -254,17 +256,33 @@ const routeTree = rootRoute.addChildren([
         createRoute({
           getParentRoute: () => layoutRoute,
           path: '/channels',
-          component: ChannelsPage,
+          beforeLoad: () => {
+            throw redirect({
+              to: '/settings',
+              search: { channels: true },
+              replace: true,
+            });
+          },
         }),
         createRoute({
           getParentRoute: () => layoutRoute,
           path: '/plugins/$pluginId/channels',
-          component: ChannelsPage,
+          beforeLoad: ({ params }) => {
+            throw redirect({
+              to: '/group-chats/plugins/$pluginId',
+              params,
+              search: { channels: true },
+              replace: true,
+            });
+          },
         }),
         createRoute({
           getParentRoute: () => layoutRoute,
           path: '/group-chats/plugins/$pluginId',
-          validateSearch: validateGroupChatSearch,
+          validateSearch: (search) => ({
+            ...validateGroupChatSearch(search),
+            ...validateChannelsSearch(search),
+          }),
           component: GroupChatsPage,
         }),
         createRoute({
@@ -314,6 +332,7 @@ const routeTree = rootRoute.addChildren([
         createRoute({
           getParentRoute: () => layoutRoute,
           path: '/settings',
+          validateSearch: validateChannelsSearch,
           component: PersonalSettingsPage,
         }),
         createRoute({
@@ -346,7 +365,14 @@ const routeTree = rootRoute.addChildren([
           createRoute({
             getParentRoute: () => projectRoute,
             path: 'channels',
-            component: ChannelsPage,
+            beforeLoad: ({ params }) => {
+              throw redirect({
+                to: '/projects/$projectId',
+                params,
+                search: { channels: true },
+                replace: true,
+              });
+            },
           }),
           createRoute({
             getParentRoute: () => projectRoute,

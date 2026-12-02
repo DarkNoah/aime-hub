@@ -11,7 +11,6 @@ import { api, apiErrorCode } from '@/lib/rpc';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { ChannelTargetField } from '@/components/channels/target-field';
 import type { ChannelFormProps } from './channel-card';
 import { WeixinLogin } from './weixin-login';
@@ -92,58 +91,57 @@ export function WeixinForm({
     }
   }
   return (
-    <ScrollArea className="min-h-0">
-      <form
-        className="px-1 pb-1"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (dirty && !pending) void update(false);
-        }}
-      >
-        <fieldset className="space-y-4" disabled={pending}>
-          <div className="flex items-center justify-between">
-            <Label htmlFor={id}>{t('channels.weixinEnable')}</Label>
-            <Switch id={id} checked={enabled} onCheckedChange={setEnabled} />
-          </div>
-          {account && (
-            <p className="break-all text-sm">
-              {t('channels.weixinAccount', { account })}
-            </p>
-          )}
-          <WeixinLogin
-            scope={scope}
-            hasAccount={!!account}
-            onBound={(accountId, value) => {
-              setAccount(accountId);
-              setBinding(value);
-            }}
-          />
-          <ChannelTargetField
-            scope={scope}
-            value={target}
-            onChange={setTarget}
-            disabled={pending}
-          />
-          {target.type === 'room' && (
-            <AdditionalPromptField value={prompt} onChange={setPrompt} />
-          )}
-          <div className="flex justify-end gap-2">
-            {saved && (
-              <Button
-                type="button"
-                variant={confirm ? 'destructive' : 'ghost'}
-                className="mr-auto"
-                onClick={() => (confirm ? void update(true) : setConfirm(true))}
-              >
-                {t(confirm ? 'channels.confirmRemove' : 'channels.remove')}
-              </Button>
-            )}
-            <Button type="submit" disabled={!dirty || pending}>
-              {t('users.save')}
+    <form
+      aria-label={t('channels.configure', { name: t('channels.weixinName') })}
+      className="px-1 pb-1"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (dirty && !pending) void update(false);
+      }}
+    >
+      <fieldset className="space-y-4" disabled={pending}>
+        <div className="flex items-center justify-between">
+          <Label htmlFor={id}>{t('channels.weixinEnable')}</Label>
+          <Switch id={id} checked={enabled} onCheckedChange={setEnabled} />
+        </div>
+        {account && (
+          <p className="break-all text-sm">
+            {t('channels.weixinAccount', { account })}
+          </p>
+        )}
+        <WeixinLogin
+          scope={scope}
+          hasAccount={!!account}
+          onBound={(accountId, value) => {
+            setAccount(accountId);
+            setBinding(value);
+          }}
+        />
+        <ChannelTargetField
+          scope={scope}
+          value={target}
+          onChange={setTarget}
+          disabled={pending}
+        />
+        {target.type === 'room' && (
+          <AdditionalPromptField value={prompt} onChange={setPrompt} />
+        )}
+        <div className="flex justify-end gap-2">
+          {saved && (
+            <Button
+              type="button"
+              variant={confirm ? 'destructive' : 'ghost'}
+              className="mr-auto"
+              onClick={() => (confirm ? void update(true) : setConfirm(true))}
+            >
+              {t(confirm ? 'channels.confirmRemove' : 'channels.remove')}
             </Button>
-          </div>
-        </fieldset>
-      </form>
-    </ScrollArea>
+          )}
+          <Button type="submit" disabled={!dirty || pending}>
+            {t('users.save')}
+          </Button>
+        </div>
+      </fieldset>
+    </form>
   );
 }

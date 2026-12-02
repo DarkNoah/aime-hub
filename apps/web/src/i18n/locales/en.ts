@@ -1,4 +1,10 @@
 export const en = {
+  'channels.createWebhook': 'New Webhook',
+  'channels.editWebhook': 'Edit {{name}}',
+  'channels.edit': 'Edit',
+  'channels.noWebhooks': 'No webhooks yet',
+  'channels.webhookName': 'Connection name (optional)',
+  'channels.webhookNamePlaceholder': 'e.g. GitHub build notifications',
   'channels.additionalPrompt': 'Additional bot instructions (optional)',
   'channels.additionalPromptHint':
     'Sent privately to the room bot with each channel delivery. The bot can share a summary when the room needs an update.',
@@ -32,6 +38,7 @@ export const en = {
   'channels.weixinLoginFailed':
     'Weixin binding failed. Scan a new code to retry.',
   'channels.weixinAccount': 'Bot account · {{account}}',
+  'channels.backToWebhooks': 'Back to webhooks',
   'channels.heading': 'Message channels',
   'channels.personalDescription':
     'Manage the message channels connected to your personal workspace.',

@@ -10,11 +10,28 @@ export function channelRouter(service?: ChannelService) {
     getWebhook: p.getWebhook.handler(({ context, input }) =>
       required(service).webhooks.get(context.userId, input.scope),
     ),
+    listWebhooks: p.listWebhooks.handler(({ context, input }) =>
+      required(service).webhooks.list(context.userId, input.scope),
+    ),
+    createWebhook: p.createWebhook.handler(({ context, input }) =>
+      required(service).webhooks.save(context.userId, input.scope, input.data, {
+        requestId: input.requestId,
+      }),
+    ),
     saveWebhook: p.saveWebhook.handler(({ context, input }) =>
-      required(service).webhooks.save(context.userId, input.scope, input.data),
+      required(service).webhooks.save(context.userId, input.scope, input.data, {
+        connectionId: input.connectionId,
+      }),
     ),
     removeWebhook: p.removeWebhook.handler(({ context, input }) =>
-      required(service).webhooks.remove(context.userId, input.scope),
+      required(service).webhooks.remove(
+        context.userId,
+        input.scope,
+        input.connectionId,
+      ),
+    ),
+    triggerWebhook: p.triggerWebhook.handler(({ context, input }) =>
+      required(service).webhooks.trigger(context.userId, input),
     ),
     threads: p.threads.handler(({ context, input }) =>
       required(service).targets.threadOptions(context.userId, input.scope),

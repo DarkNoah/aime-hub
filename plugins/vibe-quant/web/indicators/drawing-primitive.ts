@@ -57,7 +57,7 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
       ctx.rect(0, 0, mediaSize.width, mediaSize.height);
       ctx.clip();
       for (const drawing of this.drawings) {
-        const x1 = coordinate(drawing.from);
+        const x1 = drawing.extendLeft ? 0 : coordinate(drawing.from);
         const x2 = drawing.extendRight
           ? mediaSize.width
           : coordinate(drawing.to);

@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { UIMessage } from 'ai';
+import type { ChannelScope } from '@aime/shared/channels';
 import type { FileScope } from '@aime/shared/files';
 import { useLocation } from '@tanstack/react-router';
 import './workspace-navigation';
@@ -18,6 +19,7 @@ import {
   CircleDot,
   BookOpen,
   Braces,
+  Cable,
   ChevronDown,
   Columns2,
   Files,
@@ -87,6 +89,11 @@ const FileManager = lazy(
 );
 const IssueBoard = lazy(() => import('@/components/issues/board'));
 const BrowserPanel = lazy(() => import('@/components/browser/panel'));
+const ChannelsManager = lazy(() =>
+  import('@/components/channels/manager').then((m) => ({
+    default: m.ChannelsManager,
+  })),
+);
 const AutomationManager = lazy(() =>
   import('@/components/automations/manager').then((module) => ({
     default: module.AutomationManager,
@@ -115,6 +122,7 @@ const workspaceViews = [
   { view: 'issues', label: 'issues.heading', icon: CircleDot },
   { view: 'files', label: 'files.title', icon: Files },
   { view: 'assets', label: 'assets.title', icon: Images },
+  { view: 'channels', label: 'channels.heading', icon: Cable },
   { view: 'automations', label: 'nav.automations', icon: Timer },
   { view: 'knowledge', label: 'nav.knowledge', icon: BookOpen },
   { view: 'messages', label: 'chat.inspector.title', icon: Braces },
@@ -135,6 +143,7 @@ export function ChatWorkspace({
   assetRevision: turnAssetRevision,
   threadId,
   projectId,
+  channelScope,
   defaultFileScope = 'thread',
   allowSharedFiles = true,
   extraPanel,
@@ -146,6 +155,7 @@ export function ChatWorkspace({
   assetRevision?: string;
   threadId?: string;
   projectId?: string;
+  channelScope?: ChannelScope;
   defaultFileScope?: FileScope;
   allowSharedFiles?: boolean;
   extraPanel?: {
@@ -187,6 +197,10 @@ export function ChatWorkspace({
   // Drop the selection immediately when disabled or access is revoked. Keep chat mounted.
   if (view.startsWith('plugin:') && !activePlugin) setView('files');
   if (view === 'extra' && !extraPanel) setView('files');
+  if (view === 'channels' && !channelScope) setView('files');
+  const availableViews = channelScope
+    ? workspaceViews
+    : workspaceViews.filter((entry) => entry.view !== 'channels');
   // Only completed generation changes refresh the gallery, not every text delta.
   const assetRevision =
     turnAssetRevision ??
@@ -384,7 +398,7 @@ export function ChatWorkspace({
             {extraPanel.title}
           </DropdownMenuItem>
         )}
-        {workspaceViews.map(({ view: nextView, label, icon: Icon }) => (
+        {availableViews.map(({ view: nextView, label, icon: Icon }) => (
           <DropdownMenuItem
             key={nextView}
             onSelect={() => {
@@ -435,6 +449,10 @@ export function ChatWorkspace({
       projectId={projectId}
       onClose={close}
     />
+  ) : view === 'channels' && channelScope ? (
+    <WorkspaceManagementPanel title={title} icon={Cable} onClose={close}>
+      <ChannelsManager {...channelScope} />
+    </WorkspaceManagementPanel>
   ) : view === 'automations' ? (
     <WorkspaceManagementPanel title={title} icon={Timer} onClose={close}>
       <AutomationManager
@@ -678,7 +696,7 @@ export function ChatWorkspace({
                             />
                           </Button>
                         )}
-                        {workspaceViews.map(
+                        {availableViews.map(
                           ({ view: nextView, label, icon: Icon }) => (
                             <Button
                               key={nextView}
@@ -762,6 +780,7 @@ export function ChatWorkspace({
                   <SheetDescription className="sr-only">
                     {activeExtra ||
                     activePlugin ||
+                    view === 'channels' ||
                     view === 'automations' ||
                     view === 'knowledge'
                       ? title

@@ -29,6 +29,7 @@ import {
   type ChannelScope,
   type ChannelMessage,
   type ChannelTarget,
+  type WebhookConnection,
 } from '@aime/shared/channels';
 import {
   registerTelegramWebhook,
@@ -42,6 +43,8 @@ import { buildAgent } from '../../mastra/agents/factory.js';
 import { ThreadService } from '../threads/service.js';
 import { ProjectService } from '../projects/service.js';
 import { ChannelService } from './service.js';
+import { SecretBox } from '../../lib/secret-box.js';
+import { LocalApiAccess } from '../auth/local-api.js';
 import { WeixinWorker } from './weixin-worker.js';
 import type { Auth } from '@aime/auth';
 import { createApp } from '../../app.js';
@@ -180,11 +183,13 @@ test(
     CREATE TABLE project_members(project_id text,user_id text,role text,pinned boolean DEFAULT false,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),deleted_at timestamptz);
     INSERT INTO projects(id,created_by) VALUES ('project000000001','alice');
     INSERT INTO project_members(project_id,user_id,role) VALUES ('project000000001','alice','owner'), ('project000000001','bob','member');`);
+    const legacyWebhookId = randomUUID();
+    const legacySecret = 'pre-migration-secret';
     const runner = db.createQueryRunner();
     try {
       for (const migration of db.migrations
         .filter((m) =>
-          /GroupChat|ScopedChannels|WeixinChannel|ChannelAdditionalPrompt/.test(
+          /GroupChat|ScopedChannels|WeixinChannel|ChannelAdditionalPrompt|MultipleWebhooks/.test(
             m.constructor.name,
           ),
         )
@@ -193,6 +198,21 @@ test(
             .slice(-13)
             .localeCompare(b.constructor.name.slice(-13)),
         )) {
+        if (migration.constructor.name.startsWith('MultipleWebhooks')) {
+          await runner.query(
+            `INSERT INTO channel_connections(id,scope_key,provider,actor_id,external_bot_id,credential,sender_ids,enabled,target,revision,additional_prompt)
+            VALUES ($1,'user:bob','webhook','bob',$2,$3,ARRAY['webhook'],true,'room',$4,'Legacy prompt')`,
+            [
+              legacyWebhookId,
+              legacyWebhookId,
+              new SecretBox(
+                'test-only-encryption-secret',
+                'webhook-channel-v1',
+              ).seal(legacySecret, legacyWebhookId),
+              randomUUID(),
+            ],
+          );
+        }
         await migration.up(runner);
       }
     } finally {
@@ -286,7 +306,12 @@ test(
         },
       },
     } as unknown as Auth;
+    const localApi = new LocalApiAccess(
+      'http://127.0.0.1:3000/api',
+      async () => true,
+    );
     const app = createApp(auth, undefined, {
+      localApi,
       threads,
       projects,
       groupChats: rooms,
@@ -536,6 +561,238 @@ test(
         assert.equal((await post(rotated)).status, 404);
         await service.webhooks.remove('alice', scope);
         assert.equal((await post(rotated)).status, 404);
+      },
+    );
+
+    await t.test(
+      'the docs API manages scoped webhooks and delivers events with the bound identity',
+      async () => {
+        const { createAppApi } = await import(
+          new URL(
+            '../../mastra/skills/docs/scripts/app-api.mjs',
+            import.meta.url,
+          ).href
+        );
+        const clientFor = (user: string) =>
+          createAppApi({
+            env: localApi.environment(user),
+            fetchImpl: (url: URL, init: RequestInit) =>
+              app.request(url.href, init),
+          });
+        const client = clientFor('alice');
+        const call = (operation: string, body: object) =>
+          client.call('channels.' + operation, { body });
+        const data = {
+          name: 'Builds',
+          secret: 'docs-test-hook-secret',
+          enabled: true,
+          target: { type: 'thread' },
+        };
+        const create = { scope: project, requestId: randomUUID(), data };
+        const hook = await call('createWebhook', create);
+        assert.deepEqual(await call('createWebhook', create), hook);
+        assert.deepEqual(await call('listWebhooks', { scope: project }), [
+          hook,
+        ]);
+        assert.ok(!JSON.stringify(hook).includes(data.secret));
+        assert.ok(Array.isArray(await call('threads', { scope: project })));
+        const selected = { scope: project, connectionId: hook.id };
+        const event = {
+          ...selected,
+          deliveryId: 'build-172',
+          payload: { status: 'success' },
+        };
+        await assert.rejects(
+          call('triggerWebhook', { ...event, scope: {} }),
+          /404/,
+        );
+        await assert.rejects(
+          clientFor('bob').call('channels.triggerWebhook', { body: event }),
+          /403/,
+        );
+        await db.query(
+          "INSERT INTO users(id,name) VALUES ('manager','Manager')",
+        );
+        await db.query(
+          "INSERT INTO project_members(project_id,user_id,role) VALUES ($1,'manager','admin')",
+          [project.projectId],
+        );
+        await assert.rejects(
+          clientFor('manager').call('channels.triggerWebhook', { body: event }),
+          /403/,
+        );
+        const before = accepted.length;
+        assert.deepEqual(await call('triggerWebhook', event), {
+          accepted: true,
+          duplicate: false,
+        });
+        const external = await app.request(hook.webhookPath, {
+          method: 'POST',
+          headers: {
+            authorization: 'Bearer ' + data.secret,
+            'idempotency-key': event.deliveryId,
+          },
+          body: JSON.stringify(event.payload),
+        });
+        assert.deepEqual(await external.json(), {
+          accepted: true,
+          duplicate: true,
+        });
+        assert.equal(accepted.length, before + 1);
+        assert.match(accepted.at(-1)!.text, /Builds · event[\s\S]+success/);
+        await call('saveWebhook', {
+          ...selected,
+          data: { enabled: false, target: data.target },
+        });
+        await assert.rejects(call('triggerWebhook', event), /404/);
+        assert.equal(await call('removeWebhook', selected), null);
+        assert.deepEqual(await call('listWebhooks', { scope: project }), []);
+      },
+    );
+
+    await t.test(
+      'multiple webhooks retain old URLs and isolate CRUD, credentials and delivery receipts',
+      async () => {
+        const scope = {};
+        const rpc = (method: string, args: object = {}, user = 'bob') =>
+          app.request('/api/rpc/channels/' + method, {
+            method: 'POST',
+            headers: {
+              origin: 'https://example.test',
+              'content-type': 'application/json',
+              'x-test-user': user,
+            },
+            body: JSON.stringify({ json: { scope, ...args } }),
+          });
+        const list = async () =>
+          (await (await rpc('listWebhooks')).json())
+            .json as WebhookConnection[];
+        const [legacy] = await list();
+        assert.equal(legacy.id, legacyWebhookId);
+        assert.equal(legacy.additionalPrompt, 'Legacy prompt');
+        const post = (path: string, secret: string, event: string) =>
+          app.request(path, {
+            method: 'POST',
+            headers: {
+              authorization: 'Bearer ' + secret,
+              'idempotency-key': event,
+            },
+            body: '{"status":"ok"}',
+          });
+        assert.equal(
+          (
+            await post(
+              '/api/channels/webhook/' + legacyWebhookId,
+              legacySecret,
+              'first',
+            )
+          ).status,
+          200,
+        );
+        const data = {
+          name: 'Builds',
+          enabled: true,
+          target: { type: 'thread' },
+          secret: 'second-private-secret',
+        };
+        const request = { requestId: randomUUID(), data };
+        const create = async (params: typeof request) => {
+          const res = await rpc('createWebhook', params);
+          assert.equal(res.status, 200);
+          return (await res.json()).json as WebhookConnection;
+        };
+        const [second, replay, third] = await Promise.all([
+          create(request),
+          create(request),
+          create({
+            requestId: randomUUID(),
+            data: { ...data, name: 'Deploys', secret: 'third-private-secret' },
+          }),
+        ]);
+        assert.equal(second.id, replay.id);
+        assert.notEqual(second.webhookPath, third.webhookPath);
+        assert.equal((await list()).length, 3);
+        assert.equal(
+          (await post(second.webhookPath, legacySecret, 'first')).status,
+          401,
+        );
+        for (const [path, key] of [
+          [second.webhookPath, data.secret],
+          [third.webhookPath, 'third-private-secret'],
+        ]) {
+          const delivered = await post(path, key, 'first');
+          assert.deepEqual(await delivered.json(), {
+            accepted: true,
+            duplicate: false,
+          });
+        }
+        const before = await list();
+        const edit = {
+          connectionId: second.id,
+          data: {
+            enabled: false,
+            target: { type: 'thread' },
+            name: 'CI builds',
+          },
+        };
+        assert.equal((await rpc('saveWebhook', edit, 'alice')).status, 404);
+        assert.equal(
+          (await rpc('removeWebhook', { connectionId: second.id }, 'alice'))
+            .status,
+          200,
+        );
+        assert.deepEqual(await list(), before);
+        const edited = await (await rpc('saveWebhook', edit)).json();
+        assert.equal(edited.json.name, 'CI builds');
+        assert.equal(edited.json.webhookPath, second.webhookPath);
+        assert.equal(
+          (await post(second.webhookPath, data.secret, 'paused')).status,
+          404,
+        );
+        const again = await create(request);
+        assert.equal(again.enabled, false);
+        const replacement = 'second-rotated-secret';
+        await rpc('saveWebhook', {
+          connectionId: second.id,
+          data: { ...edit.data, enabled: true, secret: replacement },
+        });
+        assert.equal(
+          (await post(second.webhookPath, data.secret, 'rotated')).status,
+          401,
+        );
+        assert.equal(
+          (await post(second.webhookPath, replacement, 'rotated')).status,
+          200,
+        );
+        assert.equal(
+          (await rpc('removeWebhook', { connectionId: second.id })).status,
+          200,
+        );
+        assert.equal((await rpc('saveWebhook', edit)).status, 404);
+        assert.equal(
+          (await post(second.webhookPath, data.secret, 'deleted')).status,
+          404,
+        );
+        assert.equal(
+          (await post(legacy.webhookPath, legacySecret, 'still-legacy')).status,
+          200,
+        );
+        // The pre-upgrade client addresses only its original connection.
+        await rpc('removeWebhook');
+        assert.deepEqual(
+          (await list()).map((item) => item.id),
+          [third.id],
+        );
+        assert.equal(
+          (
+            await post(
+              third.webhookPath,
+              'third-private-secret',
+              'still-active',
+            )
+          ).status,
+          200,
+        );
       },
     );
 

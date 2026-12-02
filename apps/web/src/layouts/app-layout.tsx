@@ -88,19 +88,15 @@ function LayoutContent() {
   const title =
     (isGroupChat && !isProject
       ? 'groupChat.heading'
-      : location.pathname === '/channels' ||
-          (location.pathname.startsWith('/plugins/') &&
-            location.pathname.endsWith('/channels'))
-        ? 'channels.heading'
-        : location.pathname === '/settings'
-          ? 'nav.personalSettings'
-          : isProject
-            ? 'nav.projects'
-            : isChat
-              ? 'nav.chats'
-              : [...workspaceNavigation, ...adminNavigation].find(
-                  (item) => item.to === location.pathname,
-                )?.label) ?? 'nav.home';
+      : location.pathname === '/settings'
+        ? 'nav.personalSettings'
+        : isProject
+          ? 'nav.projects'
+          : isChat
+            ? 'nav.chats'
+            : [...workspaceNavigation, ...adminNavigation].find(
+                (item) => item.to === location.pathname,
+              )?.label) ?? 'nav.home';
 
   useEffect(() => {
     const desktop = window.matchMedia('(min-width: 768px)');

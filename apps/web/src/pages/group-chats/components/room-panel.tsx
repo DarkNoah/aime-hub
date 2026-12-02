@@ -1,4 +1,3 @@
-import { ChannelsLink } from '@/components/channels/link';
 import { hasAdminRole } from '@aime/shared';
 import { useAuthSession } from '@/features/auth/session-context';
 import {
@@ -59,6 +58,7 @@ export function RoomPanel({
   roomSwitcher?: ReactNode;
 }) {
   const { t } = useTranslation();
+  const { data: session } = useAuthSession();
   const { agentId } = useSearch({ strict: false });
   const navigate = useNavigate();
   const clearThreadRequest = () => {
@@ -132,11 +132,23 @@ export function RoomPanel({
         <Button onClick={state.retry}>{t('chat.retry')}</Button>
       </div>
     );
-  const bot = state.room.agents?.find(
-    (agent) => agent.id === state.room!.botAgentId,
-  );
+  const room = state.room;
+  const canManageChannels = room.pluginId
+    ? hasAdminRole(session?.user.role)
+    : room.projectId
+      ? room.canManageMembers
+      : room.createdBy === userId;
+  const bot = room.agents?.find((agent) => agent.id === room.botAgentId);
   return (
     <ChatWorkspace
+      channelScope={
+        canManageChannels
+          ? {
+              projectId: room.projectId ?? undefined,
+              pluginId: room.pluginId ?? undefined,
+            }
+          : undefined
+      }
       threadId={bot?.threadId}
       messages={visibleMessages}
       projectId={projectId}
@@ -250,7 +262,6 @@ function RoomContent({
   roomSwitcher?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const { data: session } = useAuthSession();
   const workspaceMenu = useContext(ChatWorkspaceMenuContext);
   const openMembersPanel = useContext(ChatWorkspacePanelContext);
   const [reply, setReply] = useState<GroupChatMessage | null>(null);
@@ -356,17 +367,6 @@ function RoomContent({
             )}
           </div>
         </div>
-        {(room.pluginId
-          ? hasAdminRole(session?.user.role)
-          : room.projectId
-            ? room.canManageMembers
-            : room.createdBy === userId) && (
-          <ChannelsLink
-            compact
-            projectId={room.projectId ?? undefined}
-            pluginId={room.pluginId ?? undefined}
-          />
-        )}
         <button
           data-group-chat-members
           type="button"
