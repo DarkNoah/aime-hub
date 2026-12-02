@@ -12,11 +12,17 @@ import {
   SelectValue,
   Skeleton,
 } from '@app/plugin-ui';
-import { Newspaper, RefreshCw, Rss, Search } from 'lucide-react';
+import { Newspaper, RefreshCw, Rss, Search, Tags } from 'lucide-react';
 import { toast } from 'sonner';
-import type { NewsOverview, NewsPage } from '../../news-types';
+import type {
+  NewsClassificationSettings,
+  NewsOverview,
+  NewsPage,
+} from '../../news-types';
 import { NewsReader } from './article';
 import { NewsSources } from './sources';
+import { ClassificationSettings } from './classification-settings';
+import { MarketImpact } from './market-impact';
 import { ContentBadge, newsTime } from './format';
 
 export default function NewsPageView({ pluginId }: PluginPageProps) {
@@ -27,6 +33,7 @@ export default function NewsPageView({ pluginId }: PluginPageProps) {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [selected, setSelected] = useState('');
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
@@ -72,7 +79,7 @@ export default function NewsPageView({ pluginId }: PluginPageProps) {
             产业新闻与财经动态 · 来源、发布时间和正文持续归档
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge variant={overviewError ? 'destructive' : 'secondary'}>
             {overviewError
               ? '连接异常'
@@ -93,6 +100,15 @@ export default function NewsPageView({ pluginId }: PluginPageProps) {
             <Rss className="size-4" />
             资讯源
           </Button>
+          {overview?.canManage && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setSettingsOpen(true)}
+            >
+              <Tags className="size-4" /> 正文分类
+            </Button>
+          )}
           <Button
             size="icon-sm"
             variant="ghost"
@@ -171,6 +187,7 @@ export default function NewsPageView({ pluginId }: PluginPageProps) {
         source={source}
         query={search}
         refresh={refresh}
+        classificationSettings={overview?.classification}
         onSelect={setSelected}
       />
       {selected ? (
@@ -178,9 +195,20 @@ export default function NewsPageView({ pluginId }: PluginPageProps) {
           key={selected}
           pluginId={pluginId}
           id={selected}
+          classificationSettings={overview?.classification}
           onClose={() => setSelected('')}
         />
       ) : null}
+      {settingsOpen && overview?.canManage && (
+        <ClassificationSettings
+          pluginId={pluginId}
+          settings={overview.classification}
+          onClose={() => setSettingsOpen(false)}
+          onSave={(classification) =>
+            setOverview((old) => old && { ...old, classification })
+          }
+        />
+      )}
       {sourcesOpen && overview ? (
         <NewsSources
           pluginId={pluginId}
@@ -223,6 +251,7 @@ function NewsList({
   source,
   query,
   refresh,
+  classificationSettings,
   onSelect,
 }: {
   pluginId: string;
@@ -230,6 +259,7 @@ function NewsList({
   source: string;
   query: string;
   refresh: number;
+  classificationSettings?: NewsClassificationSettings;
   onSelect(id: string): void;
 }) {
   const [page, setPage] = useState<NewsPage | null>(null);
@@ -279,7 +309,13 @@ function NewsList({
       abort.abort();
       clearTimeout(timer);
     };
-  }, [pluginId, params, refresh, retry]);
+  }, [
+    pluginId,
+    params,
+    refresh,
+    retry,
+    classificationSettings?.impactThreshold,
+  ]);
   const newItems = (fresh?.items ?? []).filter(
     (item) => !page?.items.some((old) => old.id === item.id),
   );
@@ -383,6 +419,13 @@ function NewsList({
                 <h2 className="text-base leading-relaxed font-medium [overflow-wrap:anywhere]">
                   {item.title}
                 </h2>
+                {item.contentStatus === 'ready' && !item.contentTruncated && (
+                  <MarketImpact
+                    compact
+                    classification={item.classification}
+                    settings={classificationSettings}
+                  />
+                )}
                 {item.summary ? (
                   <p className="line-clamp-2 max-w-[95ch] text-sm leading-relaxed text-muted-foreground">
                     {item.summary}

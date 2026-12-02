@@ -20,6 +20,7 @@ import {
 } from '@app/plugin-ui';
 import { toast } from 'sonner';
 import type { NewsOverview, NewsSourceView } from '../../news-types';
+import { isEastmoneyFuturesNews } from '../../news-sources';
 import { newsTime, newsError } from './format';
 import { SourceEditor } from './source-editor';
 import { Plus, Pencil, Trash2 } from 'lucide-react';
@@ -89,7 +90,7 @@ export function NewsSources({
         <SheetHeader className="border-b p-6">
           <SheetTitle>资讯源</SheetTitle>
           <SheetDescription>
-            {overview.sources.length} 个 RSS 源 · {overview.industries.length}{' '}
+            {overview.sources.length} 个资讯源 · {overview.industries.length}{' '}
             个行业。
             {overview.canManage
               ? '管理设置对所有用户生效。连续失败会自动停用并记录原因。'
@@ -172,9 +173,11 @@ export function NewsSources({
                   ) : null}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  {source.contentMode === 'feed'
-                    ? 'RSS 正文 · 无正文跳过 · '
-                    : ''}
+                  {isEastmoneyFuturesNews(source.url)
+                    ? '期货资讯网页 · '
+                    : source.contentMode === 'feed'
+                      ? 'RSS 正文 · 无正文跳过 · '
+                      : ''}
                   {
                     overview.industries.find(
                       (industry) => industry.key === source.industry,
@@ -231,7 +234,7 @@ export function NewsSources({
             <DialogHeader>
               <DialogTitle>删除「{deleting.name}」？</DialogTitle>
               <DialogDescription>
-                删除后停止该 RSS 源的后续采集，已归档的新闻和正文会保留。
+                删除后停止采集该资讯源，已归档的新闻和正文会保留。
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>

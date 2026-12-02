@@ -84,6 +84,18 @@ export class ProductSyncStore extends ClickHouseClient {
     return this.table('quant_product_sync_selections');
   }
 
+  async commodityProducts() {
+    // TQ is the shared directory's source of listed commodity contracts, including for stock-only engines.
+    return this.rows<{ symbol: string; name: string }>(
+      `SELECT productKey AS symbol, argMax(name, symbolSource) AS name
+       FROM (SELECT productKey, name, symbol AS symbolSource FROM (${this.catalog()})
+         WHERE kind = 'future' AND NOT expired
+         AND splitByChar('.', productKey)[1] IN ('SHFE', 'DCE', 'CZCE', 'INE', 'GFEX'))
+       GROUP BY productKey ORDER BY productKey`,
+      { engine: 'tqsdk' },
+    );
+  }
+
   private progress() {
     return this.table('quant_product_sync_progress');
   }

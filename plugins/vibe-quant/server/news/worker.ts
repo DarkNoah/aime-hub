@@ -4,6 +4,12 @@ import type { PluginWebServices } from '@app/plugin-sdk/server';
 import type { QuantConfig } from '../config.js';
 import type { NewsStore } from './store.js';
 import { articleUrl, fetchFeed } from './feed.js';
+import { isEastmoneyFuturesNews } from '../../news-sources.js';
+import {
+  eastmoneyArticleLink,
+  fetchEastmoneyNews,
+  fetchEastmoneyArticle,
+} from './eastmoney.js';
 
 async function pooled<T>(
   items: T[],
@@ -122,7 +128,15 @@ export class NewsWorker {
         itemCount: previous?.itemCount ?? 0,
       };
       try {
-        const result = await fetchFeed(this.web, source, previous, signal);
+        const result = isEastmoneyFuturesNews(source.url)
+          ? await fetchEastmoneyNews(
+              this.web,
+              source,
+              previous,
+              (id) => this.store.hasArticle(id),
+              signal,
+            )
+          : await fetchFeed(this.web, source, previous, signal);
         signal.throwIfAborted();
         if (result.items) await this.store.discover(result.items, this.owner);
         state.lastSuccessAt = Date.now() / 1000;
@@ -162,17 +176,28 @@ export class NewsWorker {
       signal,
       async (article) => {
         const source = await this.store.source(article.sourceId);
-        if (!source?.enabled || source.contentMode === 'feed') return;
+        if (!source?.enabled) return;
+        const eastmoney = isEastmoneyFuturesNews(source.url);
+        if (!eastmoney && source.contentMode === 'feed') return;
         try {
-          const result = await this.web.fetchContent(
-            article.url,
-            AbortSignal.any([signal, AbortSignal.timeout(90_000)]),
-          );
+          const timeout = AbortSignal.any([
+            signal,
+            AbortSignal.timeout(90_000),
+          ]);
+          const result =
+            eastmoney && eastmoneyArticleLink(article.url)
+              ? await fetchEastmoneyArticle(this.web, article.url, timeout)
+              : await this.web.fetchContent(article.url, timeout);
           signal.throwIfAborted();
           if (!result.ok || !result.content.trim())
             throw new Error('WEB_FETCH_FAILED');
           if (result.truncated) throw new Error('ARTICLE_INCOMPLETE');
           article.content = result.content;
+          if ('publication' in result && result.publication) {
+            article.publishedRaw = result.publication.raw;
+            article.publishedAt = result.publication.at;
+            article.sortAt = result.publication.at;
+          }
           article.contentStatus = 'ready';
           article.contentFetchedAt = Date.now() / 1000;
           article.contentUrl = articleUrl(result.url) ?? article.url;

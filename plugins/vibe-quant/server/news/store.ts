@@ -1,4 +1,5 @@
 import type {
+  Classified,
   NewsArticle,
   NewsPage,
   NewsSource,
@@ -10,6 +11,11 @@ import type { QuantConfig } from '../config.js';
 import { ClickHouseClient, timeSql, versionSql } from '../clickhouse-client.js';
 import { newsSources } from './catalog.js';
 import { createHash } from 'node:crypto';
+import { NewsClassificationStore } from './classification-store.js';
+import {
+  eastmoneyFuturesNewsUrl,
+  isEastmoneyFuturesNews,
+} from '../../news-sources.js';
 
 const articleColumns = `id String, sourceId String, sourceName String, industry LowCardinality(String),
   url String, title String, summary String, publishedAt Nullable(Float64), publishedRaw String,
@@ -28,16 +34,20 @@ export type NewsQuery = {
 };
 const jsonLines = (rows: unknown[]) =>
   rows.map((row) => JSON.stringify(row)).join('\n');
-const metadata = (article: NewsArticle) => {
+const metadata = (article: NewsArticle & { classification?: unknown }) => {
   const { content, ...row } = article;
   void content;
+  // Read-time enrichment belongs to the classification table, never to collector metadata.
+  delete row.classification;
   return row;
 };
 const lock = 'news:collector';
 
 export class NewsStore extends ClickHouseClient {
-  constructor(config: QuantConfig) {
+  readonly classification: NewsClassificationStore;
+  constructor(config: QuantConfig, serviceId = 'default') {
     super({ ...config, clickhouseDatabase: config.newsDatabase });
+    this.classification = new NewsClassificationStore(this, serviceId);
   }
 
   async initialize(sources = newsSources) {
@@ -68,6 +78,7 @@ export class NewsStore extends ClickHouseClient {
       await this.request(
         `ALTER TABLE ${this.table('news_sources')} ADD COLUMN IF NOT EXISTS ${column} AFTER ${after}`,
       );
+    await this.classification.initialize();
     if (sources.length)
       await this.execute(
         `INSERT INTO ${this.table('news_sources')}
@@ -150,7 +161,9 @@ export class NewsStore extends ClickHouseClient {
         {
           id,
           ...input,
-          contentMode: input.contentMode ?? 'page',
+          contentMode: isEastmoneyFuturesNews(input.url)
+            ? 'page'
+            : (input.contentMode ?? 'page'),
           deleted: false,
           failureCount: 0,
           lastError: '',
@@ -186,7 +199,7 @@ export class NewsStore extends ClickHouseClient {
       SELECT id, if({hasName:Bool}, {name:String}, name), if({hasIndustry:Bool}, {industry:String}, industry),
         if({hasUrl:Bool}, {url:String}, url), if({hasEnabled:Bool}, {enabled:Bool}, enabled), deleted,
         if({resume:Bool}, 0, failureCount), if({resume:Bool}, '', lastError), if({resume:Bool}, false, autoDisabled),
-        if({hasMode:Bool}, {mode:String}, contentMode), ${versionSql}
+        if(if({hasUrl:Bool}, {url:String}, url) = {eastmoney:String}, 'page', if({hasMode:Bool}, {mode:String}, contentMode)), ${versionSql}
       FROM ${this.table('news_sources')} FINAL WHERE id = {id:String} AND NOT deleted
       AND (NOT {hasUrl:Bool} OR NOT EXISTS (SELECT 1 FROM ${this.table('news_sources')} FINAL WHERE NOT deleted AND id != {id:String} AND url = {url:String}))`,
       {
@@ -202,6 +215,7 @@ export class NewsStore extends ClickHouseClient {
         resume: String(input.enabled === true),
         hasMode: String(input.contentMode !== undefined),
         mode: input.contentMode ?? 'page',
+        eastmoney: eastmoneyFuturesNewsUrl,
       },
       undefined,
       lock,
@@ -310,20 +324,31 @@ export class NewsStore extends ClickHouseClient {
       lock,
     );
   }
+  async hasArticle(id: string) {
+    const rows = await this.rows(
+      `SELECT 1 FROM ${this.table('news_articles')} WHERE id = {id:String} LIMIT 1`,
+      { id },
+    );
+    return rows.length > 0;
+  }
   async pending(limit: number): Promise<NewsArticle[]> {
     const due = `SELECT * EXCEPT version FROM ${this.table('news_articles')} FINAL
       WHERE contentStatus != 'ready' AND nextRetryAt <= ${timeSql}
-      AND sourceId IN (SELECT id FROM ${this.table('news_sources')} FINAL WHERE enabled AND NOT deleted AND contentMode = 'page')`;
+      AND sourceId IN (SELECT id FROM ${this.table('news_sources')} FINAL WHERE enabled AND NOT deleted
+        AND (contentMode = 'page' OR url = {eastmoney:String}))`;
     // Reserve half the batch for fresh news, while older items and due retries
     // keep making progress even when a busy source continually adds headlines.
     const [fresh, waiting] = await Promise.all([
       this.rows<Omit<NewsArticle, 'content'>>(
         `${due} ORDER BY sortAt DESC, id LIMIT {limit:UInt32}`,
-        { limit: String(Math.floor(limit / 2)) },
+        {
+          limit: String(Math.floor(limit / 2)),
+          eastmoney: eastmoneyFuturesNewsUrl,
+        },
       ),
       this.rows<Omit<NewsArticle, 'content'>>(
         `${due} ORDER BY if(nextRetryAt > 0, nextRetryAt, discoveredAt), id LIMIT {limit:UInt32}`,
-        { limit: String(limit) },
+        { limit: String(limit), eastmoney: eastmoneyFuturesNewsUrl },
       ),
     ]);
     const rows = [
@@ -381,7 +406,7 @@ export class NewsStore extends ClickHouseClient {
     const items = rows.slice(0, query.limit);
     const last = items.at(-1);
     return {
-      items,
+      items: await this.classification.attach(items),
       nextCursor:
         rows.length > query.limit && last
           ? Buffer.from(
@@ -390,16 +415,19 @@ export class NewsStore extends ClickHouseClient {
           : null,
     };
   }
-  async article(id: string): Promise<NewsArticle | null> {
+  async article(id: string): Promise<Classified<NewsArticle> | null> {
     const [row] = await this.rows<Omit<NewsArticle, 'content'>>(
       `SELECT * EXCEPT version FROM ${this.table('news_articles')} FINAL WHERE id = {id:String}`,
       { id },
     );
     if (!row) return null;
-    const [body] = await this.rows<{ content: string }>(
-      `SELECT content FROM ${this.table('news_contents')} FINAL WHERE id = {id:String}`,
-      { id },
-    );
-    return { ...row, content: body?.content ?? '' };
+    const [[body], [article]] = await Promise.all([
+      this.rows<{ content: string }>(
+        `SELECT content FROM ${this.table('news_contents')} FINAL WHERE id = {id:String}`,
+        { id },
+      ),
+      this.classification.attach([row]),
+    ]);
+    return { ...article, content: body?.content ?? '' };
   }
 }

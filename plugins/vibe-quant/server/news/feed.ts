@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { discoveredArticle } from './article-record.js';
 import { DOMParser, parseHTML } from 'linkedom';
 import type { PluginWebServices } from '@app/plugin-sdk/server';
 import { feedContent } from './feed-content.js';
@@ -99,11 +99,7 @@ export function parseFeed(
         ? parsed
         : null;
     return [
-      {
-        id: createHash('sha256').update(`${source.id}\n${url}`).digest('hex'),
-        sourceId: source.id,
-        sourceName: source.name,
-        industry: source.industry,
+      discoveredArticle(source, now, {
         url,
         title,
         summary: plain(
@@ -111,19 +107,8 @@ export function parseFeed(
         ).slice(0, 4000),
         publishedAt,
         publishedRaw: raw.slice(0, 200),
-        discoveredAt: now,
-        sortAt: publishedAt ?? now,
         content: source.contentMode === 'feed' ? content : '',
-        contentStatus: 'pending' as const,
-        contentFetchedAt: null,
-        contentUrl: '',
-        contentProvider: '',
-        contentTruncated: false,
-        contentError: '',
-        attempts: 0,
-        // First reads are immediately due, regardless of host/database clock skew.
-        nextRetryAt: 0,
-      },
+      }),
     ];
   });
 }

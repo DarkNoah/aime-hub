@@ -19,6 +19,7 @@ import {
 } from '@app/plugin-ui';
 import { toast } from 'sonner';
 import type { NewsIndustry, NewsSourceView } from '../../news-types';
+import { isEastmoneyFuturesNews } from '../../news-sources';
 
 export function SourceEditor({
   pluginId,
@@ -45,6 +46,7 @@ export function SourceEditor({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const eastmoney = isEastmoneyFuturesNews(url.trim());
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -60,7 +62,7 @@ export function SourceEditor({
             url: url.trim(),
             industry,
             enabled,
-            contentMode,
+            contentMode: eastmoney ? 'page' : contentMode,
           }),
         },
       );
@@ -70,8 +72,8 @@ export function SourceEditor({
     } catch (reason) {
       const message =
         reason instanceof Error && reason.message === 'SOURCE_CONFLICT'
-          ? '该 RSS 地址已存在，请编辑已有来源。'
-          : '保存失败，请检查名称、分类和 HTTP(S) RSS 地址。';
+          ? '该来源地址已存在，请编辑已有来源。'
+          : '保存失败，请检查名称、分类和 HTTP(S) 来源地址。';
       setError(message);
       toast.error(message);
     } finally {
@@ -89,7 +91,7 @@ export function SourceEditor({
         <DialogHeader>
           <DialogTitle>{source ? '编辑资讯源' : '新增资讯源'}</DialogTitle>
           <DialogDescription>
-            填写 RSS 或 Atom 订阅地址，启用后会在后台采集。
+            支持 RSS、Atom 订阅地址和东方财富期货资讯页。
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={(event) => void submit(event)} className="space-y-5">
@@ -105,7 +107,7 @@ export function SourceEditor({
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor={`${id}-url`}>RSS 地址</Label>
+            <Label htmlFor={`${id}-url`}>来源地址</Label>
             <Input
               id={`${id}-url`}
               type="url"
@@ -130,28 +132,34 @@ export function SourceEditor({
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor={`${id}-content`}>正文来源</Label>
-            <Select
-              value={contentMode}
-              onValueChange={(value) =>
-                setContentMode(value as 'page' | 'feed')
-              }
-            >
-              <SelectTrigger id={`${id}-content`} className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="page">读取原文网页</SelectItem>
-                <SelectItem value="feed">仅保存 RSS 自带正文</SelectItem>
-              </SelectContent>
-            </Select>
-            {contentMode === 'feed' ? (
-              <p className="text-xs text-muted-foreground">
-                仅保存带正文字段的条目；只有摘要或正文为空时跳过，不补抓原文网页。
-              </p>
-            ) : null}
-          </div>
+          {eastmoney ? (
+            <p className="text-sm text-muted-foreground">
+              将从东方财富期货资讯列表发现文章，并读取详情页正文。
+            </p>
+          ) : (
+            <div className="space-y-2">
+              <Label htmlFor={`${id}-content`}>正文来源</Label>
+              <Select
+                value={contentMode}
+                onValueChange={(value) =>
+                  setContentMode(value as 'page' | 'feed')
+                }
+              >
+                <SelectTrigger id={`${id}-content`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="page">读取原文网页</SelectItem>
+                  <SelectItem value="feed">仅保存 RSS 自带正文</SelectItem>
+                </SelectContent>
+              </Select>
+              {contentMode === 'feed' ? (
+                <p className="text-xs text-muted-foreground">
+                  仅保存带正文字段的条目；只有摘要或正文为空时跳过，不补抓原文网页。
+                </p>
+              ) : null}
+            </div>
+          )}
           <div className="flex items-center justify-between">
             <Label htmlFor={`${id}-enabled`}>启用采集</Label>
             <Switch

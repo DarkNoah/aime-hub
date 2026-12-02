@@ -131,6 +131,7 @@ const notifications = new NotificationService(
     subject: env.WEB_PUSH_SUBJECT,
   }),
 );
+const providers = new ProviderService(database);
 const plugins = new PluginService(
   database,
   installedPlugins,
@@ -146,6 +147,7 @@ const plugins = new PluginService(
   (pluginId) => ({
     publish: (input) => notifications.publishPlugin(pluginId, input),
   }),
+  (reference) => providers.resolveTextModel(reference),
 );
 await syncPluginSkills(workspaceRoot);
 const disposePluginSkills = registerPluginSkillAccess(
@@ -158,7 +160,6 @@ const disposePluginSkills = registerPluginSkillAccess(
       ).map((p) => p.id),
     ),
 );
-const providers = new ProviderService(database);
 const assets = new AssetService(database);
 const requestLogs = new RequestLogService(database);
 const usage = new UsageService(database);

@@ -61,6 +61,9 @@ export class NewsSearchTool extends PluginTool {
               published_at: item.publishedAt,
               discovered_at: item.discoveredAt,
               content_status: item.contentStatus,
+              ...(item.classification && {
+                classification: item.classification,
+              }),
             })),
             next_cursor: page.nextCursor,
             industries: newsIndustries,
@@ -99,6 +102,9 @@ export class NewsReadTool extends PluginTool {
               content_status: article.contentStatus,
               content_truncated: article.contentTruncated,
               content_error: article.contentError,
+              ...(article.classification && {
+                classification: article.classification,
+              }),
             },
           };
         }),

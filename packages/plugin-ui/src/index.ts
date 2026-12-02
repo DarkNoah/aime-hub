@@ -1,6 +1,7 @@
 // Supported browser-only host exports. Plugin server code must never import this entry.
 export { Button } from '../../../apps/web/src/components/ui/button';
 export { Badge } from '../../../apps/web/src/components/ui/badge';
+export { ModelSelector } from '../../../apps/web/src/components/model-selector';
 export { showMarketSignalToast } from '../../../apps/web/src/features/notifications/market-signal-toast';
 export { Input } from '../../../apps/web/src/components/ui/input';
 export { Checkbox } from '../../../apps/web/src/components/ui/checkbox';

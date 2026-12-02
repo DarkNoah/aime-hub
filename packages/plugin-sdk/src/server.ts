@@ -1,6 +1,7 @@
 import type { DataSource, EntitySchema, MigrationInterface } from 'typeorm';
 import type { Hono } from 'hono';
 import type { BaseAgent } from '@aime/shared/agents';
+import type { MastraModelConfig } from '@mastra/core/llm';
 import type { PluginTool } from './tools.js';
 export { PluginTool } from './tools.js';
 import type { PluginConfig, PluginManifest } from './index.js';
@@ -57,6 +58,10 @@ export interface PluginContext {
   /** Shared, initialized host connection. Do not initialize or destroy it. */
   readonly database: DataSource;
   readonly web?: PluginWebServices;
+  /** Server-only resolution of an explicitly selected, enabled text model. */
+  readonly resolveTextModel?: (
+    reference: string,
+  ) => Promise<MastraModelConfig | null>;
   /** Host delivery scoped to this plugin; recipients still require an active account/session. */
   readonly notifications?: PluginNotifications;
   /** Checks persisted state and local readiness. Not available until onEnable completes. */

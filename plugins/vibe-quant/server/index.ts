@@ -25,6 +25,7 @@ import { marketViewRoutes } from './market-view.js';
 import { createQuantMastra } from '../mastra/index.js';
 import { NewsStore } from './news/store.js';
 import { NewsWorker } from './news/worker.js';
+import { NewsClassificationWorker } from './news/classification-worker.js';
 import { newsRoutes } from './news/routes.js';
 import { TradeService } from './trades/service.js';
 import { MonitorStore } from './signals/store.js';
@@ -51,6 +52,7 @@ export default function createServer(context: PluginContext): PluginServer {
   let backtests: BacktestWorker | undefined;
   let news: NewsStore;
   let newsWorker: NewsWorker | undefined;
+  let classificationWorker: NewsClassificationWorker | undefined;
   let trades: TradeService;
   let monitors: MonitorStore;
   let signals: SignalWorker | undefined;
@@ -81,7 +83,12 @@ export default function createServer(context: PluginContext): PluginServer {
   );
   api.route(
     '/news',
-    newsRoutes(() => ({ store: news, config })),
+    newsRoutes(() => ({
+      store: news,
+      config,
+      resolveTextModel: context.resolveTextModel,
+      settingsChanged: () => classificationWorker?.settingsChanged(),
+    })),
   );
   api.route(
     '/strategies',
@@ -160,6 +167,8 @@ export default function createServer(context: PluginContext): PluginServer {
     await signals?.stop();
     signals = undefined;
     await trades?.stop();
+    await classificationWorker?.stop();
+    classificationWorker = undefined;
     await newsWorker?.stop();
     newsWorker = undefined;
     await backtests?.stop();
@@ -205,12 +214,10 @@ export default function createServer(context: PluginContext): PluginServer {
         config,
       });
       await migrateStrategies(context.database, records);
-      monitors = new MonitorStore(
-        config,
-        await signalServiceId(context.database),
-      );
+      const serviceId = await signalServiceId(context.database);
+      monitors = new MonitorStore(config, serviceId);
       await monitors.initialize();
-      news = new NewsStore(config);
+      news = new NewsStore(config, serviceId);
       await news.initialize();
       if (config.newsEnabled && !context.web)
         throw new Error('资讯采集需要宿主 web_fetch 服务，请升级宿主后重试');
@@ -252,6 +259,14 @@ export default function createServer(context: PluginContext): PluginServer {
         state,
       });
       backtests.start();
+      if (context.resolveTextModel) {
+        classificationWorker = new NewsClassificationWorker(
+          news.classification,
+          context.resolveTextModel,
+          () => products.commodityProducts(),
+        );
+        classificationWorker.start();
+      }
       if (config.newsEnabled && context.web) {
         newsWorker = new NewsWorker(config, news, context.web);
         newsWorker.start();

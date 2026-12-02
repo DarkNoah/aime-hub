@@ -241,7 +241,7 @@ export const pluginManifests: PluginManifest[] = [
         key: 'newsEnabled',
         label: '资讯同步',
         description:
-          '保存后生效。开启后后台同步 RSS/Atom 和完整正文；关闭后中止当前抓取并停止后续同步，已有资讯和来源配置保留。独立于行情同步。',
+          '保存后生效。开启后后台同步资讯源并读取正文。关闭后中止当前抓取并停止后续同步，已有资讯和来源配置保留。独立于行情同步。',
         group: '资讯聚合',
         required: false,
         type: 'boolean',
@@ -262,7 +262,7 @@ export const pluginManifests: PluginManifest[] = [
         key: 'newsPollSeconds',
         label: '资讯源轮询间隔（秒）',
         description:
-          '每个资讯源的目标间隔；失败时退避，恢复后继续。RSS 源的发布时间和更新速度由原站决定。',
+          '每个资讯源的目标间隔。采集失败时逐步延长间隔，恢复后继续。发布时间和更新速度由原站决定。',
         group: '资讯聚合',
         required: false,
         type: 'number',

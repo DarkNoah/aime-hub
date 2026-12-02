@@ -298,6 +298,24 @@ export class ProviderService {
     return this.createProviderInstance({ ...provider, ...options });
   }
 
+  async resolveTextModel(reference: string) {
+    try {
+      const model = await this.getModel(reference);
+      if (!model.enabled || !modelSupportsType(model, 'language')) return null;
+      const provider = await this.getProviderInstance(model.providerId);
+      return provider.languageModel(model.id);
+    } catch (error) {
+      if (
+        error instanceof ProviderError &&
+        ['NOT_FOUND', 'INVALID_MODEL', 'PROVIDER_CONFIG_ONLY'].includes(
+          error.code,
+        )
+      )
+        return null;
+      throw error;
+    }
+  }
+
   private async resolveDefaultModel(
     key:
       | 'embeddingModel'

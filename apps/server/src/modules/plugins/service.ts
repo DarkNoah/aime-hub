@@ -18,6 +18,7 @@ import {
   PluginTool,
   type InstalledPlugin,
   type PluginServer,
+  type PluginContext,
   type PluginWebServices,
   type PluginNotifications,
 } from '@app/plugin-sdk/server';
@@ -76,6 +77,7 @@ export class PluginService {
     },
     web?: PluginWebServices,
     notifications?: (pluginId: string) => PluginNotifications,
+    resolveTextModel?: PluginContext['resolveTextModel'],
   ) {
     this.access = new PluginAccessService(database);
     const ids = new Set<string>();
@@ -89,6 +91,7 @@ export class PluginService {
         id,
         database,
         web,
+        resolveTextModel,
         notifications: notifications?.(id),
         runtime,
         assertEnabled: () => this.assertEnabled(id),

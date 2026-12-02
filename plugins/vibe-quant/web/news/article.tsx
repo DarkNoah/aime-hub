@@ -13,19 +13,26 @@ import {
   Skeleton,
 } from '@app/plugin-ui';
 import { ExternalLink } from 'lucide-react';
-import type { NewsArticle } from '../../news-types';
+import type {
+  Classified,
+  NewsArticle,
+  NewsClassificationSettings,
+} from '../../news-types';
+import { MarketImpact } from './market-impact';
 import { ContentBadge, newsTime, newsError } from './format';
 
 export function NewsReader({
   pluginId,
   id,
+  classificationSettings,
   onClose,
 }: {
   pluginId: string;
   id: string;
+  classificationSettings?: NewsClassificationSettings;
   onClose(): void;
 }) {
-  const [article, setArticle] = useState<NewsArticle | null>(null);
+  const [article, setArticle] = useState<Classified<NewsArticle> | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -33,13 +40,25 @@ export function NewsReader({
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
       try {
-        const item = await pluginRequest<NewsArticle>(pluginId, `/news/${id}`, {
-          signal: abort.signal,
-        });
+        const item = await pluginRequest<Classified<NewsArticle>>(
+          pluginId,
+          `/news/${id}`,
+          {
+            signal: abort.signal,
+          },
+        );
         if (abort.signal.aborted) return;
         setArticle(item);
         setError('');
-        if (item.contentStatus !== 'ready') timer = setTimeout(load, 10000);
+        if (
+          item.contentStatus !== 'ready' ||
+          (classificationSettings?.enabled &&
+            !item.contentTruncated &&
+            (item.classification?.status !== 'ready' ||
+              item.classification.impactThreshold !==
+                classificationSettings.impactThreshold))
+        )
+          timer = setTimeout(load, 10000);
       } catch {
         if (!abort.signal.aborted) setError('正文暂时无法加载，请重试。');
       }
@@ -49,7 +68,13 @@ export function NewsReader({
       abort.abort();
       clearTimeout(timer);
     };
-  }, [pluginId, id, retry]);
+  }, [
+    pluginId,
+    id,
+    retry,
+    classificationSettings?.enabled,
+    classificationSettings?.impactThreshold,
+  ]);
   return (
     <Sheet
       open
@@ -108,6 +133,10 @@ export function NewsReader({
                 {article.contentStatus === 'ready' &&
                 !article.contentTruncated ? (
                   <>
+                    <MarketImpact
+                      classification={article.classification}
+                      settings={classificationSettings}
+                    />
                     <MarkdownContent
                       renderEnhancedLinks={false}
                       isAnimating={false}

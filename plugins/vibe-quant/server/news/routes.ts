@@ -1,7 +1,12 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { PluginHttpEnv } from '@app/plugin-sdk/server';
+import type { PluginContext, PluginHttpEnv } from '@app/plugin-sdk/server';
 import type { QuantConfig } from '../config.js';
+import {
+  eastmoneyFuturesNewsUrl,
+  isEastmoneyFuturesNews,
+} from '../../news-sources.js';
+import { newsImpactThresholds } from '../../news-types.js';
 import { newsIndustries } from './catalog.js';
 import type { NewsStore } from './store.js';
 import { parseNewsCursor } from './query.js';
@@ -21,26 +26,34 @@ const sourceInput = z.object({
         url.username ||
         url.password
       ) {
-        ctx.addIssue({ code: 'custom', message: '请填写 HTTP(S) RSS 地址' });
+        ctx.addIssue({ code: 'custom', message: '请填写 HTTP(S) 来源地址' });
         return z.NEVER;
       }
       url.hash = '';
-      return url.href;
+      return isEastmoneyFuturesNews(url.href)
+        ? eastmoneyFuturesNewsUrl
+        : url.href;
     }),
   enabled: z.boolean(),
   contentMode: z.enum(['page', 'feed']).optional(),
 });
 export function newsRoutes(
-  get: () => { store: NewsStore; config: QuantConfig },
+  get: () => {
+    store: NewsStore;
+    config: QuantConfig;
+    resolveTextModel?: PluginContext['resolveTextModel'];
+    settingsChanged?: () => void;
+  },
 ) {
   const api = new Hono<PluginHttpEnv>();
   api.onError((_error, c) => c.json({ code: 'NEWS_SERVICE_UNAVAILABLE' }, 503));
   api.get('/overview', async (c) => {
     const { store, config } = get();
-    const [sources, collector, counts] = await Promise.all([
+    const [sources, collector, counts, classification] = await Promise.all([
       store.sources(),
       store.collector(),
       store.counts(),
+      store.classification.settings(),
     ]);
     return c.json({
       industries: newsIndustries,
@@ -50,7 +63,32 @@ export function newsRoutes(
       enabled: config.newsEnabled,
       pollSeconds: config.newsPollSeconds,
       canManage: c.get('isAdmin'),
+      classification: {
+        enabled: classification.enabled,
+        model: c.get('isAdmin') ? classification.model : null,
+        impactThreshold: classification.impactThreshold,
+      },
     });
+  });
+  api.put('/classification', async (c) => {
+    if (!c.get('isAdmin')) return c.json({ code: 'FORBIDDEN' }, 403);
+    const input = z
+      .strictObject({
+        enabled: z.boolean(),
+        model: z.string().trim().min(1).max(512).nullable(),
+        impactThreshold: z.enum(newsImpactThresholds).optional(),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    const { store, resolveTextModel, settingsChanged } = get();
+    if (
+      input.data.enabled &&
+      (!input.data.model || !(await resolveTextModel?.(input.data.model)))
+    )
+      return c.json({ code: 'MODEL_UNAVAILABLE' }, 400);
+    const impactThreshold = await store.classification.configure(input.data);
+    settingsChanged?.();
+    return c.json({ ...input.data, impactThreshold });
   });
   api.get('/', async (c) => {
     const parsed = z

@@ -15,7 +15,7 @@
 - 共享 ClickHouse 通过租约选择每个引擎的入库实例，失去租约后拒绝行情写入。引擎配置变化自动重启，停用回收 Python 子进程，异常退避重连。每天按上海日期刷新目录，过期/移除的合约不再开放新订阅。
 - 可开启“不写入行情数据”：查询 ClickHouse 历史，实时行情、盘口和 K 线仅在当前服务内存中合并展示；自选、目录和状态仍正常保存。
 - TqSdk 最近 Tick 窗口回补与持续采集，保存原始累计成交量、累计成交额和精确时间；自动检查序号缺口、累计量回退，并与已覆盖分钟 K 线对账。本版不实现 Volume Profile 指标。
-- 资讯聚合：`/p/vibe-quant/news`，12 个行业、106 个 RSS/Atom 源，来源筛选、标题/摘要搜索、游标翻页及正文阅读；后台独立采集，通过 Playwright 优先读取完整正文。
+- 资讯聚合页 `/p/vibe-quant/news` 收录 12 个行业的 106 个 RSS/Atom 源和东方财富期货资讯网页，支持来源筛选、标题与摘要搜索、翻页及正文阅读。
 
 ## 搜索与查看行情
 
@@ -34,6 +34,8 @@
 TqSdk 服务需要读取两张状态表。保存选择需能写入 `quant_product_sync_selections`，入库服务另需写入 `quant_product_sync_progress` 来记录各合约的分钟线进度。
 
 ## 资讯聚合
+
+**东方财富期货资讯** 位于「财经/宏观」分类，默认启用，可在资讯源管理中单独关闭。采集器首次读取首页最近 50 篇，后续按页面提供的时间戳翻页，遇到已归档的页尾即停止，每轮最多发现 200 篇。从详情页提取正文和北京时间，保存后进入已启用的正文影响筛选流程。[东方财富期货资讯](https://qhweb.eastmoney.com/news)
 
 资讯源清单移植自 [Vibe-Research 的 rss_sources.json](https://github.com/simonlin1212/Vibe-Research/blob/main/datasources/rss_sources.json)，上游为 [investment-news](https://github.com/simonlin1212/investment-news)。本次锁定源清单 blob `fd04152cb0c076dbdcc0e1df093cd63ffda98073`，实际 106 个源、12 个行业；来源和 MIT 许可保留在 `server/news/sources.json` 与 `server/news/LICENSE.investment-news`。只复用源清单，不导入上游的内容屏蔽词表；完整性和站点可用性以实际抓取结果为准。
 

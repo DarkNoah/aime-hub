@@ -13,12 +13,14 @@ export function newsError(code: string) {
     WEB_FETCH_FAILED: '正文读取失败',
     TOO_LARGE: '响应超过安全读取上限，未保存部分正文',
     INVALID_FEED_XML: '响应不是有效的 RSS/Atom 订阅',
+    EASTMONEY_LIST_MISSING: '东方财富页面缺少期货资讯列表',
+    EASTMONEY_BODY_MISSING: '东方财富详情页缺少正文',
   };
   const key = code.replace(/^RSS_/, '');
   return (
     messages[key] ??
-    (/(?:FEED|ARTICLE)_HTTP_\d+/.test(key)
-      ? `${key.startsWith('FEED') ? '订阅' : '正文'}请求返回 HTTP ${key.split('_').at(-1)}`
+    (/(?:FEED|ARTICLE|EASTMONEY)_HTTP_\d+/.test(key)
+      ? `${key.startsWith('EASTMONEY') ? '东方财富' : key.startsWith('FEED') ? '订阅' : '正文'}请求返回 HTTP ${key.split('_').at(-1)}`
       : code)
   );
 }
