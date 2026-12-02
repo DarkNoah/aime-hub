@@ -67,10 +67,10 @@ export class NewsClassificationWorker {
     return this.catalog.products;
   }
 
-  async processOne(signal: AbortSignal) {
+  async processOne(signal: AbortSignal, articleIds?: readonly string[]) {
     const settings = await this.store.settings();
     if (!settings.enabled || !settings.model || signal.aborted) return false;
-    const job = await this.store.claim(settings);
+    const job = await this.store.claim(settings, articleIds);
     if (!job || signal.aborted) return false;
     let assessment: NewsImpactAssessment;
     try {

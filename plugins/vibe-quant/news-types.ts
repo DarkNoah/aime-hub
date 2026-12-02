@@ -33,17 +33,17 @@ export const newsImpactCriteria = {
   material: {
     label: '明确影响',
     description:
-      '有具体事实表明，事件足以改变一个期货品种的供需或通过一个行业影响中证 1000。',
+      '正文有可信的新事实及明确传导机制，足以影响境内具体商品期货、中证 1000 整体或其相关行业。',
   },
   significant: {
     label: '显著影响',
     description:
-      '正文有规模、覆盖范围或持续时间的依据，足以明显改变期货供需、成本或中证 1000 相关行业的盈利预期。',
+      '政策工具、覆盖范围、规模、时效或关键环节变化，有充分依据对具体商品期货或中证 1000 的定价、流动性、风险溢价或行业盈利产生显著影响。',
   },
   major: {
     label: '重大冲击',
     description:
-      '仅纳入足以改变市场格局的事件，如关键产能大范围中断或实质改变行业盈利的重大政策落地。',
+      '事件足以改变市场格局，例如系统性流动性冲击、重大市场制度调整、关键供应链大范围中断。需有市场范围或关键环节受影响的事实。',
   },
 } satisfies Record<NewsImpactThreshold, { label: string; description: string }>;
 export type NewsClassificationSettings = {
@@ -52,18 +52,19 @@ export type NewsClassificationSettings = {
   impactThreshold: NewsImpactThreshold;
 };
 export type NewsImpact = {
-  kind: 'commodity' | 'csi1000';
+  kind: 'commodity' | 'csi1000' | 'csi1000_index';
   target: string;
   symbol: string;
   catalogVerified?: boolean;
-  direction: 'bullish' | 'bearish';
-  score: number;
-  durationHours: number;
   reason: string;
-};
-export type NewsImpactAssessment =
+} & (
+  | { direction: 'bullish' | 'bearish'; score: number; durationHours: number }
+  | { direction: 'uncertain'; score: null; durationHours: null }
+);
+export type NewsImpactAssessment = { screeningReason?: string } & (
   | { hasMarketImpact: false; impacts: [] }
-  | { hasMarketImpact: true; impacts: NewsImpact[] };
+  | { hasMarketImpact: true; impacts: NewsImpact[] }
+);
 export type NewsClassification =
   | ({
       status: 'ready';

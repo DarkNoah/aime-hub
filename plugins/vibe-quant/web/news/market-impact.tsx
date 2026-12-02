@@ -35,10 +35,20 @@ export function MarketImpact({
       </Badge>
     );
   }
-  if (!classification.hasMarketImpact)
-    return <Badge variant="secondary">不相关</Badge>;
+  const basis = !compact && classification.screeningReason && (
+    <p className="text-sm text-muted-foreground">
+      {classification.screeningReason}
+    </p>
+  );
   if (!classification.impacts.length)
-    return <Badge variant="secondary">有市场影响 · 方向未明</Badge>;
+    return (
+      <div className="space-y-1">
+        <Badge variant="secondary">
+          {classification.hasMarketImpact ? '有市场影响 · 方向未明' : '不相关'}
+        </Badge>
+        {basis}
+      </div>
+    );
   return (
     <div
       className={
@@ -48,23 +58,30 @@ export function MarketImpact({
       }
     >
       {!compact && <h3 className="text-sm font-semibold">预计市场影响</h3>}
+      {basis}
       {classification.impacts.map((impact) => {
         const bullish = impact.direction === 'bullish';
         const target =
-          impact.kind === 'commodity'
-            ? impact.target
-            : '中证 1000 · ' + impact.target;
+          impact.kind === 'csi1000'
+            ? '中证 1000 · ' + impact.target
+            : impact.target;
         const tag = (
           <Badge
             variant="outline"
             className={
-              bullish
-                ? 'border-rose-500/30 text-rose-700 dark:text-rose-300'
-                : 'border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+              impact.direction === 'uncertain'
+                ? undefined
+                : bullish
+                  ? 'border-rose-500/30 text-rose-700 dark:text-rose-300'
+                  : 'border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
             }
           >
             {compact ? target + ' · ' : ''}
-            {bullish ? '利多' : '利空'}
+            {impact.direction === 'uncertain'
+              ? '方向未明'
+              : bullish
+                ? '利多'
+                : '利空'}
           </Badge>
         );
         const key =
@@ -82,13 +99,15 @@ export function MarketImpact({
               </span>
               {tag}
             </div>
-            <p className="text-xs text-muted-foreground">
-              影响强度{' '}
-              {impact.score.toLocaleString('zh-CN', {
-                maximumFractionDigits: 3,
-              })}{' '}
-              / 1.0 · 预计持续 {duration(impact.durationHours)}
-            </p>
+            {impact.direction !== 'uncertain' && (
+              <p className="text-xs text-muted-foreground">
+                影响强度{' '}
+                {impact.score.toLocaleString('zh-CN', {
+                  maximumFractionDigits: 3,
+                })}{' '}
+                / 1.0 · 预计持续 {duration(impact.durationHours)}
+              </p>
+            )}
             <p className="text-sm leading-relaxed">{impact.reason}</p>
           </div>
         );

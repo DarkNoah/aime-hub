@@ -29,6 +29,7 @@ const impact = {
   reason: '铜矿减产收紧供给。',
 };
 const output = {
+  indexImpact: null,
   commodities: [{ ...impact, symbol: 'SHFE.CU', name: '铜' }],
   sectors: [
     {
@@ -40,8 +41,14 @@ const output = {
     },
   ],
 };
-const passes = { hasMarketImpact: true };
-const unrelatedDecision = { hasMarketImpact: false };
+const passes = {
+  hasMarketImpact: true,
+  screeningReason: '新增减产及电网采购改变期货供给和行业订单。',
+};
+const unrelatedDecision = {
+  hasMarketImpact: false,
+  screeningReason: '正文仅复述行情，未提供新的市场驱动。',
+};
 function modelFor(...objects: unknown[]) {
   return new MastraLanguageModelV2Mock({
     doGenerate: objects.map((object) => ({
@@ -82,13 +89,13 @@ test('Mastra reads the body and returns separate, bounded estimates per product 
   );
   assert.deepEqual(
     await classifyNews(
-      modelFor(passes, { commodities: [], sectors: [] }),
+      modelFor(passes, { indexImpact: null, commodities: [], sectors: [] }),
       event,
       defaultNewsImpactThreshold,
       async () => [],
       AbortSignal.timeout(5000),
     ),
-    { hasMarketImpact: true, impacts: [] },
+    { ...passes, impacts: [] },
   );
   for (const invalid of [
     { score: 1.01 },
@@ -110,7 +117,35 @@ test('Mastra reads the body and returns separate, bounded estimates per product 
   }
 });
 
-test('below-threshold news stops after one boolean decision without reading the catalog or generating targets', async () => {
+test('index-wide and non-directional effects retain their target without inventing a sector or price estimate', async () => {
+  for (const indexImpact of [
+    impact,
+    {
+      direction: 'uncertain',
+      reason: '流动性机制已变化，供需冲击方向相反。',
+      score: null,
+      durationHours: null,
+    },
+  ]) {
+    const assessment = await classifyNews(
+      modelFor(passes, { indexImpact, commodities: [], sectors: [] }),
+      event,
+      'significant',
+      async () => products,
+      AbortSignal.timeout(5000),
+    );
+    assert.deepEqual(assessment.impacts, [
+      {
+        ...indexImpact,
+        kind: 'csi1000_index',
+        symbol: 'SSE.000852',
+        target: '中证 1000 整体',
+      },
+    ]);
+  }
+});
+
+test('below-threshold news records the basis without reading the catalog or generating targets', async () => {
   const model = modelFor(unrelatedDecision);
   let catalogReads = 0;
   const load = async () => {
@@ -124,7 +159,7 @@ test('below-threshold news stops after one boolean decision without reading the 
     load,
     AbortSignal.timeout(5000),
   );
-  assert.deepEqual(decision, { hasMarketImpact: false, impacts: [] });
+  assert.deepEqual(decision, { ...unrelatedDecision, impacts: [] });
   assert.equal(catalogReads, 0);
   assert.equal(model.doGenerateCalls.length, 1);
   assert.ok(
@@ -316,7 +351,7 @@ test(
     assert.equal(await unrelated.processOne(AbortSignal.timeout(5000)), true);
     assert.deepEqual((await store.article(article.id))?.classification, {
       status: 'ready',
-      hasMarketImpact: false,
+      ...unrelatedDecision,
       impactThreshold: 'major',
       impacts: [],
     });
@@ -327,6 +362,19 @@ test(
     assert.deepEqual((await store.article(article.id))?.classification, result);
     const second = { ...ready, id: 'c'.repeat(64), content: '另一条完整正文' };
     await store.discover([second], 'collector');
+    await store.request(
+      `INSERT INTO ${store.table('news_classifications')} SELECT * REPLACE (1 AS ruleVersion, version+1 AS version) FROM ${store.table('news_classifications')} FINAL WHERE serviceId='host-a' AND id={id:String}`,
+      { id: article.id },
+    );
+    assert.equal(await worker.processOne(AbortSignal.timeout(5000), []), false);
+    assert.equal(
+      await worker.processOne(AbortSignal.timeout(5000), [article.id]),
+      true,
+    );
+    assert.equal(
+      await worker.processOne(AbortSignal.timeout(5000), [article.id]),
+      false,
+    );
     const next = await settings.claim(await settings.settings());
     assert.equal(next?.id, second.id);
     assert.equal(next?.content, second.content);
