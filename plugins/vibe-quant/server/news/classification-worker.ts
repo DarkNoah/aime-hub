@@ -1,6 +1,9 @@
 import type { PluginContext } from '@app/plugin-sdk/server';
 import type { NewsImpactAssessment } from '../../news-types.js';
-import type { NewsClassificationStore } from './classification-store.js';
+import {
+  newsClassificationTimeoutMs,
+  type NewsClassificationStore,
+} from './classification-store.js';
 import { classifyNews, type CommodityProduct } from './classify.js';
 
 export class NewsClassificationWorker {
@@ -82,7 +85,10 @@ export class NewsClassificationWorker {
         job,
         settings.impactThreshold,
         () => this.products(),
-        AbortSignal.any([signal, AbortSignal.timeout(150_000)]),
+        AbortSignal.any([
+          signal,
+          AbortSignal.timeout(newsClassificationTimeoutMs),
+        ]),
       );
     } catch {
       if (!signal.aborted)

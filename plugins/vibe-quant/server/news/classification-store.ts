@@ -15,7 +15,9 @@ import {
 } from '../clickhouse-client.js';
 
 type Settings = NewsClassificationSettings & { revision: string };
-export const newsClassificationRuleVersion = 3;
+export const newsClassificationRuleVersion = 4;
+// Multi-event digests can require both relevance screens and a long target assessment.
+export const newsClassificationTimeoutMs = 300_000;
 export type ClassificationJob = {
   id: string;
   claimId: string;
@@ -121,7 +123,7 @@ export class NewsClassificationStore {
     const insert = await this.db.execute(
       `INSERT INTO ${this.results} (serviceId, id, bodyAt, revision, claimId, status, attempts, nextRetryAt, impacts, version, impactThreshold, ruleVersion)
       SELECT {serviceId:String}, a.id, assumeNotNull(a.contentFetchedAt), {revision:String}, {claimId:String}, 'processing',
-        if(r.bodyAt = a.contentFetchedAt AND r.revision = {revision:String} AND r.ruleVersion = {ruleVersion:UInt16}, r.attempts + 1, 1), ${timeSql} + 180, '', ${versionSql}, {impactThreshold:String}, {ruleVersion:UInt16}
+        if(r.bodyAt = a.contentFetchedAt AND r.revision = {revision:String} AND r.ruleVersion = {ruleVersion:UInt16}, r.attempts + 1, 1), ${timeSql} + ${newsClassificationTimeoutMs / 1000 + 30}, '', ${versionSql}, {impactThreshold:String}, {ruleVersion:UInt16}
       FROM (SELECT id, contentFetchedAt, sortAt FROM ${this.db.table('news_articles')} FINAL
         WHERE contentStatus = 'ready' AND NOT contentTruncated AND contentFetchedAt IS NOT NULL
         ${articleIds ? "AND id IN (SELECT arrayJoin(JSONExtract({ids:String}, 'Array(String)')))" : ''}) AS a
