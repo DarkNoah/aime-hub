@@ -1,4 +1,5 @@
 import type { SpeechEvent } from '@aime/shared/audio';
+import type { ChannelWebhookEvent } from '../../mastra/channels/webhook.js';
 import {
   groupChatThreadBinding,
   groupChatResourceId,
@@ -2128,12 +2129,22 @@ export class ThreadService {
     });
   }
 
-  run(userId: string, id: string, input: RunInput) {
-    return this.runInput(userId, id, input, false);
+  run(
+    userId: string,
+    id: string,
+    input: RunInput,
+    webhook?: ChannelWebhookEvent,
+  ) {
+    return this.runInput(userId, id, input, false, webhook);
   }
 
-  runGroupChat(userId: string, id: string, input: RunInput) {
-    return this.runInput(userId, id, input, true);
+  runGroupChat(
+    userId: string,
+    id: string,
+    input: RunInput,
+    webhook?: ChannelWebhookEvent,
+  ) {
+    return this.runInput(userId, id, input, true, webhook);
   }
 
   private runInput(
@@ -2141,6 +2152,7 @@ export class ThreadService {
     id: string,
     input: RunInput,
     roomRun: boolean,
+    webhook?: ChannelWebhookEvent,
   ) {
     return this.scopeLocked(userId, id, async () => {
       if (this.closing) throw new ThreadError('SERVER_STOPPING', 503);
@@ -2178,7 +2190,7 @@ export class ThreadService {
       }
       runtime.data.error = null;
       try {
-        await session.send(input);
+        await session.send(input, webhook);
       } catch (error) {
         runtime.data = previous;
         runtime.issueExecution = previousIssueExecution;

@@ -5,6 +5,8 @@ import {
   channelTargetSchema,
   telegramSettingsSchema,
   weixinSettingsSchema,
+  webhookSettingsSchema,
+  type WebhookConnection,
   type WeixinConnection,
   type WeixinLoginStatus,
   type TelegramConnection,
@@ -15,6 +17,11 @@ const scoped = z.object({ scope: channelScopeSchema });
 const scopedConnection = scoped.extend({ connectionId: z.uuid() });
 export const channelsContract = {
   get: procedure.input(scoped).output(type<TelegramConnection | null>()),
+  getWebhook: procedure.input(scoped).output(type<WebhookConnection | null>()),
+  saveWebhook: procedure
+    .input(scoped.extend({ data: webhookSettingsSchema }))
+    .output(type<WebhookConnection>()),
+  removeWebhook: procedure.input(scoped).output(type<void>()),
   threads: procedure
     .input(scoped)
     .output(type<{ id: string; title: string }[]>()),

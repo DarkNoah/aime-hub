@@ -12,6 +12,7 @@ import type { GroupChatService } from '../group-chats/service.js';
 import type { PluginRoomAccess } from '../group-chats/plugin-access.js';
 import type { ProjectService } from '../projects/service.js';
 import type { ThreadService } from '../threads/service.js';
+import type { ChannelWebhookEvent } from '../../mastra/channels/webhook.js';
 
 export type StoredTarget = {
   target: ChannelTarget['type'];
@@ -28,6 +29,7 @@ type DeliveryRow = BoundTarget & {
   scope_key: string;
   external_bot_id: string;
   sender_ids: string[];
+  additional_prompt: string;
 };
 
 export function readChannelTarget(row: StoredTarget): ChannelTarget {
@@ -45,7 +47,7 @@ type ChannelSource = {
   revision: string;
   provider: string;
   displayName: string;
-  roomDelivery?: 'bot-thread';
+  webhook?: ChannelWebhookEvent;
 };
 
 /** Weixin scopes new receipts by sender and still recognizes receipts saved before batching. */
@@ -79,7 +81,7 @@ export function nextChannelThreadId(
 export class ChannelTargets {
   constructor(
     private db: DataSource,
-    private rooms: Pick<GroupChatService, 'openDefault' | 'send'>,
+    private rooms: Pick<GroupChatService, 'openDefault'>,
     private threads: Pick<
       ThreadService,
       | 'channelThreadOptions'
@@ -210,26 +212,26 @@ export class ChannelTargets {
   ) {
     const { id, revision, provider, displayName } = source;
     const [row]: DeliveryRow[] = await db.query(
-      'SELECT scope_key, actor_id, target, thread_id, external_bot_id, sender_ids FROM channel_connections WHERE id=$1 AND enabled AND revision=$2 AND provider=$3 FOR UPDATE',
+      'SELECT scope_key, actor_id, target, thread_id, external_bot_id, sender_ids, additional_prompt FROM channel_connections WHERE id=$1 AND enabled AND revision=$2 AND provider=$3 FOR UPDATE',
       [id, revision, provider],
     );
-    if (!row || !row.sender_ids.includes(message.senderId)) return;
+    if (!row || !row.sender_ids.includes(message.senderId)) return 'inactive';
     const actor = row.actor_id;
     const [active] = await db.query(
       'SELECT id FROM users WHERE id=$1 AND NOT COALESCE(banned,false)',
       [actor],
     );
-    if (!active) return;
+    if (!active) return 'inactive';
     const scope = await this.managedScope(actor, row.scope_key);
     const inputId =
       accepted?.inputId ??
       (await acceptChannelMessage(db, id, row.external_bot_id, message.id));
-    if (!inputId) return;
+    if (!inputId) return 'duplicate';
     const messageText = async (target: NativeChannelTarget) => {
       const body = accepted
         ? await accepted.formatBody(target, actor)
         : message.text;
-      return `[${displayName} · ${message.senderId}]\n${body}`;
+      return `[${displayName} · ${source.webhook?.kind ?? message.senderId}]\n${body}`;
     };
     if (row.target === 'room') {
       const room = await this.rooms.openDefault(
@@ -237,28 +239,34 @@ export class ChannelTargets {
         scope.projectId,
         scope.pluginId,
       );
-      if (source.roomDelivery === 'bot-thread') {
-        const bot = room.agents.find((agent) => agent.id === room.botAgentId);
-        if (!bot?.enabled) throw new Error('Channel target bot is unavailable');
-        await this.threads.runGroupChat(actor, bot.threadId, {
+      const bot = room.agents.find((agent) => agent.id === room.botAgentId);
+      if (!bot?.enabled) throw new Error('Channel target bot is unavailable');
+      await this.threads.runGroupChat(
+        actor,
+        bot.threadId,
+        {
           ...bot.settings,
           id: inputId,
           isImmediate: true,
           createdBy: actor,
           parts: [
+            ...(row.additional_prompt
+              ? [
+                  {
+                    type: 'text' as const,
+                    text: '[渠道附加提示词]\n' + row.additional_prompt,
+                  },
+                ]
+              : []),
             {
               type: 'text',
               text: await messageText({ type: 'room', id: bot.threadId }),
             },
           ],
-        });
-        return;
-      }
-      await this.rooms.send(actor, room.id, {
-        id: inputId,
-        text: await messageText({ type: 'room', id: room.id }),
-      });
-      return;
+        },
+        source.webhook,
+      );
+      return 'delivered';
     }
     const lookup = (threadId: string) =>
       this.threads.channelThread(
@@ -293,19 +301,25 @@ export class ChannelTargets {
         [id, thread.id],
       );
     }
-    await this.threads.run(actor, thread.id, {
-      id: inputId,
-      model: thread.model,
-      agentId: thread.agentId,
-      reasoningEffort: thread.reasoningEffort,
-      parts: [
-        {
-          type: 'text',
-          text: await messageText({ type: 'thread', id: thread.id }),
-        },
-      ],
-      isImmediate: false,
-      createdBy: actor,
-    });
+    await this.threads.run(
+      actor,
+      thread.id,
+      {
+        id: inputId,
+        model: thread.model,
+        agentId: thread.agentId,
+        reasoningEffort: thread.reasoningEffort,
+        parts: [
+          {
+            type: 'text',
+            text: await messageText({ type: 'thread', id: thread.id }),
+          },
+        ],
+        isImmediate: false,
+        createdBy: actor,
+      },
+      source.webhook,
+    );
+    return 'delivered';
   }
 }

@@ -36,12 +36,14 @@ type Row = StoredTarget & {
   enabled: boolean;
   needs_login: boolean;
   credential: string;
+  additional_prompt: string;
   sender_ids: string[];
 };
 function publicView(row: Row): WeixinConnection {
   return {
     id: row.id,
     enabled: row.enabled,
+    additionalPrompt: row.additional_prompt,
     accountId: row.external_bot_id,
     target: readChannelTarget(row),
     needsLogin: row.needs_login,
@@ -163,7 +165,7 @@ export class WeixinChannels {
   async get(actor: string, scope: ChannelScope) {
     const key = await this.targets.managedScopeKey(actor, scope);
     const [row]: Row[] = await this.db.query(
-      "SELECT c.id,c.enabled,c.external_bot_id,c.target,c.thread_id,p.needs_login FROM channel_connections c JOIN weixin_channel_poll p ON p.connection_id=c.id WHERE scope_key=$1 AND provider='weixin'",
+      "SELECT c.id,c.enabled,c.external_bot_id,c.target,c.thread_id,c.additional_prompt,p.needs_login FROM channel_connections c JOIN weixin_channel_poll p ON p.connection_id=c.id WHERE scope_key=$1 AND provider='weixin'",
       [key],
     );
     return row ? publicView(row) : null;
@@ -213,11 +215,11 @@ export class WeixinChannels {
           old.thread_id === threadId;
         const [row]: Row[] = await db.query(
           `INSERT INTO channel_connections
-          (id,scope_key,provider,actor_id,external_bot_id,credential,sender_ids,enabled,target,thread_id,revision)
-          VALUES ($1,$2,'weixin',$3,$4,$5,$6,$7,$8,$9,$10)
+          (id,scope_key,provider,actor_id,external_bot_id,credential,sender_ids,enabled,target,thread_id,revision,additional_prompt)
+          VALUES ($1,$2,'weixin',$3,$4,$5,$6,$7,$8,$9,$10,$11)
           ON CONFLICT (scope_key,provider) DO UPDATE SET actor_id=EXCLUDED.actor_id,external_bot_id=EXCLUDED.external_bot_id,
           credential=EXCLUDED.credential,sender_ids=EXCLUDED.sender_ids,enabled=EXCLUDED.enabled,target=EXCLUDED.target,
-          thread_id=EXCLUDED.thread_id,revision=EXCLUDED.revision RETURNING *`,
+          thread_id=EXCLUDED.thread_id,revision=EXCLUDED.revision,additional_prompt=EXCLUDED.additional_prompt RETURNING *`,
           [
             id,
             key,
@@ -229,6 +231,7 @@ export class WeixinChannels {
             data.target.type,
             threadId,
             sameRoute ? old.revision : randomUUID(),
+            data.additionalPrompt ?? old?.additional_prompt ?? '',
           ],
         );
         const [poll] = await db.query(

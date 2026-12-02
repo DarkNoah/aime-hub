@@ -5,6 +5,7 @@ import { WeixinChannelPolling1780000047000 } from './migrations/1780000047000-we
 import { WeixinChannelBatches1780000049000 } from './migrations/1780000049000-weixin-channel-batches.js';
 import { WeixinChannelReplies1780000048000 } from './migrations/1780000048000-weixin-channel-replies.js';
 import { ScopedChannels1780000046000 } from './migrations/1780000046000-scoped-channels.js';
+import { ChannelAdditionalPrompt1780000050000 } from './migrations/1780000050000-channel-additional-prompt.js';
 import { GroupChatBotPrompt1780000045000 } from './migrations/1780000045000-group-chat-bot-prompt.js';
 import { AutomationBotEvents1780000040000 } from './migrations/1780000040000-automation-bot-events.js';
 import { IssueOptionalThread1780000039000 } from './migrations/1780000039000-issue-optional-thread.js';
@@ -106,6 +107,7 @@ export function createDataSource(
     ],
     migrations: [
       ScopedChannels1780000046000,
+      ChannelAdditionalPrompt1780000050000,
       WeixinChannelPolling1780000047000,
       WeixinChannelReplies1780000048000,
       WeixinChannelBatches1780000049000,

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createGroupChatAgent } from '../../mastra/agents/group-chat.js';
+import { sendChannelWebhook } from '../../mastra/channels/webhook.js';
 import { botAgent } from '../../mastra/agents/bot-agent.js';
 import type { ChannelReplyTarget } from '../channels/targets.js';
 import {
@@ -65,7 +66,7 @@ import { getChatUsage } from './usage.js';
 import { ThreadBrowsers } from './browser/registry.js';
 import type { NetworkCaptureStore } from './browser/network-store.js';
 import { resolve } from 'node:path';
-import { threadMessages } from './message-conversion.js';
+import { isThreadInputSignal, threadMessages } from './message-conversion.js';
 import { consumeSessionStream } from './session-stream.js';
 import { PendingInputs } from './pending-inputs.js';
 import type { RunInput } from '@aime/shared/threads';
@@ -106,7 +107,7 @@ function latestInputMetadata(
     .find(
       (message) =>
         message.role === 'signal' &&
-        mastraDBMessageToSignal(message).type === 'user',
+        isThreadInputSignal(mastraDBMessageToSignal(message)),
     );
   return latest && mastraDBMessageToSignal(latest).metadata;
 }
@@ -1120,7 +1121,18 @@ export function createChatRunner(
               await refreshMessages();
             }
           },
-          async send(input) {
+          async send(input, webhook) {
+            if (webhook) {
+              await sendChannelWebhook(
+                agent,
+                target,
+                webhook,
+                input,
+                await optionsFor(input, input.createdBy),
+                consume,
+              );
+              return;
+            }
             if (!input.goal) {
               await pending.send(input);
               return;

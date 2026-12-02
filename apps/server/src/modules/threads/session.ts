@@ -1,5 +1,6 @@
 import type { StorageThreadType } from '@mastra/core/memory';
 import type { UIMessage } from 'ai';
+import type { ChannelWebhookEvent } from '../../mastra/channels/webhook.js';
 import type { SpeechEvent } from '@aime/shared/audio';
 import type {
   ChatSettings,
@@ -59,7 +60,7 @@ export interface ChatSession {
     list(): ThreadCommandSession[];
     cleanup(sessionId: number): Promise<void>;
   };
-  send(input: RunInput): Promise<void>;
+  send(input: RunInput, webhook?: ChannelWebhookEvent): Promise<void>;
   generateTitle(input: RunInput): Promise<string | undefined>;
   compact(): Promise<{ observed: boolean }>;
   clearGoal(): Promise<void>;

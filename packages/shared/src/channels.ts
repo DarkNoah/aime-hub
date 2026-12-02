@@ -26,6 +26,7 @@ export function sameChannelTarget(first: ChannelTarget, second: ChannelTarget) {
 export const channelSettingsSchema = z.object({
   enabled: z.boolean(),
   target: channelTargetSchema.default(defaultChannelTarget),
+  additionalPrompt: z.string().trim().max(4000).optional(),
 });
 export type ChannelSettings = z.infer<typeof channelSettingsSchema>;
 export type ChannelConnection<
@@ -33,6 +34,18 @@ export type ChannelConnection<
 > = Settings & { id: string };
 
 export type ChannelMessage = { id: string; text: string; senderId: string };
+
+export const webhookSettingsSchema = channelSettingsSchema.extend({
+  secret: z
+    .string()
+    .trim()
+    .min(16)
+    .max(256)
+    .regex(/^[!-~]+$/)
+    .optional(),
+});
+export type WebhookSettings = z.infer<typeof webhookSettingsSchema>;
+export type WebhookConnection = ChannelConnection & { webhookPath: string };
 
 export const telegramSettingsSchema = channelSettingsSchema.extend({
   botToken: z

@@ -7,6 +7,15 @@ export function channelRouter(service?: ChannelService) {
     get: p.get.handler(({ context, input }) =>
       required(service).get(context.userId, input.scope),
     ),
+    getWebhook: p.getWebhook.handler(({ context, input }) =>
+      required(service).webhooks.get(context.userId, input.scope),
+    ),
+    saveWebhook: p.saveWebhook.handler(({ context, input }) =>
+      required(service).webhooks.save(context.userId, input.scope, input.data),
+    ),
+    removeWebhook: p.removeWebhook.handler(({ context, input }) =>
+      required(service).webhooks.remove(context.userId, input.scope),
+    ),
     threads: p.threads.handler(({ context, input }) =>
       required(service).targets.threadOptions(context.userId, input.scope),
     ),

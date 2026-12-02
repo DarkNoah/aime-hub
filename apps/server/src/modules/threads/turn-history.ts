@@ -1,11 +1,11 @@
 import type { Memory } from '@mastra/memory';
 import {
-  isUserAuthoredMessage,
+  mastraDBMessageToSignal,
   type MastraDBMessage,
 } from '@mastra/core/agent';
 import { mergeThreadMessages } from '@aime/shared/thread-messages';
 import { z } from 'zod';
-import { threadMessages } from './message-conversion.js';
+import { isThreadInputSignal, threadMessages } from './message-conversion.js';
 import { groupTurns } from './turns.js';
 import { ThreadError } from './errors.js';
 
@@ -18,6 +18,14 @@ const boundarySchema = z.object({
   id: z.string(),
   at: z.iso.datetime(),
 });
+
+function startsTurn(message: MastraDBMessage) {
+  return (
+    message.role === 'user' ||
+    (message.role === 'signal' &&
+      isThreadInputSignal(mastraDBMessageToSignal(message)))
+  );
+}
 
 function boundary(scope: Scope, message: MastraDBMessage) {
   return Buffer.from(
@@ -74,7 +82,7 @@ export async function readTurnPage(
         continue;
       }
       selected.push(message);
-      if (!isUserAuthoredMessage(message)) continue;
+      if (!startsTurn(message)) continue;
       const user = threadMessages([message]).find(
         (item) => item.role === 'user',
       );
@@ -130,7 +138,7 @@ export async function readTurnDetail(
         if (!converted || converted.id !== id)
           throw new ThreadError('TURN_NOT_FOUND', 404);
         found = true;
-      } else if (isUserAuthoredMessage(message)) {
+      } else if (startsTurn(message)) {
         return mergeThreadMessages([], threadMessages(selected));
       }
       selected.push(message);

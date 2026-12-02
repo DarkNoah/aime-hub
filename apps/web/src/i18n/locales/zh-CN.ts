@@ -1,6 +1,21 @@
 import type { en } from './en.js';
 
 export const zhCN = {
+  'channels.additionalPrompt': 'Bot 附加提示词（可选）',
+  'channels.additionalPromptHint':
+    '每次投递时随消息送入聊天室 Bot 的私有线程。Bot 可在成员需要知晓时另发摘要。',
+  'channels.webhookDescription':
+    '接收外部系统推送的 JSON 事件，交给指定线程的 Agent 处理。',
+  'channels.webhookHint':
+    '保存后，将 URL 和密钥复制到发送方。使用 POST 发送 JSON，请求头填写 Authorization: Bearer <密钥>。GitHub 可选择 application/json 并直接填写 Webhook Secret。',
+  'channels.webhookEnable': '启用 Webhook 渠道',
+  'channels.webhookSecret': '认证密钥',
+  'channels.webhookSecretHint':
+    '请在关闭前复制密钥。需要更换时，输入新密钥并保存。',
+  'channels.webhookInvalidSecret':
+    '密钥需为 16 至 256 个可打印的 ASCII 字符，不含空格。',
+  'channels.webhookUrlAfterSave': '保存后自动生成',
+  'channels.copyUrl': '复制 Webhook URL',
   'channels.tokenError':
     '无法验证 Telegram Bot token，请检查 token 及服务器到 Telegram 的网络连接。',
   'channels.weixinName': '微信',

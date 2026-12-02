@@ -25,6 +25,7 @@ import type { ProjectService } from '../projects/service.js';
 import type { ThreadService } from '../threads/service.js';
 
 import { WeixinChannels } from './weixin.js';
+import { WebhookChannels } from './webhook.js';
 
 type ConnectionRow = StoredTarget & {
   id: string;
@@ -35,6 +36,7 @@ type ConnectionRow = StoredTarget & {
   sender_ids: string[];
   enabled: boolean;
   revision: string;
+  additional_prompt: string;
 };
 
 const scopedTelegram = "scope_key = $1 AND provider = 'telegram'";
@@ -43,6 +45,7 @@ function view(row: ConnectionRow): TelegramConnection {
     id: row.id,
     enabled: row.enabled,
     senderIds: row.sender_ids,
+    additionalPrompt: row.additional_prompt,
     target: readChannelTarget(row),
     webhookPath: telegramWebhookPath(row.id),
   };
@@ -52,10 +55,11 @@ export class ChannelService {
   private readonly secrets: SecretBox;
   readonly targets: ChannelTargets;
   readonly weixin: WeixinChannels;
+  readonly webhooks: WebhookChannels;
   constructor(
     private db: DataSource,
     private mastra: Mastra,
-    rooms: Pick<GroupChatService, 'openDefault' | 'send'>,
+    rooms: Pick<GroupChatService, 'openDefault'>,
     threads: Pick<
       ThreadService,
       | 'channelThreadOptions'
@@ -73,6 +77,11 @@ export class ChannelService {
   ) {
     this.targets = new ChannelTargets(db, rooms, threads, projects, plugins);
     this.secrets = new SecretBox(secret, 'channel-connections-v1');
+    this.webhooks = new WebhookChannels(
+      db,
+      this.targets,
+      new SecretBox(secret, 'webhook-channel-v1'),
+    );
     this.weixin = new WeixinChannels(
       db,
       this.targets,
@@ -122,11 +131,11 @@ export class ChannelService {
           data.botToken ?? (old && this.secrets.open(old.credential, id));
         if (!token) throw new ORPCError('BAD_REQUEST');
         const [saved]: ConnectionRow[] = await db.query(
-          `INSERT INTO channel_connections (id,scope_key,provider,actor_id,external_bot_id,credential,sender_ids,enabled,target,thread_id,revision)
-           VALUES ($1,$2,'telegram',$3,$4,$5,$6,$7,$8,$9,$10)
+          `INSERT INTO channel_connections (id,scope_key,provider,actor_id,external_bot_id,credential,sender_ids,enabled,target,thread_id,revision,additional_prompt)
+           VALUES ($1,$2,'telegram',$3,$4,$5,$6,$7,$8,$9,$10,$11)
            ON CONFLICT (scope_key,provider) DO UPDATE SET actor_id=EXCLUDED.actor_id, external_bot_id=EXCLUDED.external_bot_id,
            credential=EXCLUDED.credential, sender_ids=EXCLUDED.sender_ids, enabled=EXCLUDED.enabled, target=EXCLUDED.target,
-           thread_id=EXCLUDED.thread_id, revision=EXCLUDED.revision RETURNING *`,
+           thread_id=EXCLUDED.thread_id, revision=EXCLUDED.revision, additional_prompt=EXCLUDED.additional_prompt RETURNING *`,
           [
             id,
             key,
@@ -138,6 +147,7 @@ export class ChannelService {
             data.target.type,
             threadId,
             randomUUID(),
+            data.additionalPrompt ?? old?.additional_prompt ?? '',
           ],
         );
         return view(saved);
@@ -198,8 +208,8 @@ export class ChannelService {
         senderIds: row.sender_ids,
       },
       request,
-      (message) =>
-        this.targets.deliver(
+      async (message) => {
+        await this.targets.deliver(
           {
             id,
             revision: row.revision,
@@ -207,7 +217,8 @@ export class ChannelService {
             displayName: 'Telegram',
           },
           message,
-        ),
+        );
+      },
     );
   }
 }

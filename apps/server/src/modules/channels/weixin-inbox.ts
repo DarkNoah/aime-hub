@@ -114,7 +114,6 @@ export class WeixinInbox {
             revision: batch.revision,
             provider: 'weixin',
             displayName: '微信频道',
-            roomDelivery: 'bot-thread',
           },
           first,
           {

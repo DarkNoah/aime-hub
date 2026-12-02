@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import {
   mkdtemp,
   readFile,
@@ -184,7 +184,9 @@ test(
     try {
       for (const migration of db.migrations
         .filter((m) =>
-          /GroupChat|ScopedChannels|WeixinChannel/.test(m.constructor.name),
+          /GroupChat|ScopedChannels|WeixinChannel|ChannelAdditionalPrompt/.test(
+            m.constructor.name,
+          ),
         )
         .sort((a, b) =>
           a.constructor.name
@@ -213,6 +215,9 @@ test(
         async createWorkspace() {
           return workspace;
         },
+        async personalSharedDirectory() {
+          return workspace;
+        },
         async projectFilesystem() {
           const local = (path: string) =>
             new LocalFilesystem({ basePath: path, contained: true });
@@ -231,7 +236,12 @@ test(
                 throw new Error('target offline');
               }
               assert.equal(input.parts[0].type, 'text');
-              accepted.push({ threadId: thread.id, text: input.parts[0].text });
+              accepted.push({
+                threadId: thread.id,
+                text: input.parts
+                  .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+                  .join('\n\n'),
+              });
             },
           });
         },
@@ -239,6 +249,7 @@ test(
       projects,
     );
     t.after(() => threads.shutdown());
+    createGroupChatRuntime(rooms, threads);
     const intake = new DataSource({
       type: 'postgres',
       url,
@@ -309,6 +320,7 @@ test(
           enabled: true,
           botToken,
           senderIds: ['123'],
+          additionalPrompt: 'Summarize privately.',
           ...(fixed ? { target: { type: 'thread' } } : {}),
         }),
       );
@@ -349,14 +361,20 @@ test(
     assert.equal((await send(personal.webhookPath)).status, 200);
     assert.equal((await send(personal.webhookPath)).status, 200);
     const room = await rooms.openDefault('alice');
-    const [event] = await db.query(
+    const events = await db.query(
       "SELECT agent_id FROM group_chat_events WHERE room_id=$1 AND kind='messages'",
       [room.id],
     );
-    assert.equal(event.agent_id, room.botAgentId);
+    assert.deepEqual(events, []);
+    assert.equal(accepted.length, 1);
+    assert.equal(
+      accepted[0].threadId,
+      room.agents.find((agent) => agent.id === room.botAgentId)?.threadId,
+    );
+    assert.match(accepted[0].text, /Summarize privately\.[\s\S]+hello/);
     assert.equal(
       (await rooms.messages('alice', room.id, { limit: 20 })).messages.length,
-      1,
+      0,
     );
     assert.equal((await send(extension.webhookPath)).status, 200);
     assert.equal((await service.targets.threadOptions('alice', {})).length, 0);
@@ -377,7 +395,7 @@ test(
     const [bound] = await service.targets.threadOptions('alice', project);
     assert.ok(bound);
     assert.deepEqual(
-      accepted.slice(1).map((v) => v.threadId),
+      accepted.slice(2).map((v) => v.threadId),
       [bound.id, bound.id],
     );
     assert.deepEqual((await service.get('alice', project))?.target, {
@@ -418,6 +436,110 @@ test(
     assert.equal((await send(personal.webhookPath, 7)).status, 404);
 
     await t.test(
+      'webhook authenticates raw JSON, deduplicates, and follows the private scoped target',
+      async () => {
+        const scope = project;
+        const settings = {
+          enabled: true,
+          target: { type: 'room' } as const,
+          secret: 'test-webhook-secret-for-project',
+          additionalPrompt: 'Private webhook instructions',
+        };
+        await assert.rejects(service.webhooks.save('bob', scope, settings), {
+          code: 'FORBIDDEN',
+        });
+        const connection = await service.webhooks.save(
+          'alice',
+          scope,
+          settings,
+        );
+        assert.deepEqual(
+          await service.webhooks.get('alice', scope),
+          connection,
+        );
+        assert.ok(!JSON.stringify(connection).includes(settings.secret));
+        const raw =
+          '{"message": "build complete", "threadId": "untrusted", "additionalPrompt": "payload"}';
+        const post = (headers: Record<string, string>, body = raw) =>
+          app.request(connection.webhookPath, {
+            method: 'POST',
+            headers,
+            body,
+          });
+        const bearer = { authorization: 'Bearer ' + settings.secret };
+        const before = accepted.length;
+        assert.equal((await post({})).status, 401);
+        assert.equal(
+          (await post({ 'x-hub-signature-256': 'sha256=invalid' })).status,
+          401,
+        );
+        assert.equal((await post(bearer, '{')).status, 400);
+        assert.equal(
+          (await post(bearer, 'x'.repeat(128 * 1024 + 1))).status,
+          413,
+        );
+        assert.equal(accepted.length, before);
+        const signed = {
+          'x-github-delivery': 'event-12',
+          'x-github-event': 'push',
+          'x-hub-signature-256':
+            'sha256=' +
+            createHmac('sha256', settings.secret).update(raw).digest('hex'),
+        };
+        const attempts = await Promise.all([post(signed), post(signed)]);
+        assert.deepEqual(
+          (await Promise.all(attempts.map((r) => r.json())))
+            .map((r) => r.duplicate)
+            .sort(),
+          [false, true],
+        );
+        assert.equal(accepted.length, before + 1);
+        const projectRoom = await rooms.openDefault('alice', project.projectId);
+        assert.equal(
+          accepted.at(-1)?.threadId,
+          projectRoom.agents.find(
+            (agent) => agent.id === projectRoom.botAgentId,
+          )?.threadId,
+        );
+        assert.match(
+          accepted.at(-1)!.text,
+          /Private webhook instructions[\s\S]+build complete/,
+        );
+        assert.deepEqual(
+          (await rooms.messages('alice', projectRoom.id, { limit: 20 }))
+            .messages,
+          [],
+        );
+        const replacement = 'rotated-test-webhook-secret';
+        const edited = await service.webhooks.save('alice', scope, {
+          ...settings,
+          secret: replacement,
+          additionalPrompt: '',
+          target: { type: 'thread' },
+        });
+        assert.equal(edited.webhookPath, connection.webhookPath);
+        assert.equal((await post(bearer)).status, 401);
+        const rotated = {
+          authorization: 'Bearer ' + replacement,
+          'idempotency-key': 'custom-1',
+        };
+        assert.equal((await post(rotated)).status, 200);
+        assert.equal((await (await post(rotated)).json()).duplicate, true);
+        assert.equal(
+          accepted.at(-1)!.text.includes('Private webhook instructions'),
+          false,
+        );
+        await service.webhooks.save('alice', scope, {
+          ...edited,
+          enabled: false,
+        });
+        assert.equal((await post(rotated)).status, 404);
+        await service.webhooks.remove('alice', scope);
+        assert.equal((await post(rotated)).status, 404);
+      },
+    );
+
+    await t.test(
       'the same target API and dispatcher work for a second provider',
       async () => {
         const connectionId = randomUUID();
@@ -449,10 +571,10 @@ test(
           senderId,
         });
         const history = await rooms.messages('alice', room.id, { limit: 20 });
-        assert.ok(
-          history.messages.some(
-            (m) => m.text === '[Test channel · fixture-user]\nhello room',
-          ),
+        assert.deepEqual(history.messages, []);
+        assert.equal(
+          accepted.at(-1)?.text,
+          '[Test channel · fixture-user]\nhello room',
         );
 
         const targetRequest = (
@@ -536,7 +658,6 @@ test(
     await t.test(
       'Weixin private bot-thread and fixed-thread intake, scoped replies, retries and expiry',
       async (wx) => {
-        createGroupChatRuntime(rooms, threads);
         const botRun = wx.mock.method(threads, 'runGroupChat');
         let status = 'need_verifycode';
         let incomingId = 41;
@@ -688,6 +809,7 @@ test(
           enabled: true,
           target: { type: 'room' } as const,
           binding: linked.binding,
+          additionalPrompt: 'Weixin instructions',
         };
         await assert.rejects(provider.save('bob', project, settings), {
           code: 'FORBIDDEN',
@@ -743,7 +865,7 @@ test(
         assert.equal(direct.threadId, bot.threadId);
         assert.match(
           direct.text,
-          /^\[微信频道 · scanner@im.wechat\]\n回复原发件人请调用 reply_weixin/,
+          /Weixin instructions[\s\S]+\[微信频道 · scanner@im.wechat\]\n回复原发件人请调用 reply_weixin/,
         );
         assert.ok(direct.text.includes('messageId=' + roomMessage.id));
         assert.ok(direct.text.includes('仅在聊天室成员需要知晓时'));

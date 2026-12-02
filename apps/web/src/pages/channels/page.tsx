@@ -1,5 +1,5 @@
 import { Link, useParams } from '@tanstack/react-router';
-import { ArrowLeft, MessagesSquare, Send } from 'lucide-react';
+import { ArrowLeft, MessagesSquare, Send, Webhook } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
@@ -8,11 +8,14 @@ import { api } from '@/lib/rpc';
 import { ChannelCard } from './channel-card';
 import { TelegramForm } from './telegram-form';
 import { WeixinForm } from './weixin-form';
+import { WebhookForm } from './webhook-form';
 
 const loadTelegram: typeof api.channels.get = (...args) =>
   api.channels.get(...args);
 const loadWeixin: typeof api.channels.getWeixin = (...args) =>
   api.channels.getWeixin(...args);
+const loadWebhook: typeof api.channels.getWebhook = (...args) =>
+  api.channels.getWebhook(...args);
 
 export function ChannelsPage() {
   const { projectId, pluginId } = useParams({ strict: false });
@@ -84,6 +87,22 @@ export function ChannelsPage() {
           load={loadWeixin}
           Form={WeixinForm}
           needsLogin={(connection) => connection.needsLogin}
+        />
+        <ChannelCard
+          scope={{ projectId, pluginId }}
+          name="Webhook"
+          description={t('channels.webhookDescription')}
+          dialogDescription={t('channels.webhookHint')}
+          icon={
+            <span
+              aria-hidden
+              className="flex size-10 items-center justify-center rounded-xl bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300"
+            >
+              <Webhook className="size-5" />
+            </span>
+          }
+          load={loadWebhook}
+          Form={WebhookForm}
         />
       </div>
     </div>

@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { ChannelTargetField } from '@/components/channels/target-field';
 import { Switch } from '@/components/ui/switch';
+import { AdditionalPromptField } from './additional-prompt-field';
 
 const channelErrors: Record<
   string,
@@ -50,6 +51,7 @@ export function TelegramForm({
   const id = useId();
   const [enabled, setEnabled] = useState(saved?.enabled ?? true);
   const [token, setToken] = useState('');
+  const [prompt, setPrompt] = useState(saved?.additionalPrompt ?? '');
   const [senders, setSenders] = useState(saved?.senderIds.join(', ') ?? '');
   const [target, setTarget] = useState<ChannelTarget>(
     saved?.target ?? defaultChannelTarget,
@@ -63,10 +65,12 @@ export function TelegramForm({
       .split(/[\s,，]+/)
       .filter(Boolean),
     target,
+    additionalPrompt: prompt,
   });
   const settingsChanged =
     !saved ||
     !!token.trim() ||
+    prompt.trim() !== (saved.additionalPrompt ?? '') ||
     enabled !== saved.enabled ||
     saved.senderIds.join(',') !==
       (data.success ? data.data.senderIds.join(',') : '');
@@ -107,6 +111,7 @@ export function TelegramForm({
             onSave(value);
             setSenders(value.senderIds.join(', '));
             setTarget(value.target);
+            setPrompt(value.additionalPrompt ?? '');
             setToken('');
             setConfirmRemove(false);
             toast.success(t('channels.saved'));
@@ -153,6 +158,9 @@ export function TelegramForm({
             onChange={setTarget}
             disabled={pending}
           />
+          {target.type === 'room' && (
+            <AdditionalPromptField value={prompt} onChange={setPrompt} />
+          )}
           {saved && (
             <div className="space-y-1.5 rounded-md border p-3">
               <Label htmlFor={id + '-webhook'}>Webhook</Label>

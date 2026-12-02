@@ -1,4 +1,19 @@
 export const en = {
+  'channels.additionalPrompt': 'Additional bot instructions (optional)',
+  'channels.additionalPromptHint':
+    'Sent privately to the room bot with each channel delivery. The bot can share a summary when the room needs an update.',
+  'channels.webhookDescription':
+    'Send JSON events from external services to an agent thread.',
+  'channels.webhookHint':
+    'Save the channel and copy the URL and secret into the sender. Send JSON by POST with Authorization: Bearer <secret>. For GitHub, select application/json and enter the secret in the webhook settings.',
+  'channels.webhookEnable': 'Enable Webhook channel',
+  'channels.webhookSecret': 'Authentication secret',
+  'channels.webhookSecretHint':
+    'Copy the secret before closing. To rotate it, enter a new value and save.',
+  'channels.webhookInvalidSecret':
+    'Use 16–256 printable ASCII characters without spaces for the secret.',
+  'channels.webhookUrlAfterSave': 'Generated when you save',
+  'channels.copyUrl': 'Copy Webhook URL',
   'channels.tokenError':
     'Could not verify this bot token. Check the token and server connectivity to Telegram.',
   'channels.weixinName': 'Weixin',

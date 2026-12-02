@@ -3,10 +3,19 @@ import type { MastraDBMessage } from '@mastra/core/agent';
 import type { AgentSignalDataPart } from '@mastra/core/agent';
 import type { UIMessage } from 'ai';
 
+export function isThreadInputSignal(
+  signal: Pick<AgentSignalDataPart['data'], 'type' | 'metadata'>,
+) {
+  return (
+    signal.type === 'user' ||
+    (signal.type === 'notification' && signal.metadata?.channelWebhook === true)
+  );
+}
+
 export function signalMessage(
   data: AgentSignalDataPart['data'],
 ): UIMessage | undefined {
-  if (data.type !== 'user') return;
+  if (!isThreadInputSignal(data)) return;
   const contents =
     typeof data.contents === 'string'
       ? [{ type: 'text' as const, text: data.contents }]

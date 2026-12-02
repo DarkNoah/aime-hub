@@ -15,6 +15,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { ChannelTargetField } from '@/components/channels/target-field';
 import type { ChannelFormProps } from './channel-card';
 import { WeixinLogin } from './weixin-login';
+import { AdditionalPromptField } from './additional-prompt-field';
 
 export function WeixinForm({
   scope,
@@ -31,12 +32,16 @@ export function WeixinForm({
     saved?.target ?? defaultChannelTarget,
   );
   const [binding, setBinding] = useState('');
+  const [prompt, setPrompt] = useState(saved?.additionalPrompt ?? '');
+  const promptChanged = prompt.trim() !== (saved?.additionalPrompt ?? '');
   const [account, setAccount] = useState(saved?.accountId ?? '');
   const [confirm, setConfirm] = useState(false);
   const dirty =
     !!binding ||
     (!!saved &&
-      (enabled !== saved.enabled || !sameChannelTarget(target, saved.target)));
+      (promptChanged ||
+        enabled !== saved.enabled ||
+        !sameChannelTarget(target, saved.target)));
   async function update(remove: boolean) {
     setPending(true);
     try {
@@ -47,7 +52,7 @@ export function WeixinForm({
         return;
       }
       const value =
-        saved && !binding && enabled === saved.enabled
+        saved && !binding && !promptChanged && enabled === saved.enabled
           ? {
               ...saved,
               target: await api.channels.setTarget({
@@ -58,11 +63,17 @@ export function WeixinForm({
             }
           : await api.channels.saveWeixin({
               scope,
-              data: { binding: binding || undefined, enabled, target },
+              data: {
+                binding: binding || undefined,
+                enabled,
+                target,
+                additionalPrompt: prompt,
+              },
             });
       setBinding('');
       setConfirm(false);
       setTarget(value.target);
+      setPrompt(value.additionalPrompt ?? '');
       onSave(value);
       toast.success(t('channels.saved'));
     } catch (error) {
@@ -113,6 +124,9 @@ export function WeixinForm({
             onChange={setTarget}
             disabled={pending}
           />
+          {target.type === 'room' && (
+            <AdditionalPromptField value={prompt} onChange={setPrompt} />
+          )}
           <div className="flex justify-end gap-2">
             {saved && (
               <Button
