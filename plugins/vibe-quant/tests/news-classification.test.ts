@@ -146,7 +146,7 @@ test('index-wide and non-directional effects retain their target without inventi
 });
 
 test('below-threshold news records the basis without reading the catalog or generating targets', async () => {
-  const model = modelFor(unrelatedDecision);
+  const model = modelFor(unrelatedDecision, { evidence: null });
   let catalogReads = 0;
   const load = async () => {
     catalogReads++;
@@ -161,7 +161,7 @@ test('below-threshold news records the basis without reading the catalog or gene
   );
   assert.deepEqual(decision, { ...unrelatedDecision, impacts: [] });
   assert.equal(catalogReads, 0);
-  assert.equal(model.doGenerateCalls.length, 1);
+  assert.equal(model.doGenerateCalls.length, 2);
   assert.ok(
     JSON.stringify(model.doGenerateCalls[0].prompt).includes(
       newsImpactCriteria.major.description,
@@ -171,6 +171,25 @@ test('below-threshold news records the basis without reading the catalog or gene
     classifyNews(modelFor({}), event, 'major', load, AbortSignal.timeout(5000)),
   );
   assert.equal(catalogReads, 0);
+});
+
+test('evidence review can recover a missed event only from text in the body', async () => {
+  const evidence = {
+    quote: '铜矿减产',
+    reason: '矿山确认减产，直接收紧铜供应。',
+  };
+  const run = (quote: string) =>
+    classifyNews(
+      modelFor(unrelatedDecision, { evidence: { ...evidence, quote } }, output),
+      event,
+      'significant',
+      async () => products,
+      AbortSignal.timeout(5000),
+    );
+  const recovered = await run(evidence.quote);
+  assert.ok(recovered.hasMarketImpact && recovered.impacts.length === 2);
+  assert.equal(recovered.screeningReason, evidence.reason);
+  await assert.rejects(run('未报道的政策'), /QUOTE_MISMATCH/);
 });
 
 test('only admins can enable classification and an enabled text model is required', async () => {
@@ -343,7 +362,7 @@ test(
     assert.equal((await store.article(article.id))?.classification, null);
     const unrelated = new NewsClassificationWorker(
       settings,
-      async () => modelFor(unrelatedDecision),
+      async () => modelFor(unrelatedDecision, { evidence: null }),
       async () => {
         throw new Error('Unexpected catalog read');
       },

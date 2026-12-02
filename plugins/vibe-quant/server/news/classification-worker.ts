@@ -82,7 +82,7 @@ export class NewsClassificationWorker {
         job,
         settings.impactThreshold,
         () => this.products(),
-        AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+        AbortSignal.any([signal, AbortSignal.timeout(150_000)]),
       );
     } catch {
       if (!signal.aborted)

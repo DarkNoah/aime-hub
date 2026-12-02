@@ -15,7 +15,7 @@ import {
 } from '../clickhouse-client.js';
 
 type Settings = NewsClassificationSettings & { revision: string };
-export const newsClassificationRuleVersion = 2;
+export const newsClassificationRuleVersion = 3;
 export type ClassificationJob = {
   id: string;
   claimId: string;
