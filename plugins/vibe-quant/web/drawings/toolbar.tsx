@@ -330,7 +330,7 @@ export function DrawingHint({ state }: { state: DrawingState }) {
   return hint ? (
     <p
       role="status"
-      className="pointer-events-none absolute top-2 left-3 z-10 max-w-[calc(100%-1.5rem)] rounded border bg-card/95 px-2 py-1 text-xs text-muted-foreground"
+      className="rounded border bg-card/95 px-2 py-1 text-xs text-muted-foreground"
     >
       {hint}
     </p>

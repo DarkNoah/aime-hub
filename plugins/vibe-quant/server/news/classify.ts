@@ -50,7 +50,14 @@ type Article = { title: string; content: string };
 
 function impactCriterion(threshold: NewsImpactThreshold) {
   const { label, description } = newsImpactCriteria[threshold];
-  return `本次事件影响门槛为「${label}」：${description}`;
+  const criterion = `本次事件影响门槛为「${label}」：${description}`;
+  if (threshold !== 'material') return criterion;
+  return [
+    criterion,
+    '按相应期限判断。新发布的测算若揭示生产能力、单位成本、货物流向或风险敞口相对既有基准的变化，也可构成新增事实。先区分报告的新发现、回顾的旧事件和假设情景；不可把增速放缓解读为产量下降，也不可把过去的中断当成今天再次发生。',
+    '先评估新测算本身：若供给效率、成本或资源约束出现有历史基准的持续变化，分析它如何改变未来扩产能力、边际成本或抗冲击能力。再单独评估报道引用的旧案例。长期影响与短线行情分开判断。',
+    '在初筛和证据复查中，选取最可能承受该变化的一个境内品种或行业，检验生产投入、贸易定价或替代关系是否使其对上述变化有实际敞口，并考虑库存、区域差异等缓冲。允许依据产业常识解释这一步。通过时说明路径；排除时说明哪一环断开或被抵消。缺少国内份额、精确生效日、当日行情本身均不足以排除。对长期风险的暴露清楚但涨跌存疑时保留相关性；假设情景、重刊旧数据、仅同属一个大类仍不足以通过。',
+  ].join('\n');
 }
 
 export async function classifyNews(

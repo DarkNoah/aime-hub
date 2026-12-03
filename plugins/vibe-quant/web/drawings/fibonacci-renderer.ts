@@ -16,6 +16,7 @@ export function fibonacciLevels(drawing: FibonacciDrawing) {
   const one = drawing.reverse ? drawing.end.price : drawing.start.price;
   return LEVELS.map((level) => ({
     ...level,
+    color: drawing.color ?? level.color,
     price: zero + (one - zero) * level.ratio,
   }));
 }
@@ -88,7 +89,7 @@ export function drawFibonacci(
     }
     ctx.globalAlpha = 1;
   }
-  ctx.strokeStyle = dark ? '#94a3b8' : '#64748b';
+  ctx.strokeStyle = drawing.color ?? (dark ? '#94a3b8' : '#64748b');
   ctx.lineWidth = 1;
   ctx.setLineDash([4, 4]);
   ctx.beginPath();
@@ -125,7 +126,7 @@ export function drawFibonacci(
   }
   if (selected) {
     ctx.setLineDash([]);
-    ctx.fillStyle = dark ? '#60a5fa' : '#2563eb';
+    ctx.fillStyle = drawing.color ?? (dark ? '#60a5fa' : '#2563eb');
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.5;
     for (const point of [start, end]) {

@@ -80,7 +80,7 @@ export function drawPosition(
   const colors = {
     target: mainColor,
     stop: drawing.side === 'long' ? '#16a085' : '#dc4c5c',
-    entry: mainColor,
+    entry: drawing.color ?? mainColor,
   };
   ctx.save();
   ctx.setLineDash(preview ? [5, 4] : []);
@@ -134,7 +134,7 @@ export function drawPosition(
     // Resize handles sit above the labels so all five controls remain visible.
     for (const { point } of positionHandles(geometry)) {
       ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = mainColor;
+      ctx.strokeStyle = colors.entry;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(point.x, point.y, 4, 0, Math.PI * 2);

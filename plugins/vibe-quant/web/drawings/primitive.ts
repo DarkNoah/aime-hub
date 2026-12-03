@@ -196,7 +196,7 @@ export class DrawingPrimitive implements ISeriesPrimitive {
   private draw(target: Parameters<IPrimitivePaneRenderer['draw']>[0]) {
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const dark = document.documentElement.classList.contains('dark');
-      const color = dark ? '#60a5fa' : '#2563eb';
+      const defaultColor = dark ? '#60a5fa' : '#2563eb';
       for (const drawing of [
         ...this.drawings,
         ...(this.preview ? [this.preview] : []),
@@ -243,8 +243,8 @@ export class DrawingPrimitive implements ISeriesPrimitive {
         const selected =
           drawing.id === this.selected || drawing === this.preview;
         ctx.save();
-        ctx.strokeStyle = color;
-        ctx.fillStyle = color;
+        ctx.strokeStyle = drawing.color ?? defaultColor;
+        ctx.fillStyle = ctx.strokeStyle;
         ctx.lineWidth = selected ? 2.5 : 1.5;
         ctx.lineCap = 'round';
         ctx.setLineDash(drawing === this.preview ? [5, 4] : []);

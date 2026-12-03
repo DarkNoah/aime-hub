@@ -29,6 +29,7 @@ import { IndicatorDashboards } from './indicators/indicator-dashboards';
 import { centeredRange, type PageDirection } from './chart-navigation';
 import { DrawingController } from './drawings/controller';
 import { DrawingHint, DrawingToolbar } from './drawings/toolbar';
+import { DrawingSelectionToolbar } from './drawings/selection-toolbar';
 import { EMPTY_DRAWING_STATE, type Drawing } from './drawings/model';
 import { ChartReadout, type ChartReadoutHandle } from './chart-readout';
 import { pricePrecision } from './readout-format';
@@ -686,7 +687,24 @@ export function MarketChart({
             }
           />
           <IndicatorDashboards dashboards={indicatorDashboards} />
-          <DrawingHint state={drawingState} />
+          {!!bars.length && showDrawingTools && !pickingReplay && (
+            <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-col items-start gap-1">
+              {drawingState.selected && (
+                <DrawingSelectionToolbar
+                  color={drawingState.selectedColor}
+                  onColor={(color) => {
+                    drawingController.current?.setSelectedColor(color);
+                    container.current?.focus({ preventScroll: true });
+                  }}
+                  onDelete={() => {
+                    drawingController.current?.deleteSelected();
+                    container.current?.focus({ preventScroll: true });
+                  }}
+                />
+              )}
+              <DrawingHint state={drawingState} />
+            </div>
+          )}
           {pickingReplay && (
             <div
               className="pointer-events-none absolute top-2 left-2 rounded-md border bg-card px-2 py-1 text-xs text-foreground"

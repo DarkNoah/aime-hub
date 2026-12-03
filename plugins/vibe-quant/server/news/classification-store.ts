@@ -15,7 +15,7 @@ import {
 } from '../clickhouse-client.js';
 
 type Settings = NewsClassificationSettings & { revision: string };
-export const newsClassificationRuleVersion = 4;
+export const newsClassificationRuleVersion = 5;
 // Multi-event digests can require both relevance screens and a long target assessment.
 export const newsClassificationTimeoutMs = 300_000;
 export type ClassificationJob = {

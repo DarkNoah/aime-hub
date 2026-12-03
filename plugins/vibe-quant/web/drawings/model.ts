@@ -8,20 +8,24 @@ export interface Anchor {
   time: number;
   price: number;
 }
-export type Drawing = (
-  | { id: string; kind: LineDrawingKind; start: Anchor; end: Anchor }
+interface DrawingBase {
+  id: string;
+  color?: string;
+  crossPeriod?: boolean;
+}
+export type Drawing =
+  | (DrawingBase & { kind: LineDrawingKind; start: Anchor; end: Anchor })
   | FibonacciDrawing
-  | { id: string; kind: 'horizontal'; price: number }
-  | PositionDrawing
-) & { crossPeriod?: boolean };
+  | (DrawingBase & { kind: 'horizontal'; price: number })
+  | PositionDrawing;
 export interface FibonacciOptions {
   reverse: boolean;
   extendLeft: boolean;
   extendRight: boolean;
   background: boolean;
 }
-export interface FibonacciDrawing extends Partial<FibonacciOptions> {
-  id: string;
+export interface FibonacciDrawing
+  extends DrawingBase, Partial<FibonacciOptions> {
   kind: 'fibonacci';
   start: Anchor;
   end: Anchor;
@@ -36,8 +40,7 @@ export function fibonacciOptions(
     background: drawing.background ?? true,
   };
 }
-export interface PositionDrawing {
-  id: string;
+export interface PositionDrawing extends DrawingBase {
   kind: 'position';
   side: 'long' | 'short';
   start: number;
@@ -45,7 +48,6 @@ export interface PositionDrawing {
   entry: number;
   target: number;
   stop: number;
-  crossPeriod?: boolean;
 }
 export interface Point {
   x: number;
@@ -56,6 +58,7 @@ export type DrawingPart =
 export interface DrawingState {
   tool: DrawingTool;
   selected: string | null;
+  selectedColor?: string;
   count: number;
   placingEnd: boolean;
   crossPeriod: boolean;
@@ -228,6 +231,8 @@ export function parseDrawings(raw: string | null): Drawing[] {
           if (typeof item[key] === 'boolean') drawing[key] = item[key];
       }
       if (item.crossPeriod === true) drawing.crossPeriod = true;
+      if (typeof item.color === 'string' && /^#[\da-f]{6}$/i.test(item.color))
+        drawing.color = item.color.toLowerCase();
       ids.add(item.id);
       return [drawing];
     });

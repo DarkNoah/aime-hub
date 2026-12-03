@@ -1,5 +1,6 @@
 import { strategyVersionName } from '../../strategy-version';
 import { useEffect, useState } from 'react';
+import { Star } from 'lucide-react';
 import { toast } from 'sonner';
 import { pluginRequest } from '@app/plugin-sdk/web';
 import {
@@ -25,6 +26,7 @@ import { InstrumentInput } from '../components/instrument-input';
 import type { SignalMonitor } from '../../signal-types';
 import { monitorExecutionModel, monitorParameters } from '../../signal-types';
 import type { StrategySummary, StrategyVersion } from '../../strategy-types';
+import { useStrategyFavorites } from '../strategies/favorites';
 import { errorText, parseObject } from '../strategies/format';
 import {
   defaultOptionExecution,
@@ -51,6 +53,7 @@ export function StrategyPicker({
   onCreated: (item: SignalMonitor, strategy: StrategySummary) => void;
 }) {
   const [items, setItems] = useState<StrategySummary[]>();
+  const { ids: favoriteIds } = useStrategyFavorites(pluginId);
   const [sourceSymbol, setSourceSymbol] = useState(symbol);
   const [simulationEngine, setSimulationEngine] = useState<'builtin' | 'tqsdk'>(
     'builtin',
@@ -325,8 +328,19 @@ export function StrategyPicker({
                     </SelectTrigger>
                     <SelectContent>
                       {items.map((item) => (
-                        <SelectItem key={item.id} value={item.id}>
-                          {item.name}
+                        <SelectItem
+                          key={item.id}
+                          value={item.id}
+                          textValue={item.name}
+                        >
+                          {favoriteIds?.has(item.id) && (
+                            <Star
+                              role="img"
+                              aria-label="已收藏"
+                              className="size-4 fill-current text-amber-600 dark:text-amber-400"
+                            />
+                          )}
+                          <span className="truncate">{item.name}</span>
                         </SelectItem>
                       ))}
                     </SelectContent>

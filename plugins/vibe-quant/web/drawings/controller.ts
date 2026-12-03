@@ -126,6 +126,21 @@ export class DrawingController {
     toast.success('已删除划线');
   }
 
+  setSelectedColor(color: string | undefined) {
+    const selected = this.primitive.drawings.find(
+      (drawing) => drawing.id === this.primitive.selected,
+    );
+    if (!selected || selected.color === color) return;
+    this.primitive.drawings = this.primitive.drawings.map((drawing) =>
+      drawing.id === selected.id ? { ...drawing, color } : drawing,
+    );
+    this.persist();
+    this.publish();
+    toast.success(color ? '已更改划线颜色' : '已恢复默认配色', {
+      id: 'chart-drawing-color',
+    });
+  }
+
   setCrossPeriod(crossPeriod: boolean) {
     if (this.primitive.selected) {
       this.primitive.drawings = this.primitive.drawings.map((drawing) =>
@@ -194,6 +209,7 @@ export class DrawingController {
     this.onState({
       tool: this.tool,
       selected: this.primitive.selected,
+      selectedColor: selected?.color,
       count: this.primitive.drawings.length,
       placingEnd: this.first !== null,
       crossPeriod: selected ? !!selected.crossPeriod : this.defaultCrossPeriod,
