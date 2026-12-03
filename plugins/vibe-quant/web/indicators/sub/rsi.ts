@@ -1,17 +1,17 @@
 // Port of the user's “Relative strength index” Pine Script; see rsi/source.pine.
-import { points, priceSourceParameter, priceValues } from '../calculations';
+import { points, priceSourceParameter, priceValues } from '../calculations.js';
 import type {
   IndicatorDefinition,
   IndicatorDrawing,
   IndicatorFill,
   IndicatorPlot,
-} from '../types';
+} from '../types.js';
 import {
   relativeStrengthIndex,
   rsiDivergences,
   rsiStandardDeviation,
   smoothRsi,
-} from './rsi/engine';
+} from './rsi/engine.js';
 
 export const rsiIndicator: IndicatorDefinition = {
   id: 'rsi',

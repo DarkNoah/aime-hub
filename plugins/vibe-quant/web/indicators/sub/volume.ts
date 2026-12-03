@@ -1,4 +1,4 @@
-import type { IndicatorDefinition } from '../types';
+import type { IndicatorDefinition } from '../types.js';
 
 export const volumeIndicator: IndicatorDefinition = {
   id: 'volume',

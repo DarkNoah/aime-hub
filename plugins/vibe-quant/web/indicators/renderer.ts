@@ -63,10 +63,12 @@ interface Instance {
   primitive?: IndicatorDrawingPrimitive;
   overlay?: IndicatorOverlay;
   context?: IndicatorContext;
+  usesLeftScale?: boolean;
 }
 
 /** Reconcile series in place so visibility/settings never recreate the price chart. */
 export class IndicatorRenderer {
+  private leftScaleVisible = false;
   private instances = new Map<string, Instance>();
   private previousBars: readonly Bar[] | undefined;
   private coloredCandles = false;
@@ -136,6 +138,9 @@ export class IndicatorRenderer {
       )
         continue;
       const plots = definition.render(bars, preference.parameters, context);
+      instance.usesLeftScale = plots.some(
+        (plot) => plot.percentAxis === 'left',
+      );
       if (definition.renderOverlay) {
         instance.overlay = definition.renderOverlay(
           bars,
@@ -187,6 +192,17 @@ export class IndicatorRenderer {
                   type: 'line',
                   api: instance.pane.addSeries(LineSeries, {
                     priceFormat: format,
+                    ...(plot.percentAxis
+                      ? {
+                          priceScaleId: plot.percentAxis,
+                          priceFormat: {
+                            type: 'custom',
+                            minMove: 0.001,
+                            formatter: (value: number) =>
+                              value.toFixed(3) + '%',
+                          } as const,
+                        }
+                      : {}),
                     ...(definition.priceFormat === 'percent' && plot.zeroLine
                       ? { autoscaleInfoProvider: includeZero }
                       : {}),
@@ -210,6 +226,13 @@ export class IndicatorRenderer {
       instance.context = context;
     }
     const instances = [...this.instances.values()];
+    const showLeft = instances.some((instance) => instance.usesLeftScale);
+    if (this.leftScaleVisible !== showLeft) {
+      this.chart.applyOptions({
+        leftPriceScale: { visible: showLeft, borderVisible: false },
+      });
+      this.leftScaleVisible = showLeft;
+    }
     const warnings = instances.flatMap(
       (instance) => instance.overlay?.warnings ?? [],
     );
@@ -266,7 +289,12 @@ export class IndicatorRenderer {
     if (series.type === 'line') {
       series.api.applyOptions({
         lineWidth: plot.lineWidth ?? 2,
-        lineStyle: plot.dashed ? LineStyle.Dashed : LineStyle.Solid,
+        lineStyle:
+          plot.lineStyle === 'dotted'
+            ? LineStyle.Dotted
+            : plot.lineStyle === 'dashed' || plot.dashed
+              ? LineStyle.Dashed
+              : LineStyle.Solid,
       });
       if (plot.zeroLine && !series.zeroLine) {
         series.zeroLine = series.api.createPriceLine({

@@ -1,9 +1,9 @@
 // Adapted from ORB Algo | Flux Charts, © fluxchart, MPL-2.0.
 // https://mozilla.org/MPL/2.0/
-import type { Bar } from '../../../../shared';
-import type { IndicatorDashboard, IndicatorDrawing } from '../../types';
-import type { OrbResult, OrbSession } from './engine';
-import type { OrbSettings } from './settings';
+import type { Bar } from '../../../../shared.js';
+import type { IndicatorDashboard, IndicatorDrawing } from '../../types.js';
+import type { OrbResult, OrbSession } from './engine.js';
+import type { OrbSettings } from './settings.js';
 
 const difference = (value: number, reference: number) =>
   (Math.abs(value - reference) / reference) * 100;

@@ -1,10 +1,10 @@
-import { INDICATORS } from './registry';
+import { INDICATORS } from './registry.js';
 import type {
   IndicatorDefinition,
   IndicatorParameter,
   IndicatorParameters,
   IndicatorPreferences,
-} from './types';
+} from './types.js';
 
 export const INDICATOR_STORAGE_KEY = 'vibe-quant:indicators:v1';
 

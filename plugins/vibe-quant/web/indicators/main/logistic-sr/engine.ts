@@ -2,9 +2,9 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
-import type { Bar } from '../../../../shared';
-import type { IndicatorDrawing, IndicatorOverlay } from '../../types';
-import type { LogisticSrSettings } from './settings';
+import type { Bar } from '../../../../shared.js';
+import type { IndicatorDrawing, IndicatorOverlay } from '../../types.js';
+import type { LogisticSrSettings } from './settings.js';
 
 const LEARNING_RATE = 0.008;
 const RETEST_COOLDOWN = 3;

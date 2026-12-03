@@ -12,6 +12,9 @@ export interface BasisMinute {
   /** Opening time of the preceding paired bar in the same continuous run. */
   previousTime?: number;
   rate: number;
+  basis?: number;
+  means?: Record<number, number>;
+  previousClose?: { date: string; basis: number; rate: number };
   mean?: number;
   changeBp?: number;
   signal?: BasisSignal;
@@ -24,6 +27,8 @@ export const defaultBasisReferences: Record<string, string> = {
   'CFFEX.IC': 'SSE.000905',
   'CFFEX.IM': 'SSE.000852',
 };
+
+export const defaultBasisWindows = [5, 15, 30] as const;
 
 export function basisProduct(symbol: string) {
   const match =
@@ -109,21 +114,29 @@ export function rollingBasis(
   pairs: Pair[],
   minutes: number,
   priceTick: number,
+  windows: readonly number[] = defaultBasisWindows,
 ): BasisMinute[] {
   const result: BasisMinute[] = [];
-  let start = 0,
-    sum = 0;
+  const periods = [...new Set([minutes, ...windows])];
+  const sums = periods.map(() => 0);
+  let start = 0;
   const ranges: number[] = [];
   let rangeSum = 0;
   for (const [i, p] of pairs.entries()) {
     const previous = pairs[i - 1];
-    const rate = ((p.spot - p.future) / p.spot) * 100;
-    const point: BasisMinute = { time: p.time, contract: p.contract, rate };
+    const basis = p.spot - p.future;
+    const rate = (basis / p.spot) * 100;
+    const point: BasisMinute = {
+      time: p.time,
+      contract: p.contract,
+      basis,
+      rate,
+    };
     if (previous && adjacentBasisMinutes(previous, p)) {
       point.previousTime = previous.time;
     } else {
       start = i;
-      sum = 0;
+      sums.fill(0);
       rangeSum = 0;
     }
     if (p.provisional) point.provisional = true;
@@ -136,9 +149,15 @@ export function rollingBasis(
     );
     rangeSum += ranges[i];
     if (n > 14) rangeSum -= ranges[i - 14];
-    sum += rate;
-    if (n > minutes) sum -= result[i - minutes].rate;
-    if (n >= minutes) point.mean = sum / minutes;
+    for (const [j, period] of periods.entries()) {
+      sums[j] += rate;
+      if (n > period) sums[j] -= result[i - period].rate;
+      if (n >= period) {
+        const mean = sums[j] / period;
+        if (period === minutes) point.mean = mean;
+        if (windows.includes(period)) (point.means ??= {})[period] = mean;
+      }
+    }
     if (n > minutes) {
       point.changeBp = (rate - result[i - minutes].rate) * 100;
       const move = p.spot - pairs[i - minutes].spot;

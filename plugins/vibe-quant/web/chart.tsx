@@ -4,12 +4,12 @@ import {
   strategyHintDrawings,
 } from './signals/chart-overlays';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { basisLines } from './indicators/sub/rolling-basis/settings';
 import { BasisReadout } from './indicators/sub/rolling-basis/readout';
 import {
   useRollingBasis,
   type BasisSource,
 } from './indicators/sub/rolling-basis/use-rolling-basis';
-import { Badge } from '@app/plugin-ui';
 import {
   CandlestickSeries,
   ColorType,
@@ -109,6 +109,9 @@ export function MarketChart({
     basisEnabled ? basisSource : undefined,
     bars,
     minutes,
+    basisLines(indicators.rollingBasis?.parameters)
+      .map((line) => line.period)
+      .join(','),
     historical || basisSource?.live === false,
   );
   const effectiveIndicators = useMemo(() => {
@@ -120,6 +123,11 @@ export function MarketChart({
   }, [indicators, basisEnabled]);
   const container = useRef<HTMLDivElement>(null);
   const readout = useRef<ChartReadoutHandle | null>(null);
+  const basisReadout = useRef<ChartReadoutHandle | null>(null);
+  function updateReadouts(time: number | null, inside: boolean) {
+    readout.current?.update(time, inside);
+    basisReadout.current?.update(time, inside);
+  }
   const chart = useRef<IChartApi | null>(null);
   const prices = useRef<ISeriesApi<'Candlestick'> | ISeriesApi<'Line'> | null>(
     null,
@@ -139,12 +147,10 @@ export function MarketChart({
   const selectReplayTime = useRef(onSelectReplayTime);
   selectReplayTime.current = onSelectReplayTime;
   const updateFrame = useRef(0);
-  const warningFrame = useRef(0);
   const dashboardFrame = useRef(0);
   const drawingController = useRef<DrawingController | null>(null);
   const drawingCache = useRef(new Map<string, Drawing[]>());
   const [drawingState, setDrawingState] = useState(EMPTY_DRAWING_STATE);
-  const [indicatorWarnings, setIndicatorWarnings] = useState<string[]>([]);
   const [indicatorDashboards, setIndicatorDashboards] = useState<
     IndicatorDashboard[]
   >([]);
@@ -208,7 +214,7 @@ export function MarketChart({
     });
     chart.current = api;
     const onCrosshairMove = (event: MouseEventParams) => {
-      readout.current?.update(
+      updateReadouts(
         typeof event.time === 'number'
           ? barStartTime(event.time, duration)
           : null,
@@ -313,14 +319,7 @@ export function MarketChart({
       priceFormat,
       duration,
       prices.current,
-      (warnings) => {
-        // Warm-up warnings change with each revealed candle. Coalesce them to
-        // the next frame instead of nesting state updates inside data effects.
-        cancelAnimationFrame(warningFrame.current);
-        warningFrame.current = requestAnimationFrame(() =>
-          setIndicatorWarnings(warnings),
-        );
-      },
+      undefined,
       (dashboards) => {
         cancelAnimationFrame(dashboardFrame.current);
         dashboardFrame.current = requestAnimationFrame(() =>
@@ -348,7 +347,6 @@ export function MarketChart({
       clearTimeout(edgeTimer);
       clearTimeout(profileTimer);
       cancelAnimationFrame(updateFrame.current);
-      cancelAnimationFrame(warningFrame.current);
       cancelAnimationFrame(dashboardFrame.current);
       api.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange);
       api.unsubscribeCrosshairMove(onCrosshairMove);
@@ -645,46 +643,6 @@ export function MarketChart({
           priceTick={priceTick}
           replay={replay}
         />
-        {basisEnabled && (
-          <BasisReadout
-            source={basisSource}
-            minutes={minutes}
-            points={basis.points}
-            time={bars.at(-1)?.time}
-            message={basis.message}
-          />
-        )}
-        {profile.enabled && (
-          <div
-            className="flex flex-wrap items-center gap-2 border-b px-3 py-1 text-xs text-muted-foreground"
-            role="status"
-          >
-            <Badge variant="outline" className="text-[10px]">
-              成交量分布
-            </Badge>
-            <span>
-              {profile.pending
-                ? '正在读取分笔…'
-                : `${profile.count} 段 · 通达信分笔 · 红：买入 / 绿：卖出 / 灰：中性`}
-            </span>
-            {!!indicators.volumeProfile?.parameters.showCurrent && (
-              <span>含未完成区间</span>
-            )}
-          </div>
-        )}
-        {indicatorWarnings.length > 0 && (
-          <div
-            className="flex min-w-0 items-center gap-2 border-b px-3 py-1 text-xs text-muted-foreground"
-            role="status"
-          >
-            <Badge variant="outline" className="shrink-0 text-[10px]">
-              指标
-            </Badge>
-            <span className="truncate" title={indicatorWarnings.join('\n')}>
-              {indicatorWarnings.join(' ')}
-            </span>
-          </div>
-        )}
         <div className="relative min-h-0 flex-1">
           <div
             ref={container}
@@ -697,7 +655,10 @@ export function MarketChart({
               userInput.current = true;
               // Drawing drags consume native chart events; keep their readout live too.
               const bounds = event.currentTarget.getBoundingClientRect();
-              const x = event.clientX - bounds.left;
+              const x =
+                event.clientX -
+                bounds.left -
+                (chart.current?.priceScale('left').width() ?? 0);
               const y = event.clientY - bounds.top;
               const api = chart.current;
               const inside =
@@ -707,12 +668,12 @@ export function MarketChart({
                 y >= 0 &&
                 y < bounds.height;
               const time = inside ? api!.timeScale().coordinateToTime(x) : null;
-              readout.current?.update(
+              updateReadouts(
                 typeof time === 'number' ? barStartTime(time, duration) : null,
                 inside,
               );
             }}
-            onPointerLeave={() => readout.current?.update(null, false)}
+            onPointerLeave={() => updateReadouts(null, false)}
             onWheelCapture={() => {
               userInput.current = true;
             }}
@@ -766,6 +727,16 @@ export function MarketChart({
             </div>
           )}
         </div>
+        {basisEnabled && (
+          <BasisReadout
+            key={identity}
+            ref={basisReadout}
+            parameters={indicators.rollingBasis.parameters}
+            points={basis.points}
+            time={bars.at(-1)?.time}
+            message={basis.message}
+          />
+        )}
       </div>
       {!!bars.length && showDrawingTools && (
         <DrawingToolbar

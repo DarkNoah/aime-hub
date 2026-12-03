@@ -1,11 +1,11 @@
 // Adapted from the user-supplied Pine Script, © fluxchart, MPL-2.0.
 // https://mozilla.org/MPL/2.0/
-import type { IndicatorDefinition } from '../types';
-import { calculateLogisticSr } from './logistic-sr/engine';
+import type { IndicatorDefinition } from '../types.js';
+import { calculateLogisticSr } from './logistic-sr/engine.js';
 import {
   logisticSrParameters,
   logisticSrSettings,
-} from './logistic-sr/settings';
+} from './logistic-sr/settings.js';
 
 export const logisticSrIndicator: IndicatorDefinition = {
   id: 'logisticSr',

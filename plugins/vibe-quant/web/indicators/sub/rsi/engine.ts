@@ -1,6 +1,6 @@
 // Calculation port of the user-supplied RSI Pine Script in source.pine.
-import type { Bar } from '../../../../shared';
-import { movingAverage } from '../../calculations';
+import type { Bar } from '../../../../shared.js';
+import { movingAverage } from '../../calculations.js';
 
 type Values = readonly (number | undefined)[];
 

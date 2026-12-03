@@ -1,6 +1,6 @@
 // Adapted from ORB Algo | Flux Charts, © fluxchart, MPL-2.0.
 // https://mozilla.org/MPL/2.0/
-import type { IndicatorParameter, IndicatorParameters } from '../../types';
+import type { IndicatorParameter, IndicatorParameters } from '../../types.js';
 
 const positions = [
   { value: 'top-right', label: '右上' },

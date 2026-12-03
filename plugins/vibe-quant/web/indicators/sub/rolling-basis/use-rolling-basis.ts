@@ -23,6 +23,7 @@ export function useRollingBasis(
   source: BasisSource | undefined,
   bars: readonly Bar[],
   minutes: number,
+  windows: string,
   historical: boolean,
 ) {
   const { pluginId = '', symbol = '', spot = '', engine = '' } = source ?? {};
@@ -35,7 +36,7 @@ export function useRollingBasis(
   );
   const cache = useMemo(
     () => new Map<number, Day>(),
-    [pluginId, symbol, spot, engine, minutes, historical],
+    [pluginId, symbol, spot, engine, minutes, windows, historical],
   );
   const [loaded, setLoaded] = useState<{
     cache: typeof cache;
@@ -79,6 +80,8 @@ export function useRollingBasis(
           from: String(from),
           to: String(to),
           minutes: String(minutes),
+          windows,
+          previousClose: '1',
           live: live ? '1' : '0',
         });
         try {
@@ -139,7 +142,7 @@ export function useRollingBasis(
       controller.abort();
       clearTimeout(timer);
     };
-  }, [bounds, cache, pluginId, symbol, spot, minutes, historical]);
+  }, [bounds, cache, pluginId, symbol, spot, minutes, windows, historical]);
   const current = loaded?.cache === cache ? loaded : undefined;
   return {
     points: current?.points ?? EMPTY,

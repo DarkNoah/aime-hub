@@ -1,9 +1,9 @@
 // Adapted from the user-supplied Pine Script, © LonesomeTheBlue, MPL-2.0.
 // https://mozilla.org/MPL/2.0/
-import { movingAverage, points } from '../calculations';
-import type { IndicatorDefinition, IndicatorPlot } from '../types';
-import { calculateSrChannels } from './sr-channel/engine';
-import { srChannelParameters, srChannelSettings } from './sr-channel/settings';
+import { movingAverage, points } from '../calculations.js';
+import type { IndicatorDefinition, IndicatorPlot } from '../types.js';
+import { calculateSrChannels } from './sr-channel/engine.js';
+import { srChannelParameters, srChannelSettings } from './sr-channel/settings.js';
 
 export const srChannelIndicator: IndicatorDefinition = {
   id: 'srChannel',

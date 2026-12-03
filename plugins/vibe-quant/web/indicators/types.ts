@@ -1,6 +1,6 @@
-import type { Bar } from '../../shared';
-import type { VolumeProfileData } from '../../volume-profile';
-import type { BasisMinute } from '../../rolling-basis';
+import type { Bar } from '../../shared.js';
+import type { VolumeProfileData } from '../../volume-profile.js';
+import type { BasisMinute } from '../../rolling-basis.js';
 
 export interface IndicatorContext {
   volumeProfile?: VolumeProfileData;
@@ -53,6 +53,8 @@ export interface IndicatorPlot {
   data: IndicatorPoint[];
   zeroLine?: boolean;
   dashed?: boolean;
+  lineStyle?: 'solid' | 'dashed' | 'dotted';
+  percentAxis?: 'left';
   referenceLines?: { value: number; color: string }[];
   /** Decorations attached to this plot's pane and value scale. */
   overlay?: IndicatorPlotOverlay;
@@ -83,6 +85,7 @@ export interface IndicatorDrawing {
   kind: 'line' | 'box' | 'label' | 'marker';
   markerShape?: 'triangle' | 'outline' | 'chevron';
   avoidOverlap?: boolean;
+  candleArrow?: boolean;
   from: number;
   to: number;
   top: number;

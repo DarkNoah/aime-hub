@@ -1,6 +1,6 @@
 // Adapted from “Support Resistance Channels”, © LonesomeTheBlue, MPL-2.0.
 // https://mozilla.org/MPL/2.0/
-import type { IndicatorParameter, IndicatorParameters } from '../../types';
+import type { IndicatorParameter, IndicatorParameters } from '../../types.js';
 
 export const srChannelParameters = [
   {

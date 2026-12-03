@@ -3,9 +3,9 @@ import type {
   IndicatorDefinition,
   IndicatorParameter,
   IndicatorParameters,
-} from '../types';
-import { calculateSmc } from './smc/engine';
-import { SMC_FIELDS, type Field, type SmcSettings } from './smc/settings';
+} from '../types.js';
+import { calculateSmc } from './smc/engine.js';
+import { SMC_FIELDS, type Field, type SmcSettings } from './smc/settings.js';
 
 const groups: Record<string, string> = {
   'Smart Money Concepts': '基础设置',

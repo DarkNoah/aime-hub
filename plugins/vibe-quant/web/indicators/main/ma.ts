@@ -4,8 +4,8 @@ import {
   points,
   priceSourceParameter,
   priceValues,
-} from '../calculations';
-import type { IndicatorDefinition, IndicatorParameter } from '../types';
+} from '../calculations.js';
+import type { IndicatorDefinition, IndicatorParameter } from '../types.js';
 
 // Keep the original single-line keys on the third slot so saved settings survive.
 const SLOTS = [

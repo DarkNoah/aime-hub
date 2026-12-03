@@ -9,6 +9,8 @@ import {
   rollingBasis,
   type BasisMinute,
 } from '../rolling-basis';
+import { TradeCalendar } from '../server/trades/calendar';
+import { attachBasisPreviousClose } from '../server/basis-previous-close';
 import { basisQuery, readRollingBasis } from '../server/rolling-basis';
 import { MarketStore } from '../server/clickhouse';
 import { parseConfig } from '../server/config';
@@ -173,9 +175,11 @@ test('a 60-minute IM window matches on full, incremental and live reads across l
   for (const from of [at('12:58'), at('13:00')]) {
     const page = await read(from);
     assert.equal(page.length, 1);
-    const { mean, ...values } = page[0];
+    const { mean, means, ...values } = page[0];
     closeTo(mean, end.mean!);
-    assert.deepEqual({ ...values, mean: end.mean }, end);
+    for (const period of [5, 15, 30])
+      closeTo(means?.[period], end.means![period]);
+    assert.deepEqual({ ...values, mean: end.mean, means: end.means }, end);
   }
   const liveRows = await read(times[0], true);
   assert.deepEqual(liveRows.at(-1), { ...end, provisional: true });
@@ -189,16 +193,12 @@ test('a 60-minute IM window matches on full, incremental and live reads across l
   for (const line of plots)
     assert.notEqual(line.data.at(-2)?.color, 'transparent');
   const livePlots = rollingBasisIndicator.render(bars, args, context(liveRows));
-  for (const id of ['rate-live', 'mean-live'])
+  for (const id of ['fast-live', 'medium-live', 'slow-live'])
     assert.deepEqual(
       livePlots.find((p) => p.id === id)?.data.map((p) => p.time),
       [at('11:29'), at('13:00')],
     );
-  const [histogram] = rollingBasisIndicator.companionPane!.render(
-    bars,
-    args,
-    context(full),
-  );
+  const [histogram] = rollingBasisIndicator.render(bars, args, context(full));
   closeTo(histogram.data.at(-1)!.value, 60);
   const overlay = rollingBasisIndicator.renderOverlay!(
     bars.slice(-2),
@@ -282,7 +282,7 @@ test('live estimates require fresh quotes from the same minute; confirmed marks 
         previousTime: i === 0 || i === 5 ? undefined : bars[i - 1].time,
         contract: i < 5 ? symbol : next,
         rate: i / 10,
-        mean: i / 10,
+        means: { 5: i / 10, 15: i / 10, 30: i / 10 },
         signal: '关注止跌反弹' as const,
         provisional: i === 7,
       },
@@ -293,14 +293,18 @@ test('live estimates require fresh quotes from the same minute; confirmed marks 
     context = { basis: points };
   const plots = rollingBasisIndicator.render(bars, args, context);
   assert.equal(
-    plots[0].data.find((p) => p.time === bars[2].time)?.color,
+    plots
+      .find((p) => p.id === 'fast')!
+      .data.find((p) => p.time === bars[2].time)?.color,
     'transparent',
   );
   assert.equal(
-    plots[0].data.find((p) => p.time === bars[4].time)?.color,
+    plots
+      .find((p) => p.id === 'fast')!
+      .data.find((p) => p.time === bars[4].time)?.color,
     'transparent',
   );
-  assert.equal(plots.find((p) => p.id === 'rate-live')?.dashed, true);
+  assert.equal(plots.find((p) => p.id === 'fast-live')?.lineStyle, 'dashed');
   assert.deepEqual(
     rollingBasisIndicator.renderOverlay!(bars, args, 60, context).drawings.map(
       (d) => d.from,
@@ -323,7 +327,7 @@ test('live estimates require fresh quotes from the same minute; confirmed marks 
     assert.ok(
       overlay.drawings.every((d) =>
         style === 'text'
-          ? d.avoidOverlap && d.text === '关注止跌反弹'
+          ? d.avoidOverlap && d.candleArrow && d.text === '关注止跌反弹'
           : !d.text,
       ),
     );
@@ -334,7 +338,7 @@ test('live estimates require fresh quotes from the same minute; confirmed marks 
     rate: 0.4,
     changeBp,
   }));
-  const [histogram] = rollingBasisIndicator.companionPane!.render(bars, args, {
+  const [histogram] = rollingBasisIndicator.render(bars, args, {
     basis: new Map(levels.map((p) => [p.time, p])),
   });
   assert.equal(histogram.type, 'histogram');
@@ -425,6 +429,8 @@ test(
     const reopenQuery = {
       symbol: main,
       minutes: 60,
+      windows: [5, 15, 30],
+      previousClose: '1' as const,
       from: reopen,
       to: reopen,
       live: '0' as const,
@@ -440,6 +446,7 @@ test(
         reopen + 60,
       );
     const times = [
+      at('14:59') - 86400,
       ...Array.from({ length: 60 }, (_, i) => at('10:30') + i * 60),
       reopen,
     ];
@@ -460,6 +467,12 @@ test(
     const [joined] = await readReopen();
     closeTo(joined.mean, 1);
     closeTo(joined.changeBp, 0);
+    assert.deepEqual(joined.previousClose, {
+      date: '2026-12-02',
+      basis: 10,
+      rate: 1,
+    });
+    closeTo(joined.means?.[30], 1);
     assert.equal(joined.previousTime, at('11:29'));
     await store.write(
       'tqsdk',
@@ -472,3 +485,114 @@ test(
     assert.equal(rolled.previousTime, undefined);
   },
 );
+
+test('one pane displays independent trading-minute averages and honors individual styles', () => {
+  const pairs = Array.from({ length: 35 }, (_, i) => ({
+    time: at('09:30') + i * 60,
+    contract: symbol,
+    future: 99 - i / 100,
+    spot: 100,
+    high: 100,
+    low: 100,
+  }));
+  const points = rollingBasis(pairs, 15, 0.2, [2, 6, 20]);
+  const settings = {
+    fastMinutes: 2,
+    mediumMinutes: 6,
+    slowMinutes: 20,
+    fastColor: '#abcdef',
+    fastStyle: 'dotted',
+    slowStyle: 'solid',
+  };
+  const plots = rollingBasisIndicator.render(
+    points.map((p) => ({ ...bar(symbol, 0, 100), time: p.time })),
+    settings,
+    { basis: new Map(points.map((p) => [p.time, p])) },
+  );
+  assert.equal(rollingBasisIndicator.companionPane, undefined);
+  assert.deepEqual(
+    plots.map((p) => p.id),
+    ['momentum', 'fast', 'medium', 'slow'],
+  );
+  for (const [i, period] of [2, 6, 20].entries()) {
+    const plot = plots[i + 1];
+    assert.equal(plot.data[0].time, pairs[period - 1].time);
+    closeTo(plot.data.at(-1)?.value, 1 + (34 - (period - 1) / 2) / 100);
+    assert.equal(plot.percentAxis, 'left');
+  }
+  assert.equal(plots[1].color, '#abcdef');
+  assert.equal(plots[1].lineStyle, 'dotted');
+  assert.equal(plots[3].lineStyle, 'solid');
+  assert.equal(points[0].basis, 1);
+});
+
+test('previous close uses the selected actual contract, calendar holidays, weekend nights and no stale substitute', async () => {
+  const stamp = (d: string, clock: string) =>
+    Date.parse(d + 'T' + clock + ':00+08:00') / 1000;
+  const days = new TradeCalendar([
+    '2026-09-29',
+    '2026-09-30',
+    '2026-10-09',
+    '2026-10-12',
+    '2026-10-13',
+  ]);
+  const stored = new Map<string, number>();
+  for (const date of ['2026-09-30', '2026-10-09']) {
+    for (const [name, price] of [
+      [spot, 1000],
+      [symbol, 990],
+      [next, 980],
+    ] as const) {
+      stored.set(name + stamp(date, '14:59'), price);
+    }
+  }
+  const store = {
+    bars: async (
+      _engine: string,
+      s: string,
+      duration: number,
+      q: { after: number },
+    ) => {
+      const time = q.after + 1,
+        value = stored.get(s + time);
+      return value === undefined || duration !== 60
+        ? []
+        : [{ ...bar(s, 0, value), time }];
+    },
+  } as unknown as MarketStore;
+  const point = (
+    date: string,
+    time: string,
+    contract: string,
+  ): BasisMinute => ({
+    time: stamp(date, time),
+    contract,
+    rate: 1.2,
+    basis: 12,
+  });
+  const points = [
+    point('2026-10-09', '09:30', symbol),
+    point('2026-10-09', '21:00', next),
+    point('2026-10-10', '01:00', next),
+    point('2026-10-12', '09:30', symbol),
+    point('2026-10-13', '09:30', symbol),
+  ];
+  await attachBasisPreviousClose(
+    points,
+    store,
+    'tqsdk',
+    spot,
+    signal,
+    async () => days,
+  );
+  assert.deepEqual(
+    points.map((p) => p.previousClose),
+    [
+      { date: '2026-09-30', basis: 10, rate: 1 },
+      { date: '2026-10-09', basis: 20, rate: 2 },
+      { date: '2026-10-09', basis: 20, rate: 2 },
+      { date: '2026-10-09', basis: 10, rate: 1 },
+      undefined,
+    ],
+  );
+});

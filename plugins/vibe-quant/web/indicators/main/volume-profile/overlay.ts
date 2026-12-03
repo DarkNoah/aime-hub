@@ -1,12 +1,12 @@
-import type { Bar } from '../../../../shared';
+import type { Bar } from '../../../../shared.js';
 import {
   PROFILE_DAY,
   PROFILE_RANGES,
   profileRangeStart,
   type ProfileRange,
   type VolumeProfileData,
-} from '../../../../volume-profile';
-import type { IndicatorOverlay, IndicatorParameters } from '../../types';
+} from '../../../../volume-profile.js';
+import type { IndicatorOverlay, IndicatorParameters } from '../../types.js';
 
 /** Match stock-rl's geometry, directional colors and neutral value-area color. */
 export function volumeProfileOverlay(

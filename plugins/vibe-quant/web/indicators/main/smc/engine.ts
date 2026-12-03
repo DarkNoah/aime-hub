@@ -1,13 +1,13 @@
 // Adapted from analysis/smc.pine, © LuxAlgo, CC BY-NC-SA 4.0.
 // https://creativecommons.org/licenses/by-nc-sa/4.0/
-import type { Bar } from '../../../../shared';
-import type { IndicatorDrawing } from '../../types';
+import type { Bar } from '../../../../shared.js';
+import type { IndicatorDrawing } from '../../types.js';
 
 export type SmcBar = Pick<Bar, 'time' | 'open' | 'high' | 'low' | 'close'> & {
   isFinal?: boolean;
 };
 type Candle = SmcBar;
-import { normalizeSmcSettings, type SmcSettings } from './settings';
+import { normalizeSmcSettings, type SmcSettings } from './settings.js';
 
 export type SmcDrawing = IndicatorDrawing;
 export interface SmcEvent {

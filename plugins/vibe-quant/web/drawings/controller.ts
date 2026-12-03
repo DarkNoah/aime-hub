@@ -310,7 +310,10 @@ export class DrawingController {
 
   private point(event: PointerEvent): Point {
     const rect = this.container.getBoundingClientRect();
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    return {
+      x: event.clientX - rect.left - this.chart.priceScale('left').width(),
+      y: event.clientY - rect.top,
+    };
   }
 
   private inPane(point: Point) {

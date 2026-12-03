@@ -379,9 +379,24 @@ export const ChatMessage = memo(function ChatMessage({
                     }
                   />
                 );
-              if (!interaction && !isSpecialTool(name))
+              if (!interaction && !isSpecialTool(name)) {
+                const hasMedia =
+                  name?.startsWith('plugin_') &&
+                  getToolAttachments([part], threadId).length > 0;
+                if (hasMedia && hideToolDetails)
+                  return (
+                    <ChatToolAttachments
+                      key={part.toolCallId}
+                      tools={[part]}
+                      threadId={threadId}
+                    />
+                  );
                 return (
-                  <Tool key={part.toolCallId} defaultOpen className="my-3">
+                  <Tool
+                    key={`${part.toolCallId}:${hasMedia ? 'media' : 'details'}`}
+                    defaultOpen={!hasMedia}
+                    className="my-3"
+                  >
                     <ToolHeader
                       {...(part.type === 'dynamic-tool'
                         ? { type: part.type, toolName: part.toolName }
@@ -404,6 +419,7 @@ export const ChatMessage = memo(function ChatMessage({
                     <ChatToolAttachments tools={[part]} threadId={threadId} />
                   </Tool>
                 );
+              }
               return (
                 <div
                   key={interaction?.id ?? part.toolCallId}

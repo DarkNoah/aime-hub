@@ -1,6 +1,6 @@
-import { PROFILE_RANGES } from '../../../volume-profile';
-import type { IndicatorDefinition } from '../types';
-import { volumeProfileOverlay } from './volume-profile/overlay';
+import { PROFILE_RANGES } from '../../../volume-profile.js';
+import type { IndicatorDefinition } from '../types.js';
+import { volumeProfileOverlay } from './volume-profile/overlay.js';
 
 export const volumeProfileIndicator: IndicatorDefinition = {
   id: 'volumeProfile',

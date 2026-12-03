@@ -1,9 +1,9 @@
 // Adapted from ORB Algo | Flux Charts, © fluxchart, MPL-2.0.
 // https://mozilla.org/MPL/2.0/
-import type { IndicatorDefinition } from '../types';
-import { movingAverage, points, priceValues } from '../calculations';
-import { calculateOrb } from './orb/engine';
-import { orbParameters, orbSettings } from './orb/settings';
+import type { IndicatorDefinition } from '../types.js';
+import { movingAverage, points, priceValues } from '../calculations.js';
+import { calculateOrb } from './orb/engine.js';
+import { orbParameters, orbSettings } from './orb/settings.js';
 
 export const orbIndicator: IndicatorDefinition = {
   id: 'orb',

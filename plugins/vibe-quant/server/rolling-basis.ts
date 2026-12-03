@@ -2,11 +2,13 @@ import { z } from 'zod';
 import {
   basisProduct,
   basisWarmupStart,
+  defaultBasisWindows,
   rollingBasis,
 } from '../rolling-basis.js';
 import type { Bar, Engine, Instrument, Quote } from '../shared.js';
 import type { MarketStore } from './clickhouse.js';
 import { symbolSchema } from './symbols.js';
+import { attachBasisPreviousClose } from './basis-previous-close.js';
 
 export const basisQuery = z
   .object({
@@ -14,6 +16,13 @@ export const basisQuery = z
     from: z.coerce.number().int().positive().safe(),
     to: z.coerce.number().int().positive().safe(),
     minutes: z.coerce.number().int().min(1).max(240),
+    windows: z
+      .string()
+      .max(11)
+      .transform((s) => s.split(',').map(Number))
+      .pipe(z.array(z.number().int().min(1).max(240)).length(3))
+      .optional(),
+    previousClose: z.enum(['0', '1']).optional(),
     live: z.enum(['1', '0']).default('0'),
   })
   .refine(
@@ -35,7 +44,12 @@ export async function readRollingBasis(
 ) {
   const { symbol, minutes, from, to } = query;
   const current = Math.floor(now / 60) * 60;
-  const lower = basisWarmupStart(symbol, from, Math.max(minutes, 14) + 2);
+  const windows = query.windows ?? defaultBasisWindows;
+  const lower = basisWarmupStart(
+    symbol,
+    from,
+    Math.max(minutes, ...windows, 14) + 2,
+  );
   const upper = Math.min(to, current - 60);
   const main = symbol.startsWith('KQ.m@');
   const product = basisProduct(symbol);
@@ -130,7 +144,13 @@ export async function readRollingBasis(
       }
     }
   }
-  return rollingBasis(pairs, minutes, instrument.priceTick).filter(
-    (p) => p.time >= from,
-  );
+  const points = rollingBasis(
+    pairs,
+    minutes,
+    instrument.priceTick,
+    windows,
+  ).filter((p) => p.time >= from);
+  if (query.previousClose === '1')
+    await attachBasisPreviousClose(points, store, engine, spot, signal);
+  return points;
 }

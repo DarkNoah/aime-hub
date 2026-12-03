@@ -58,6 +58,7 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
       ctx.clip();
       let lastMarkerX = -Infinity;
       let lastLabelRight = -Infinity;
+      const arrowRight = { above: -Infinity, below: -Infinity };
       for (const drawing of this.drawings) {
         const x1 = drawing.extendLeft ? 0 : coordinate(drawing.from);
         const x2 = drawing.extendRight
@@ -146,6 +147,40 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
         const maxWidth = Math.max(1, mediaSize.width - 12);
         const halfWidth =
           Math.min(ctx.measureText(drawing.text).width, maxWidth) / 2;
+        if (drawing.candleArrow) {
+          if (x < 0 || x > mediaSize.width || y < 0 || y > mediaSize.height)
+            continue;
+          const side = drawing.align === 'below' ? 'below' : 'above';
+          const direction = side === 'below' ? 1 : -1;
+          const room = direction > 0 ? mediaSize.height - y : y;
+          const gap = Math.min(30, room - size - 3);
+          if (gap < 12) continue;
+          const textX = Math.max(
+            halfWidth + 3,
+            Math.min(x, mediaSize.width - halfWidth - 3),
+          );
+          if (drawing.avoidOverlap && textX - halfWidth < arrowRight[side] + 5)
+            continue;
+          arrowRight[side] = textX + halfWidth;
+          const tip = y + 2 * direction;
+          const base = tip + 5 * direction;
+          const textY = y + gap * direction;
+          ctx.strokeStyle = ctx.fillStyle = drawing.color;
+          ctx.setLineDash([]);
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(textX, textY - 2 * direction);
+          ctx.lineTo(x, base);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x, tip);
+          ctx.lineTo(x - 3, base);
+          ctx.lineTo(x + 3, base);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillText(drawing.text, textX, textY, maxWidth);
+          continue;
+        }
         if (drawing.avoidOverlap) {
           if (
             x - halfWidth < Math.max(0, lastLabelRight + 5) ||

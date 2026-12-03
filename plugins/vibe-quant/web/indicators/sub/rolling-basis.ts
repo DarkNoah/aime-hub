@@ -1,24 +1,26 @@
-import type { BasisMinute, BasisSignal } from '../../../rolling-basis';
+import { basisLines, basisLineParameters } from './rolling-basis/settings.js';
+import type { BasisMinute, BasisSignal } from '../../../rolling-basis.js';
 import type {
   IndicatorDefinition,
   IndicatorPlot,
   IndicatorPoint,
   IndicatorDrawing,
-} from '../types';
+} from '../types.js';
 
 function linePoints(
   rows: (BasisMinute | undefined)[],
-  field: 'rate' | 'mean',
+  period: number,
 ): IndicatorPoint[] {
   const points: IndicatorPoint[] = [];
   let last: BasisMinute | undefined;
   for (const row of rows) {
-    if (!row || row.provisional || row[field] === undefined) continue;
+    const value = row?.means?.[period];
+    if (!row || row.provisional || value === undefined) continue;
     if (last && row.previousTime !== last.time) {
       // Lightweight Charts connects across whitespace. The outgoing segment owns its color.
       points[points.length - 1].color = 'transparent';
     }
-    points.push({ time: row.time, value: row[field] });
+    points.push({ time: row.time, value });
     last = row;
   }
   return points;
@@ -42,52 +44,24 @@ export const rollingBasisIndicator: IndicatorDefinition = {
   name: '滚动升贴水率',
   defaultVisible: false,
   contextKey: 'basis',
-  priceFormat: 'percent',
-  precision: 3,
-  companionPane: {
-    id: 'rollingBasisMomentum',
-    type: 'sub',
-    contextKey: 'basis',
-    priceFormat: 'bp',
-    precision: 1,
-    paneWeight: 0.8,
-    render(bars, _parameters, context) {
-      return [
-        {
-          id: 'momentum',
-          type: 'histogram',
-          title: '',
-          color: '#cc3e4d',
-          referenceLines: [{ value: 0, color: '#87948b80' }],
-          data: bars.map(({ time }) => {
-            const point = context?.basis?.get(time);
-            if (point?.changeBp === undefined) return { time };
-            const value = -point.changeBp || 0;
-            const color = value >= 0 ? '#cc3e4d' : '#248659';
-            return {
-              time,
-              value,
-              color: point.provisional ? color + '66' : color,
-            };
-          }),
-        },
-      ];
-    },
-  },
+  priceFormat: 'bp',
+  precision: 1,
   description:
-    '按同一分钟的（现货 − 期货）÷ 现货计算，正值贴水，负值升水。蓝色细线为当前值，橙色粗线为窗口均值。窗口按交易分钟累计，跨日盘的例行小休和午休。盘中缺数、隔夜休市或换月后重新累计。下方红柱向上表示期货相对走强，绿柱向下表示走弱，柱高为窗口内的变化（bp）。虚线与浅色柱为盘中暂估。',
+    '左轴为三档升贴水率均线（%），正值贴水。右轴红柱向上表示期货相对走强，绿柱向下表示走弱（bp）。窗口跳过日内例行休市，缺数或换月后重新累计。浅色表示盘中暂估。',
   parameters: [
     {
       key: 'minutes',
-      label: '滚动窗口（交易分钟）',
+      label: '动量窗口（交易分钟）',
       type: 'number',
       integer: true,
       min: 1,
       max: 240,
       default: 15,
     },
+    ...basisLineParameters,
     {
       key: 'annotation',
+      group: '主图标注',
       label: '潜在含义标注（主图）',
       type: 'select',
       default: 'off',
@@ -100,38 +74,54 @@ export const rollingBasisIndicator: IndicatorDefinition = {
         '连续两根收盘确认后标记。向上表示期货相对走强，向下表示走弱。实心三角表示趋势确认，空心三角表示期现背离，折角表示横盘中的突破观察。',
     },
   ],
-  render(bars, _parameters, context) {
+  render(bars, parameters, context) {
     const rows = bars.map((b) => context?.basis?.get(b.time));
     const current = rows.at(-1);
     const before = rows.at(-2);
-    const plots: IndicatorPlot[] = [];
-    for (const field of ['rate', 'mean'] as const) {
-      const color = field === 'rate' ? '#4e92ce' : '#cb883b';
-      const lineWidth = field === 'rate' ? 1 : 2;
-      plots.push({
-        id: field,
+    const plots: IndicatorPlot[] = [
+      {
+        id: 'momentum',
+        type: 'histogram',
+        title: '',
+        color: '#cc3e4d',
+        referenceLines: [{ value: 0, color: '#87948b80' }],
+        data: bars.map(({ time }, i) => {
+          const row = rows[i];
+          if (row?.changeBp === undefined) return { time };
+          const value = -row.changeBp || 0;
+          const color = value >= 0 ? '#cc3e4d' : '#248659';
+          return { time, value, color: row.provisional ? color + '66' : color };
+        }),
+      },
+    ];
+    for (const line of basisLines(parameters)) {
+      const plot: IndicatorPlot = {
+        id: line.id,
         type: 'line',
         title: '',
-        color,
-        lineWidth,
-        data: linePoints(rows, field),
-        zeroLine: field === 'rate',
-      });
-      if (current?.provisional && current[field] !== undefined) {
-        const data =
+        color: line.color,
+        percentAxis: 'left',
+        lineStyle: line.style,
+        lineWidth: 2,
+        data: linePoints(rows, line.period),
+      };
+      plots.push(plot);
+      const estimate = current?.means?.[line.period];
+      if (current?.provisional && estimate !== undefined) {
+        const prior = before?.means?.[line.period];
+        const data: IndicatorPoint[] = [];
+        if (
           before &&
-          before[field] !== undefined &&
-          current.previousTime === before.time
-            ? [{ time: before.time, value: before[field] }]
-            : [];
-        data.push({ time: current.time, value: current[field] });
+          current.previousTime === before.time &&
+          prior !== undefined
+        )
+          data.push({ time: before.time, value: prior });
+        data.push({ time: current.time, value: estimate });
         plots.push({
-          id: field + '-live',
-          type: 'line',
-          title: '',
-          color,
-          lineWidth,
-          dashed: true,
+          ...plot,
+          id: line.id + '-live',
+          color: line.color + '99',
+          lineStyle: 'dashed',
           data,
         });
       }
@@ -163,7 +153,12 @@ export const rollingBasisIndicator: IndicatorDefinition = {
             align,
             markerShape,
             ...(style === 'text'
-              ? { text: row.signal, size: 'small', avoidOverlap: true }
+              ? {
+                  text: row.signal,
+                  size: 'small',
+                  avoidOverlap: true,
+                  candleArrow: true,
+                }
               : {}),
           });
         }

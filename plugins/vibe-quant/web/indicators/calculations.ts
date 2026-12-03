@@ -1,5 +1,5 @@
-import type { Bar } from '../../shared';
-import type { IndicatorParameter, IndicatorPoint } from './types';
+import type { Bar } from '../../shared.js';
+import type { IndicatorParameter, IndicatorPoint } from './types.js';
 
 export const priceSourceParameter: IndicatorParameter = {
   key: 'priceSource',

@@ -4,8 +4,8 @@ import {
   points,
   priceSourceParameter,
   priceValues,
-} from '../calculations';
-import type { IndicatorDefinition } from '../types';
+} from '../calculations.js';
+import type { IndicatorDefinition } from '../types.js';
 
 export const macdIndicator: IndicatorDefinition = {
   id: 'macd',

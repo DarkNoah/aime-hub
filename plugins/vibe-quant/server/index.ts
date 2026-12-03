@@ -6,6 +6,7 @@ import type {
   PluginServer,
 } from '@app/plugin-sdk/server';
 import { parseConfig, type QuantConfig } from './config.js';
+import { readChartExtras } from './chart-image/context.js';
 import { MarketStore } from './clickhouse.js';
 import { StateStore } from './state-store.js';
 import { migrateState } from './migrate-state.js';
@@ -206,6 +207,7 @@ export default function createServer(context: PluginContext): PluginServer {
     api,
     ...createQuantMastra(context, () => ({
       market: store,
+      chartExtras: (request) => readChartExtras(store, config, trades, request),
       factors,
       factorService,
       records,

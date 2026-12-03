@@ -330,6 +330,8 @@ QUANT_STRATEGY_INTEGRATION=1 node --import dotenv/config --import tsx --test plu
 | 工具                                    | 用途                                                               |
 | --------------------------------------- | ------------------------------------------------------------------ |
 | `strategy_guide`、`instrument_search`   | 当前 SDK 文档、模板、权限和标的目录                                |
+| `market_chart_image` | 按标的、周期（秒）、北京时间起止日期或时刻生成 PNG；可传指标 ID 数组，例如 `["ma","volume","macd"]` |
+| `chart_indicators` | 列出可绘制指标的 ID、名称、说明、主副图位置和支持周期 |
 | `market_bars` | 按标的、周期、北京时间日期范围及游标分页查询 K 线 |
 | `strategy_list`、`strategy_read`        | 共享策略列表、草稿及指定版本源码                                   |
 | `strategy_create`、`strategy_update`    | 创建草稿、按 revision 更新；支持启停，省略字段保留原值             |

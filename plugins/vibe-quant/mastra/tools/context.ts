@@ -11,8 +11,11 @@ import { FactorError } from '../../server/factors/schema.js';
 import type { FactorStore } from '../../server/factors/store.js';
 import type { FactorService } from '../../server/factors/service.js';
 import type { MarketStore } from '../../server/clickhouse.js';
+import type { ChartExtrasRequest } from '../../server/chart-image/context.js';
+import type { ChartImageExtras } from '../../chart-image.js';
 
 export interface QuantDependencies {
+  chartExtras: (request: ChartExtrasRequest) => Promise<ChartImageExtras>;
   market: Pick<MarketStore, 'bars'>;
   factors?: FactorStore;
   factorService?: FactorService;

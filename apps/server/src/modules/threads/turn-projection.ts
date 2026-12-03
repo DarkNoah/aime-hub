@@ -194,6 +194,27 @@ function displayedTool(
       'speed',
     ]);
     output = mediaOutput(part, messageId, context);
+  } else if (name.startsWith('plugin_') && context.threadId) {
+    const result = record(output);
+    if (Array.isArray(result?.content)) {
+      output = {
+        ...result,
+        content: result.content.map((value, index) => {
+          const item = record(value);
+          if (!item || !inlineToolMedia(item)) return value;
+          return {
+            ...pick(item, [
+              'type',
+              'mimeType',
+              'mediaType',
+              'filename',
+              'text',
+            ]),
+            url: mediaUrl(context, messageId, part.toolCallId, index),
+          };
+        }),
+      };
+    }
   } else if (name === 'intelligent_ui') {
     input = Object.fromEntries(
       Object.entries(

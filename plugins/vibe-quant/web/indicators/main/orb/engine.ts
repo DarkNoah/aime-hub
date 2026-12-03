@@ -1,11 +1,11 @@
 // TypeScript adaptation of source.pine, © fluxchart.
 // This Source Code Form is subject to the Mozilla Public License, v. 2.0.
 // https://mozilla.org/MPL/2.0/
-import type { Bar } from '../../../../shared';
-import { movingAverage, priceValues } from '../../calculations';
-import type { IndicatorOverlay } from '../../types';
-import { orbDisplay } from './display';
-import { timeMinutes, type OrbSettings } from './settings';
+import type { Bar } from '../../../../shared.js';
+import { movingAverage, priceValues } from '../../calculations.js';
+import type { IndicatorOverlay } from '../../types.js';
+import { orbDisplay } from './display.js';
+import { timeMinutes, type OrbSettings } from './settings.js';
 
 export interface OrbBreakout {
   bullish: boolean;

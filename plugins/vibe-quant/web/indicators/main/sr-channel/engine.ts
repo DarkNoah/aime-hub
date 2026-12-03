@@ -2,9 +2,9 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
-import type { Bar } from '../../../../shared';
-import type { IndicatorDrawing, IndicatorOverlay } from '../../types';
-import type { SrChannelSettings } from './settings';
+import type { Bar } from '../../../../shared.js';
+import type { IndicatorDrawing, IndicatorOverlay } from '../../types.js';
+import type { SrChannelSettings } from './settings.js';
 
 const WIDTH_WINDOW = 300;
 const CHANNEL_LIMIT = 10;
