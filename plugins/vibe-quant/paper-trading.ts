@@ -2,6 +2,13 @@ import { isIndexSymbol } from './signal-types.js';
 import type { Engine, Instrument, InstrumentKind } from './shared.js';
 
 export type PaperKind = Exclude<InstrumentKind, 'continuous'>;
+export function paperFutureProduct(symbol: string) {
+  const match =
+    /^(?:KQ\.[im]@([A-Z]+\.[A-Za-z]+)|([A-Z]+\.[A-Za-z]+)\d{3,4})$/.exec(
+      symbol,
+    );
+  return (match?.[1] ?? match?.[2])?.toUpperCase();
+}
 export function paperTradable(
   item: Instrument,
 ): item is Instrument & { kind: PaperKind } {

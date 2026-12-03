@@ -14,6 +14,7 @@ import type { StateStore } from '../state-store.js';
 import type { MarketStore } from '../clickhouse.js';
 import { supports, symbolSchema } from '../symbols.js';
 import { paperMarks } from './marks.js';
+import { paperInstruments } from './instruments.js';
 
 const groups = 'plugin_vibe_quant_paper_groups';
 const fills = 'plugin_vibe_quant_paper_fills';
@@ -41,7 +42,7 @@ export function paperTradingRoutes(
   get: () => {
     config: { engine: Engine };
     state: Pick<StateStore, 'instrument'>;
-    store: Pick<MarketStore, 'quotes' | 'orderBooks'>;
+    store: Pick<MarketStore, 'quotes' | 'orderBooks' | 'rows' | 'table'>;
   },
 ) {
   const api = new Hono<PluginHttpEnv>();
@@ -49,6 +50,28 @@ export function paperTradingRoutes(
     if (error instanceof TradeError)
       return c.json({ code: error.message }, error.status);
     throw error;
+  });
+  api.get('/instruments', async (c) => {
+    const parsed = z
+      .object({
+        product: z
+          .string()
+          .max(40)
+          .regex(/^[A-Z]+\.[A-Z]+$/)
+          .optional(),
+        q: z.string().trim().max(100).default(''),
+        cursor: z
+          .string()
+          .regex(/^[012]:[A-Za-z0-9_.-]{1,100}$/)
+          .optional(),
+      })
+      .safeParse(c.req.query());
+    if (!parsed.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    const { config, store } = get();
+    const { product, q, cursor } = parsed.data;
+    return c.json(
+      await paperInstruments(store, config.engine, product ?? '', q, cursor),
+    );
   });
   api.get('/groups', async (c) => {
     const owner = c.get('userId');

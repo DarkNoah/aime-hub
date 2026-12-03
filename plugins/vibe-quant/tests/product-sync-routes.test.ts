@@ -15,6 +15,7 @@ import {
   readOptionPreview,
 } from '../server/product-sync/option-preview.js';
 import { watchlistRoutes } from '../server/watchlist-routes.js';
+import { paperInstruments } from '../server/paper-trading/instruments.js';
 
 test('a saved selection uses the authenticated account, and rejects wildcards and non-Tq engines', async () => {
   const config = { engine: 'tqsdk', clickhouseReadOnly: true } as const;
@@ -428,6 +429,71 @@ test(
           call: commodity.symbol,
           put: null,
         });
+      },
+    );
+    await t.test(
+      'paper trading lists active futures and related options before global search results',
+      async () => {
+        const equity: Instrument = {
+          ...live,
+          kind: 'stock',
+          symbol: 'SSE.600000',
+          name: '浦发银行',
+          assetClass: 'stock',
+        };
+        const future: Instrument = {
+          ...live,
+          kind: 'future',
+          symbol: 'CFFEX.IM2703',
+          underlying: '',
+        };
+        await state.saveCatalog('tqsdk', [
+          equity,
+          future,
+          { ...future, symbol: 'CFFEX.IM2706' },
+          { ...future, symbol: 'CFFEX.IF2703' },
+          { ...future, symbol: 'DCE.i2701' },
+          { ...future, symbol: 'DCE.j2701' },
+          { ...future, kind: 'continuous', symbol: 'KQ.m@CFFEX.IM' },
+        ]);
+        const first = await paperInstruments(store, 'tqsdk', 'CFFEX.IM', '');
+        assert.deepEqual(
+          first.items.slice(0, 2).map((i) => i.symbol),
+          ['CFFEX.IM2703', 'CFFEX.IM2706'],
+        );
+        assert.ok(first.nextCursor);
+        const last = await paperInstruments(
+          store,
+          'tqsdk',
+          'CFFEX.IM',
+          '',
+          first.nextCursor,
+        );
+        assert.equal(last.nextCursor, null);
+        const symbols = [...first.items, ...last.items].map((i) => i.symbol);
+        assert.equal(new Set(symbols).size, symbols.length);
+        assert.ok(
+          symbols.includes(live.symbol) && !symbols.includes(saved.symbol),
+        );
+        assert.ok(
+          symbols.slice(2).every((symbol) => symbol.startsWith('CFFEX.MO')),
+        );
+        assert.deepEqual(
+          (await paperInstruments(store, 'tqsdk', 'DCE.I', '')).items.map(
+            (i) => i.symbol,
+          ),
+          ['DCE.i2701'],
+        );
+        assert.deepEqual(
+          (await paperInstruments(store, 'tqsdk', 'SHFE.AU', '')).items.map(
+            (i) => i.symbol,
+          ),
+          ['SHFE.au2612C700'],
+        );
+        assert.deepEqual(
+          (await paperInstruments(store, 'tqsdk', 'CFFEX.IM', '浦发')).items,
+          [equity],
+        );
       },
     );
   },

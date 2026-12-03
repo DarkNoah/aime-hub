@@ -1021,6 +1021,21 @@ test(
         return route.fulfill({ json: paperGroups });
       const endpoint = url.pathname.replace('/api/plugins/vibe-quant/', '');
       const symbol = url.searchParams.get('symbol');
+      if (endpoint === 'paper-trading/instruments') {
+        assert.equal(url.searchParams.get('product'), 'CFFEX.IM');
+        const query = url.searchParams.get('q');
+        const stocks = [
+          { symbol: 'SSE.600000', name: '浦发银行', kind: 'stock' },
+        ];
+        const items = query
+          ? [...catalog, ...stocks].filter(
+              (item) =>
+                !item.expired &&
+                (item.symbol.includes(query) || item.name.includes(query)),
+            )
+          : catalog.filter((item) => !item.expired);
+        return route.fulfill({ json: { items, nextCursor: null } });
+      }
       if (endpoint === 'watchlist' && request.method() === 'POST') {
         const added = request.postDataJSON().symbol;
         favoriteWrites.push(['add', added]);
@@ -1186,7 +1201,7 @@ test(
       );
     }
 
-    await page.goto(marketUrl);
+    await page.goto(marketUrl, { timeout: 45000 });
     const watchlist = page.getByRole('complementary', { name: '我的自选' });
     await watchlist.getByRole('button', { name: '自动同步品种' }).click();
     const productSearch = page.getByRole('textbox', { name: '搜索品种' });
@@ -1220,6 +1235,26 @@ test(
       .getByLabel('行情概览', { exact: true })
       .getByText('7,329.40', { exact: true })
       .waitFor();
+
+    await page.getByRole('button', { name: '模拟交易', exact: true }).click();
+    const ticket = page.getByRole('region', { name: '模拟下单' });
+    const picker = page.getByRole('dialog', { name: '选择交易标的' });
+    const choose = ticket.getByRole('button', { name: '选择标的' });
+    await ticket.getByRole('spinbutton').fill('3');
+    await choose.click();
+    await picker.getByRole('button', { name: new RegExp(limited) }).waitFor();
+    assert.equal(await picker.getByRole('textbox').inputValue(), '');
+    await picker.getByRole('textbox').press('Escape');
+    assert.equal(await ticket.getByRole('spinbutton').inputValue(), '3');
+    await choose.click();
+    await picker.getByRole('textbox').fill('浦发');
+    await picker.getByRole('button', { name: /SSE\.600000/ }).waitFor();
+    await picker.getByRole('textbox').fill('');
+    await picker.getByRole('button', { name: new RegExp(limited) }).click();
+    await picker.waitFor({ state: 'hidden' });
+    await ticket.getByText(limited, { exact: true }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('symbol'), live);
+    await ticket.getByRole('button', { name: '收起下单' }).click();
 
     await (await result(historical)).link.click();
     await verifySelection(historical, '历史行情');

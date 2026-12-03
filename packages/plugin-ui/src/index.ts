@@ -24,6 +24,7 @@ export { CodeEditor } from '../../../apps/web/src/components/code-editor';
 export { JsonObjectEditor } from '../../../apps/web/src/components/json-object-editor';
 export {
   Dialog,
+  DialogTrigger,
   DialogContent,
   DialogHeader,
   DialogTitle,

@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import type { Engine } from '../../shared';
 import {
   executionPrice,
+  paperFutureProduct,
   type PaperMark,
   paperTradable,
   shanghaiDay,
@@ -13,7 +14,7 @@ import {
   type PaperPosition,
   type PaperSide,
 } from '../../paper-trading';
-import { InstrumentInput } from '../components/instrument-input';
+import { PaperInstrumentPicker } from './instrument-picker';
 import { dateTime } from '../strategies/format';
 import { useMarketView } from '../use-market-view';
 import { priceText, unit } from './records';
@@ -66,7 +67,6 @@ export function OrderTicket({
   onReload: () => void;
 }) {
   const { symbol, entryId: closeId } = target;
-  const [search, setSearch] = useState('');
   const [openingSide, setSide] = useState<PaperSide>('long');
   const side = closing?.entry.side ?? openingSide;
   const [quantity, setQuantity] = useState<string>();
@@ -169,24 +169,30 @@ export function OrderTicket({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium">{closing ? '持仓离场' : '模拟下单'}</h3>
         <div className="flex min-w-0 flex-wrap gap-1">
-          {marketSymbol && (symbol !== marketSymbol || closing) && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => onChange({ symbol: marketSymbol })}
-            >
-              返回 {marketSymbol}
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
+          {marketSymbol &&
+            !marketSymbol.startsWith('KQ.') &&
+            (symbol !== marketSymbol || closing) && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => onChange({ symbol: marketSymbol })}
+              >
+                返回 {marketSymbol}
+              </Button>
+            )}
+          <PaperInstrumentPicker
+            pluginId={pluginId}
+            product={
+              paperFutureProduct(symbol) ??
+              (!symbol || item?.kind === 'option'
+                ? paperFutureProduct(marketSymbol)
+                : undefined)
+            }
+            symbol={symbol}
             disabled={busy}
-            onClick={() => onChange({ symbol: '' })}
-          >
-            选择标的
-          </Button>
+            onSelect={(next) => onChange({ symbol: next })}
+          />
           <Button
             size="sm"
             variant="ghost"
@@ -197,16 +203,7 @@ export function OrderTicket({
           </Button>
         </div>
       </div>
-      {!symbol ? (
-        <InstrumentInput
-          pluginId={pluginId}
-          value={search}
-          trading
-          label="搜索股票或合约"
-          onChange={setSearch}
-          onSelect={(i) => onChange({ symbol: i.symbol })}
-        />
-      ) : (
+      {symbol && (
         <>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>

@@ -743,7 +743,7 @@ export function MarketPage({
         pluginId={pluginId}
         engine={status?.engine}
         ticket={paperTicket}
-        marketSymbol={marketSymbol}
+        marketSymbol={marketSymbol || selected}
         onTicketChange={setPaperTicket}
         busy={paperBusy}
         onBusy={setPaperBusy}

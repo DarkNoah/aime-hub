@@ -1,7 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { pluginRequest } from '@app/plugin-sdk/web';
 import { AutocompleteInput, Label } from '@app/plugin-ui';
-import { paperTradable } from '../../paper-trading';
 import type { Instrument } from '../../shared';
 import { errorText } from '../strategies/format';
 
@@ -9,7 +8,6 @@ export function InstrumentInput({
   pluginId,
   value,
   futuresOnly = false,
-  trading = false,
   includeContinuous = false,
   label = '信号标的',
   onChange,
@@ -18,7 +16,6 @@ export function InstrumentInput({
   pluginId: string;
   value: string;
   futuresOnly?: boolean;
-  trading?: boolean;
   includeContinuous?: boolean;
   label?: string;
   onChange: (value: string) => void;
@@ -32,7 +29,6 @@ export function InstrumentInput({
     query,
     futuresOnly,
     includeContinuous,
-    trading,
   ]);
   const [result, setResult] = useState<{
     key: string;
@@ -58,14 +54,12 @@ export function InstrumentInput({
           key: searchKey,
           items: rows
             .filter((item) =>
-              trading
-                ? paperTradable(item)
-                : futuresOnly
-                  ? item.kind === 'future' ||
-                    (includeContinuous &&
-                      item.kind === 'continuous' &&
-                      item.symbol.startsWith('KQ.m@'))
-                  : item.kind !== 'option',
+              futuresOnly
+                ? item.kind === 'future' ||
+                  (includeContinuous &&
+                    item.kind === 'continuous' &&
+                    item.symbol.startsWith('KQ.m@'))
+                : item.kind !== 'option',
             )
             .slice(0, 12),
         });
@@ -79,15 +73,7 @@ export function InstrumentInput({
       clearTimeout(timer);
       abort.abort();
     };
-  }, [
-    pluginId,
-    query,
-    futuresOnly,
-    includeContinuous,
-    searchKey,
-    open,
-    trading,
-  ]);
+  }, [pluginId, query, futuresOnly, includeContinuous, searchKey, open]);
 
   const status = !query
     ? '输入标的代码或名称，自动搜索匹配标的'
@@ -98,9 +84,7 @@ export function InstrumentInput({
       : current.error
         ? `搜索失败：${current.error}。可继续输入完整标的代码。`
         : !matches.length
-          ? trading
-            ? '未找到可交易标的'
-            : '未找到匹配标的，可直接输入完整代码'
+          ? '未找到匹配标的，可直接输入完整代码'
           : undefined;
 
   return (
@@ -124,13 +108,11 @@ export function InstrumentInput({
           if (item) onSelect(item);
         }}
         placeholder={
-          trading
-            ? '搜索股票、期货或期权，如 600000、IM、MO'
-            : futuresOnly && !includeContinuous
-              ? '输入实际合约代码或名称，如 IM2611、螺纹钢'
-              : futuresOnly
-                ? '输入期货或主连代码、名称，如 IM、螺纹钢'
-                : '输入代码或名称，如 IM、螺纹钢、600000'
+          futuresOnly && !includeContinuous
+            ? '输入实际合约代码或名称，如 IM2611、螺纹钢'
+            : futuresOnly
+              ? '输入期货或主连代码、名称，如 IM、螺纹钢'
+              : '输入代码或名称，如 IM、螺纹钢、600000'
         }
         status={status}
       />

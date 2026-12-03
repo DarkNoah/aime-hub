@@ -6,6 +6,7 @@ import { DataSource } from 'typeorm';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
 import {
   executionPrice,
+  paperFutureProduct,
   paperLedger,
   paperPnl,
   type PaperFill,
@@ -19,6 +20,14 @@ const future = 'CFFEX.IM2612',
   option = 'CFFEX.MO2612-P-7000',
   stock = 'SSE.600000';
 const now = Date.parse('2026-12-03T10:00:00+08:00') / 1000;
+test('paper picker resolves the same exchange product from continuous and dated futures', () => {
+  assert.equal(paperFutureProduct('KQ.m@CFFEX.IM'), 'CFFEX.IM');
+  assert.equal(paperFutureProduct(future), 'CFFEX.IM');
+  assert.equal(paperFutureProduct('CZCE.SR701'), 'CZCE.SR');
+  assert.equal(paperFutureProduct('KQ.i@SHFE.rb'), 'SHFE.RB');
+  assert.equal(paperFutureProduct(stock), undefined);
+  assert.equal(paperFutureProduct(option), undefined);
+});
 function quote(symbol: string, last: number, time: number): Quote {
   return {
     symbol,
@@ -165,6 +174,10 @@ test(
           },
         },
         store: {
+          table: (name) => name,
+          async rows() {
+            return [];
+          },
           async quotes(_engine, symbols) {
             return symbols.map((s) =>
               quote(s, prices.get(s) ?? 1, Date.now() / 1000 - age),

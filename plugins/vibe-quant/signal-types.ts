@@ -69,8 +69,9 @@ export function monitorExecutionModel(
         : 'actual_contract')
   );
 }
+export const indexSymbolPattern = /^(SSE\.000|SZSE\.399)/;
 export function isIndexSymbol(symbol: string) {
-  return /^(SSE\.000|SZSE\.399)/.test(symbol);
+  return indexSymbolPattern.test(symbol);
 }
 export type MonitorFillSettings = Pick<
   BacktestInput,
