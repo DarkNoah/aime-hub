@@ -39,6 +39,7 @@ export function ReplayControls({
   defaultTime,
   disabled,
   navigation,
+  leadingAction,
   historical,
   linkedStrategies = false,
 }: {
@@ -50,6 +51,7 @@ export function ReplayControls({
   defaultTime?: number;
   disabled: boolean;
   navigation: ReactNode;
+  leadingAction?: ReactNode;
   historical: boolean;
   linkedStrategies?: boolean;
 }) {
@@ -75,6 +77,7 @@ export function ReplayControls({
     <div className="shrink-0 border-t px-3 py-2" aria-label="K 线回放控制">
       {!expanded ? (
         <div className="flex flex-wrap items-center gap-2">
+          {leadingAction}
           <Button
             size="sm"
             variant="outline"
@@ -96,6 +99,7 @@ export function ReplayControls({
       ) : (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
+            {leadingAction}
             <Button
               size="sm"
               variant={picking ? 'secondary' : 'outline'}

@@ -69,6 +69,7 @@ interface MarketChartPanelProps {
   riskLevels?: readonly RiskLevelRecord[];
   strategyHints?: readonly MarketStrategyHint[];
   hiddenStrategyIds?: ReadonlySet<string>;
+  replayLeadingAction?: ReactNode;
   toolbarActions?: ReactNode | ((replay?: StrategyReplayView) => ReactNode);
   volumeProfileSource?: VolumeProfileSource;
   basisSource?: BasisSource;
@@ -90,6 +91,7 @@ function ChartWorkspace({
   strategyHints,
   hiddenStrategyIds,
   toolbarActions,
+  replayLeadingAction,
   volumeProfileSource,
   basisSource,
   latestLabel = '最新行情',
@@ -253,8 +255,12 @@ function ChartWorkspace({
           </div>
         )}
       </div>
+      {intraday && replayLeadingAction && (
+        <div className="shrink-0 border-t px-3 py-2">{replayLeadingAction}</div>
+      )}
       {!intraday && (
         <ReplayControls
+          leadingAction={replayLeadingAction}
           replay={replay}
           duration={duration}
           picking={picking}

@@ -25,6 +25,10 @@ const [
   import(pathToFileURL(serverRequire.resolve('playwright-core')).href),
 ]);
 const start = Date.parse('2026-10-29T09:30:00+08:00') / 1000;
+const paperGroups = {
+  owner: 'market-reader',
+  groups: [{ id: 'paper-group', name: '模拟分组' }],
+};
 const watchlist = ['CFFEX.IM2611', 'SSE.000852'].map((symbol, index) => ({
   symbol,
   name: index ? '中证1000' : '中证1000期货',
@@ -269,6 +273,8 @@ test(
       positionsGate = null;
     await page.route('**/api/plugins/vibe-quant/**', async (route) => {
       const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/paper-trading/groups'))
+        return route.fulfill({ json: paperGroups });
       if (url.pathname.endsWith('/monitors/positions')) {
         queries.push(url.search);
         if (failed)
@@ -708,8 +714,25 @@ test(
     await sidebar.getByRole('tab', { name: '行情盘口', exact: true }).click();
     await sidebar.getByRole('region', { name: '买卖盘口' }).waitFor();
     await sidebar.getByRole('tab', { name: '持仓记录', exact: true }).click();
+    const records = page.getByRole('region', { name: '模拟交易记录' });
+    await records
+      .getByRole('tab', { name: '成交记录 · 0', selected: true })
+      .waitFor();
     for (const width of [1280, 1024, 390]) {
       await page.setViewportSize({ width, height: 900 });
+      const [tradeButton, replayButton, panel] = await Promise.all([
+        page
+          .getByRole('button', { name: '模拟交易', exact: true })
+          .boundingBox(),
+        page
+          .getByRole('button', { name: 'K 线回放', exact: true })
+          .boundingBox(),
+        records.boundingBox(),
+      ]);
+      assert(tradeButton && replayButton && panel);
+      assert(tradeButton.x + tradeButton.width <= replayButton.x + 1);
+      assert(Math.abs(tradeButton.y - replayButton.y) < 2);
+      assert(panel.y >= replayButton.y + replayButton.height);
       assert(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth + 1,
@@ -994,6 +1017,8 @@ test(
     await page.route('**/api/plugins/vibe-quant/**', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
+      if (url.pathname.endsWith('/paper-trading/groups'))
+        return route.fulfill({ json: paperGroups });
       const endpoint = url.pathname.replace('/api/plugins/vibe-quant/', '');
       const symbol = url.searchParams.get('symbol');
       if (endpoint === 'watchlist' && request.method() === 'POST') {
@@ -1343,6 +1368,8 @@ test(
     }));
     await page.route('**/api/plugins/vibe-quant/**', async (route) => {
       const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/paper-trading/groups'))
+        return route.fulfill({ json: paperGroups });
       const symbol = url.searchParams.get('symbol');
       let json = [];
       if (url.pathname.endsWith('/watchlist')) json = instruments;

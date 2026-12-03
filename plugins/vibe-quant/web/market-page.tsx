@@ -33,7 +33,8 @@ import {
 import { MarketChartPanel } from './components/market-chart-panel';
 import { basisProduct, defaultBasisReferences } from '../rolling-basis';
 import { ProductSyncPicker } from './components/product-sync-picker';
-import { PaperTradingDialog } from './paper-trading/dialog';
+import { PaperTradingSection } from './paper-trading/section';
+import type { PaperOrderTarget } from './paper-trading/order-ticket';
 import { MarketOptionPreview } from './components/market-option-preview';
 import { useMarketSearch } from './use-market-search';
 import { useMarketView } from './use-market-view';
@@ -92,10 +93,8 @@ export function MarketPage({
 }: PluginPageProps) {
   const strategyVisibility = useStrategyVisibility();
   const [parameterMonitor, setParameterMonitor] = useState<NamedMonitor>();
-  const [paperTicket, setPaperTicket] = useState<{
-    initialSymbol: string;
-    marketSymbol: string;
-  } | null>(null);
+  const [paperTicket, setPaperTicket] = useState<PaperOrderTarget | null>(null);
+  const [paperBusy, setPaperBusy] = useState(false);
   const [positionsRevision, setPositionsRevision] = useState(0);
   const [browserSearch, setBrowserSearch] = useState(
     () => window.location.search,
@@ -362,11 +361,24 @@ export function MarketPage({
     item?.kind === 'continuous'
       ? currentQuote?.underlying || item.underlying
       : selected;
-  function openPaperTrading(symbol?: string) {
-    const marketSymbol =
-      item?.kind === 'continuous' ? optionSource || '' : selected;
-    setPaperTicket({ initialSymbol: symbol ?? marketSymbol, marketSymbol });
+  const marketSymbol =
+    item?.kind === 'continuous' ? optionSource || '' : selected;
+  function openPaperTrading(symbol = marketSymbol) {
+    if (!paperBusy) setPaperTicket({ symbol });
   }
+  const tradeButton = (
+    <Button
+      size="sm"
+      variant={paperTicket ? 'secondary' : 'outline'}
+      aria-expanded={!!paperTicket}
+      aria-controls="market-paper-trading"
+      disabled={paperBusy}
+      onClick={() => (paperTicket ? setPaperTicket(null) : openPaperTrading())}
+    >
+      <WalletCards className="size-4" />
+      模拟交易
+    </Button>
+  );
   let viewLabel = '实时行情';
   if (chartTarget?.time !== undefined) viewLabel = '交易定位';
   else if (lookup?.error || (viewSymbol && !view) || reconnecting)
@@ -375,18 +387,7 @@ export function MarketPage({
   else if (view?.mode === 'history' || item?.expired || item?.historyOnly)
     viewLabel = '历史行情';
   return (
-    <div
-      className="flex flex-col gap-4 xl:h-[calc(100dvh-8.5rem)] xl:min-h-[32rem]"
-      data-page-width="full"
-    >
-      {paperTicket && (
-        <PaperTradingDialog
-          pluginId={pluginId}
-          engine={status?.engine}
-          {...paperTicket}
-          onClose={() => setPaperTicket(null)}
-        />
-      )}
+    <div className="flex min-w-0 flex-col gap-4" data-page-width="full">
       {listError && (
         <div
           role="alert"
@@ -402,7 +403,7 @@ export function MarketPage({
           </Button>
         </div>
       )}
-      <div className="grid min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border bg-card lg:grid-cols-[240px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_340px] xl:grid-rows-[minmax(0,1fr)] 2xl:grid-cols-[260px_minmax(0,1fr)_360px]">
+      <div className="grid min-h-0 min-w-0 overflow-hidden rounded-xl border bg-card lg:grid-cols-[240px_minmax(0,1fr)] xl:h-[max(32rem,calc(100dvh-22rem))] xl:grid-cols-[220px_minmax(0,1fr)_340px] xl:grid-rows-[minmax(0,1fr)] 2xl:grid-cols-[260px_minmax(0,1fr)_360px]">
         <aside
           aria-labelledby="market-watchlist-title"
           className="flex min-h-0 min-w-0 flex-col border-b lg:border-r lg:border-b-0"
@@ -427,14 +428,6 @@ export function MarketPage({
               我的自选
               <Badge variant="secondary">{list.length}</Badge>
             </h2>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => openPaperTrading()}
-            >
-              <WalletCards className="size-4" />
-              模拟交易
-            </Button>
           </div>
           {status?.engine === 'tqsdk' && (
             <div className="shrink-0 px-4 pb-2">
@@ -601,6 +594,7 @@ export function MarketPage({
                   )}
               </div>
               <MarketChartPanel
+                replayLeadingAction={tradeButton}
                 chartClassName="min-h-[440px] lg:min-h-[560px] xl:min-h-0"
                 toolbarActions={(replay) => (
                   <StrategyHints
@@ -695,6 +689,7 @@ export function MarketPage({
                   <Search className="mr-2 size-4" />
                   搜索行情
                 </Button>
+                <div className="mt-2">{tradeButton}</div>
               </div>
             </div>
           )}
@@ -744,6 +739,15 @@ export function MarketPage({
           }
         />
       </div>
+      <PaperTradingSection
+        pluginId={pluginId}
+        engine={status?.engine}
+        ticket={paperTicket}
+        marketSymbol={marketSymbol}
+        onTicketChange={setPaperTicket}
+        busy={paperBusy}
+        onBusy={setPaperBusy}
+      />
       {parameterMonitor && (
         <MonitorParametersDialog
           key={parameterMonitor.id}
