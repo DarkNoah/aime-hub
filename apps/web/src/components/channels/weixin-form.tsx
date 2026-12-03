@@ -123,9 +123,7 @@ export function WeixinForm({
           onChange={setTarget}
           disabled={pending}
         />
-        {target.type === 'room' && (
-          <AdditionalPromptField value={prompt} onChange={setPrompt} />
-        )}
+        <AdditionalPromptField value={prompt} onChange={setPrompt} />
         <div className="flex justify-end gap-2">
           {saved && (
             <Button

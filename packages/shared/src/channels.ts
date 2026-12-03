@@ -35,6 +35,12 @@ export type ChannelConnection<
 
 export type ChannelMessage = { id: string; text: string; senderId: string };
 
+export const webhookPathPrefix = '/api/channels/webhook/';
+export const webhookEndpointIdSchema = z
+  .string()
+  .max(128)
+  .regex(/^[A-Za-z0-9_-]+$/);
+
 export const webhookSettingsSchema = channelSettingsSchema.extend({
   name: z.string().trim().max(80).optional(),
   secret: z

@@ -6,6 +6,8 @@ import { randomUUID } from '@aime/shared/uuid';
 import {
   defaultChannelTarget,
   sameChannelTarget,
+  webhookEndpointIdSchema,
+  webhookPathPrefix,
   webhookSettingsSchema,
   type ChannelTarget,
   type WebhookConnection,
@@ -14,23 +16,37 @@ import { ChannelTargetField } from '@/components/channels/target-field';
 import { PasswordInput } from '@/components/password-input';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '@/components/ui/input-group';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { useAuthSession } from '@/features/auth/session-context';
 import { api, apiErrorCode } from '@/lib/rpc';
 import { AdditionalPromptField } from './additional-prompt-field';
 import type { ChannelFormProps } from './channel-card';
 
 export function WebhookForm({
   scope,
+  connections,
   saved,
   onSave,
   onRemove,
   pending,
   setPending,
-}: ChannelFormProps<WebhookConnection>) {
+}: ChannelFormProps<WebhookConnection> & { connections: WebhookConnection[] }) {
   const { t } = useTranslation();
+  const { data: session } = useAuthSession();
   const id = useId();
   const [requestId] = useState(randomUUID);
+  const [endpointId, setEndpointId] = useState(() => {
+    if (scope.projectId) return `project-${scope.projectId}`;
+    if (!scope.pluginId && session) return `user-${session.user.id}`;
+    return requestId;
+  });
+  const [conflictingId, setConflictingId] = useState<string>();
   const [name, setName] = useState(saved?.name ?? '');
   const [enabled, setEnabled] = useState(saved?.enabled ?? true);
   const [target, setTarget] = useState<ChannelTarget>(
@@ -46,7 +62,18 @@ export function WebhookForm({
   );
   const [savedSecret, setSavedSecret] = useState('');
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const url = saved ? window.location.origin + saved.webhookPath : '';
+  const path = webhookPathPrefix + endpointId;
+  const url = window.location.origin + (saved?.webhookPath ?? path);
+  let idError: string | undefined;
+  if (!saved) {
+    if (!webhookEndpointIdSchema.safeParse(endpointId).success)
+      idError = t('channels.webhookInvalidId');
+    else if (
+      endpointId === conflictingId ||
+      connections.some((item) => item.webhookPath === path)
+    )
+      idError = t('channels.webhookIdTaken');
+  }
   const newSecret =
     secret.trim() && secret.trim() !== savedSecret ? secret.trim() : undefined;
   const dirty =
@@ -58,7 +85,7 @@ export function WebhookForm({
     !sameChannelTarget(target, saved.target);
 
   async function update(remove: boolean) {
-    if (pending) return;
+    if (pending || (!remove && idError)) return;
     setPending(true);
     try {
       if (remove) {
@@ -88,6 +115,7 @@ export function WebhookForm({
         : await api.channels.createWebhook({
             scope,
             requestId,
+            endpointId,
             data: data.data,
           });
       if (newSecret) {
@@ -101,6 +129,11 @@ export function WebhookForm({
       setConfirmRemove(false);
       toast.success(t('channels.saved'));
     } catch (error) {
+      if (!saved && apiErrorCode(error) === 'CONFLICT') {
+        setConflictingId(endpointId);
+        toast.error(t('channels.webhookIdTaken'));
+        return;
+      }
       toast.error(
         t(
           apiErrorCode(error) === 'FORBIDDEN'
@@ -167,14 +200,43 @@ export function WebhookForm({
         <div className="space-y-1.5">
           <Label htmlFor={id + '-url'}>Webhook URL</Label>
           <div className="flex items-center gap-2">
-            <Input
-              id={id + '-url'}
-              readOnly
-              value={url}
-              placeholder={t('channels.webhookUrlAfterSave')}
-            />
-            {copyButton(url, t('channels.copyUrl'))}
+            {saved ? (
+              <Input id={id + '-url'} readOnly value={url} />
+            ) : (
+              <InputGroup className="h-auto min-w-0 flex-1 flex-wrap overflow-hidden">
+                <InputGroupAddon
+                  id={id + '-prefix'}
+                  className="min-h-9 max-w-full justify-start bg-muted px-2 font-mono text-xs break-all select-text"
+                >
+                  {window.location.origin + webhookPathPrefix}
+                </InputGroupAddon>
+                <InputGroupInput
+                  id={id + '-url'}
+                  className="min-w-[min(100%,9rem)] font-mono"
+                  aria-label={t('channels.webhookEndpointId')}
+                  aria-describedby={
+                    id + '-prefix' + (idError ? ' ' + id + '-url-error' : '')
+                  }
+                  aria-invalid={!!idError}
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  spellCheck={false}
+                  required
+                  value={endpointId}
+                  onChange={(event) => {
+                    setEndpointId(event.target.value);
+                    setConflictingId(undefined);
+                  }}
+                />
+              </InputGroup>
+            )}
+            {copyButton(idError ? '' : url, t('channels.copyUrl'))}
           </div>
+          {idError && (
+            <p id={id + '-url-error'} className="text-xs text-destructive">
+              {idError}
+            </p>
+          )}
         </div>
         <div className="space-y-1.5">
           <Label htmlFor={id + '-secret'}>{t('channels.webhookSecret')}</Label>
@@ -200,9 +262,7 @@ export function WebhookForm({
           onChange={setTarget}
           disabled={pending}
         />
-        {target.type === 'room' && (
-          <AdditionalPromptField value={prompt} onChange={setPrompt} />
-        )}
+        <AdditionalPromptField value={prompt} onChange={setPrompt} />
         <div className="flex justify-end gap-2">
           {saved && (
             <Button
@@ -216,7 +276,7 @@ export function WebhookForm({
               {t(confirmRemove ? 'channels.confirmRemove' : 'channels.remove')}
             </Button>
           )}
-          <Button type="submit" disabled={pending || !dirty}>
+          <Button type="submit" disabled={pending || !dirty || !!idError}>
             {t('users.save')}
           </Button>
         </div>

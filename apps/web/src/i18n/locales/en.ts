@@ -5,9 +5,9 @@ export const en = {
   'channels.noWebhooks': 'No webhooks yet',
   'channels.webhookName': 'Connection name (optional)',
   'channels.webhookNamePlaceholder': 'e.g. GitHub build notifications',
-  'channels.additionalPrompt': 'Additional bot instructions (optional)',
+  'channels.additionalPrompt': 'Additional instructions (optional)',
   'channels.additionalPromptHint':
-    'Sent privately to the room bot with each channel delivery. The bot can share a summary when the room needs an update.',
+    'These instructions appear before the body of each message from this channel.',
   'channels.webhookDescription':
     'Send JSON events from external services to an agent thread.',
   'channels.webhookHint':
@@ -18,7 +18,11 @@ export const en = {
     'Copy the secret before closing. To rotate it, enter a new value and save.',
   'channels.webhookInvalidSecret':
     'Use 16–256 printable ASCII characters without spaces for the secret.',
-  'channels.webhookUrlAfterSave': 'Generated when you save',
+  'channels.webhookEndpointId': 'Webhook ID',
+  'channels.webhookInvalidId':
+    'Use 1–128 letters (A–Z, a–z), numbers, hyphens or underscores for the Webhook ID.',
+  'channels.webhookIdTaken':
+    'This Webhook ID is already in use. Choose another ID.',
   'channels.copyUrl': 'Copy Webhook URL',
   'channels.tokenError':
     'Could not verify this bot token. Check the token and server connectivity to Telegram.',

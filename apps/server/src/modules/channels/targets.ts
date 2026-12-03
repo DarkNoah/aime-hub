@@ -227,11 +227,19 @@ export class ChannelTargets {
       accepted?.inputId ??
       (await acceptChannelMessage(db, id, row.external_bot_id, message.id));
     if (!inputId) return 'duplicate';
-    const messageText = async (target: NativeChannelTarget) => {
+    const messageParts = async (target: NativeChannelTarget) => {
       const body = accepted
         ? await accepted.formatBody(target, actor)
         : message.text;
-      return `[${displayName} · ${source.webhook?.kind ?? message.senderId}]\n${body}`;
+      const parts = [
+        {
+          type: 'text' as const,
+          text: `[${displayName} · ${source.webhook?.kind ?? message.senderId}]\n${body}`,
+        },
+      ];
+      if (row.additional_prompt)
+        parts.unshift({ type: 'text', text: row.additional_prompt });
+      return parts;
     };
     if (row.target === 'room') {
       const room = await this.rooms.openDefault(
@@ -249,20 +257,7 @@ export class ChannelTargets {
           id: inputId,
           isImmediate: true,
           createdBy: actor,
-          parts: [
-            ...(row.additional_prompt
-              ? [
-                  {
-                    type: 'text' as const,
-                    text: '[渠道附加提示词]\n' + row.additional_prompt,
-                  },
-                ]
-              : []),
-            {
-              type: 'text',
-              text: await messageText({ type: 'room', id: bot.threadId }),
-            },
-          ],
+          parts: await messageParts({ type: 'room', id: bot.threadId }),
         },
         source.webhook,
       );
@@ -309,12 +304,7 @@ export class ChannelTargets {
         model: thread.model,
         agentId: thread.agentId,
         reasoningEffort: thread.reasoningEffort,
-        parts: [
-          {
-            type: 'text',
-            text: await messageText({ type: 'thread', id: thread.id }),
-          },
-        ],
+        parts: await messageParts({ type: 'thread', id: thread.id }),
         isImmediate: false,
         createdBy: actor,
       },

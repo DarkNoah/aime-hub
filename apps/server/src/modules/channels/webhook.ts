@@ -1,10 +1,11 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { ORPCError } from '@orpc/server';
 import type { DataSource } from 'typeorm';
-import type {
-  ChannelScope,
-  WebhookConnection,
-  WebhookSettings,
+import {
+  webhookPathPrefix,
+  type ChannelScope,
+  type WebhookConnection,
+  type WebhookSettings,
 } from '@aime/shared/channels';
 import type { SecretBox } from '../../lib/secret-box.js';
 import {
@@ -15,6 +16,7 @@ import {
 
 type PublicRow = StoredTarget & {
   id: string;
+  external_bot_id: string;
   enabled: boolean;
   additional_prompt: string;
   display_name: string;
@@ -34,7 +36,7 @@ function view(row: PublicRow): WebhookConnection {
     enabled: row.enabled,
     target: readChannelTarget(row),
     additionalPrompt: row.additional_prompt,
-    webhookPath: `/api/channels/webhook/${row.id}`,
+    webhookPath: webhookPathPrefix + row.external_bot_id,
   };
 }
 
@@ -63,7 +65,7 @@ export class WebhookChannels {
   async list(actor: string, scope: ChannelScope) {
     const key = await this.targets.managedScopeKey(actor, scope);
     const rows: PublicRow[] = await this.db.query(
-      `SELECT id, enabled, target, thread_id, additional_prompt, display_name
+      `SELECT id, external_bot_id, enabled, target, thread_id, additional_prompt, display_name
        FROM channel_connections WHERE ${scopedWebhook} ORDER BY display_name, id`,
       [key],
     );
@@ -74,11 +76,13 @@ export class WebhookChannels {
     actor: string,
     scope: ChannelScope,
     data: WebhookSettings,
-    selection: { requestId: string } | { connectionId?: string } = {},
+    selection:
+      | { requestId: string; endpointId?: string }
+      | { connectionId?: string } = {},
   ) {
     const key = await this.targets.managedScopeKey(actor, scope);
-    const requestId =
-      'requestId' in selection ? selection.requestId : undefined;
+    const create = 'requestId' in selection ? selection : undefined;
+    const requestId = create?.requestId;
     const connectionId =
       'connectionId' in selection ? selection.connectionId : undefined;
     return this.db.transaction(async (db) => {
@@ -92,6 +96,7 @@ export class WebhookChannels {
       if (connectionId && !old) throw new ORPCError('NOT_FOUND');
       if (requestId && old) return view(old);
       const id = old?.id ?? randomUUID();
+      const endpointId = old?.external_bot_id ?? create?.endpointId ?? id;
       const connectionKey = old?.connection_key ?? requestId ?? '';
       const name =
         (data.name ?? old?.display_name) ||
@@ -109,13 +114,14 @@ export class WebhookChannels {
       const [row]: Row[] = await db.query(
         `INSERT INTO channel_connections (id,scope_key,provider,actor_id,external_bot_id,credential,sender_ids,enabled,target,thread_id,revision,additional_prompt,connection_key,display_name)
          VALUES ($1,$2,'webhook',$3,$4,$5,ARRAY['webhook'],$6,$7,$8,$9,$10,$11,$12)
-         ON CONFLICT(scope_key,provider,connection_key) DO UPDATE SET actor_id=EXCLUDED.actor_id,credential=EXCLUDED.credential,display_name=EXCLUDED.display_name,
-         enabled=EXCLUDED.enabled,target=EXCLUDED.target,thread_id=EXCLUDED.thread_id,revision=EXCLUDED.revision,additional_prompt=EXCLUDED.additional_prompt RETURNING *`,
+         ON CONFLICT(provider,external_bot_id) DO UPDATE SET actor_id=EXCLUDED.actor_id,credential=EXCLUDED.credential,display_name=EXCLUDED.display_name,
+         enabled=EXCLUDED.enabled,target=EXCLUDED.target,thread_id=EXCLUDED.thread_id,revision=EXCLUDED.revision,additional_prompt=EXCLUDED.additional_prompt
+         WHERE channel_connections.id=EXCLUDED.id RETURNING *`,
         [
           id,
           key,
           actor,
-          id,
+          endpointId,
           credential,
           data.enabled,
           data.target.type,
@@ -126,6 +132,7 @@ export class WebhookChannels {
           name,
         ],
       );
+      if (!row) throw new ORPCError('CONFLICT');
       return view(row);
     });
   }
@@ -167,13 +174,13 @@ export class WebhookChannels {
     return { accepted: true as const, duplicate: result === 'duplicate' };
   }
 
-  async receive(id: string, request: Request) {
+  async receive(endpointId: string, request: Request) {
     const [row]: Row[] = await this.db.query(
-      "SELECT * FROM channel_connections WHERE id=$1 AND provider='webhook'",
-      [id],
+      "SELECT * FROM channel_connections WHERE external_bot_id=$1 AND provider='webhook'",
+      [endpointId],
     );
     if (!row) return new Response(null, { status: 404 });
-    const secret = this.secrets.open(row.credential, id);
+    const secret = this.secrets.open(row.credential, row.id);
     const bytes = Buffer.from(await request.arrayBuffer());
     const signature = request.headers.get('x-hub-signature-256');
     const authorized = signature

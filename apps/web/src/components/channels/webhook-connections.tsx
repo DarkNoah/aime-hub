@@ -80,6 +80,7 @@ export function WebhookConnections({ scope }: { scope: ChannelScope }) {
         <CardDescription>{t('channels.webhookHint')}</CardDescription>
         <WebhookForm
           scope={scope}
+          connections={connections ?? []}
           saved={editor === 'new' ? null : editor}
           pending={pending}
           setPending={setPending}

@@ -7,9 +7,9 @@ export const zhCN = {
   'channels.noWebhooks': '尚未创建 Webhook',
   'channels.webhookName': '连接名称（可选）',
   'channels.webhookNamePlaceholder': '例如 GitHub 构建通知',
-  'channels.additionalPrompt': 'Bot 附加提示词（可选）',
+  'channels.additionalPrompt': '附加提示词（可选）',
   'channels.additionalPromptHint':
-    '每次投递时随消息送入聊天室 Bot 的私有线程。Bot 可在成员需要知晓时另发摘要。',
+    '每条渠道消息都会带上这段提示词，显示在消息正文之前。',
   'channels.webhookDescription':
     '接收外部系统推送的 JSON 事件，交给指定线程的 Agent 处理。',
   'channels.webhookHint':
@@ -20,7 +20,10 @@ export const zhCN = {
     '请在关闭前复制密钥。需要更换时，输入新密钥并保存。',
   'channels.webhookInvalidSecret':
     '密钥需为 16 至 256 个可打印的 ASCII 字符，不含空格。',
-  'channels.webhookUrlAfterSave': '保存后自动生成',
+  'channels.webhookEndpointId': 'Webhook ID',
+  'channels.webhookInvalidId':
+    'Webhook ID 可使用 1 至 128 个英文字母、数字、连字符或下划线。',
+  'channels.webhookIdTaken': '这个 Webhook ID 已被占用，请换一个。',
   'channels.copyUrl': '复制 Webhook URL',
   'channels.tokenError':
     '无法验证 Telegram Bot token，请检查 token 及服务器到 Telegram 的网络连接。',

@@ -5,6 +5,7 @@ import {
   channelTargetSchema,
   telegramSettingsSchema,
   weixinSettingsSchema,
+  webhookEndpointIdSchema,
   webhookSettingsSchema,
   webhookConnectionSchema,
   type WebhookConnection,
@@ -32,9 +33,15 @@ export const channelsContract = {
     .route({
       summary: '创建 Webhook 连接',
       description:
-        '首次创建须传 data.secret。同一次创建重试时复用 requestId，返回已创建的连接。',
+        '首次创建须传 data.secret。可用 endpointId 指定接收地址末段，已占用时返回 409。同一次创建重试时复用 requestId，返回已创建的连接。',
     })
-    .input(scoped.extend({ requestId: z.uuid(), data: webhookSettingsSchema }))
+    .input(
+      scoped.extend({
+        requestId: z.uuid(),
+        endpointId: webhookEndpointIdSchema.optional(),
+        data: webhookSettingsSchema,
+      }),
+    )
     .output(webhookConnectionSchema),
   saveWebhook: localChannel
     .route({

@@ -396,7 +396,8 @@ test(
       accepted[0].threadId,
       room.agents.find((agent) => agent.id === room.botAgentId)?.threadId,
     );
-    assert.match(accepted[0].text, /Summarize privately\.[\s\S]+hello/);
+    const telegramText = 'Summarize privately.\n\n[Telegram · 123]\nhello';
+    assert.equal(accepted[0].text, telegramText);
     assert.equal(
       (await rooms.messages('alice', room.id, { limit: 20 })).messages.length,
       0,
@@ -450,6 +451,7 @@ test(
     assert.equal((await send(team.webhookPath, 4)).status, 503);
     assert.equal((await send(team.webhookPath, 4)).status, 200);
     assert.equal(accepted.at(-1)?.threadId, selected.id);
+    assert.equal(accepted.at(-1)?.text, telegramText);
     await memory.memory.deleteThread(selected.id);
     assert.equal((await send(team.webhookPath, 5)).status, 200);
     assert.notEqual(accepted.at(-1)?.threadId, selected.id);
@@ -526,9 +528,10 @@ test(
             (agent) => agent.id === projectRoom.botAgentId,
           )?.threadId,
         );
-        assert.match(
+        const payload = JSON.stringify(JSON.parse(raw));
+        assert.equal(
           accepted.at(-1)!.text,
-          /Private webhook instructions[\s\S]+build complete/,
+          settings.additionalPrompt + '\n\n[Webhook · push]\n' + payload,
         );
         assert.deepEqual(
           (await rooms.messages('alice', projectRoom.id, { limit: 20 }))
@@ -539,7 +542,7 @@ test(
         const edited = await service.webhooks.save('alice', scope, {
           ...settings,
           secret: replacement,
-          additionalPrompt: '',
+          additionalPrompt: 'Summarize the build.\nList failed steps.',
           target: { type: 'thread' },
         });
         assert.equal(edited.webhookPath, connection.webhookPath);
@@ -550,10 +553,20 @@ test(
         };
         assert.equal((await post(rotated)).status, 200);
         assert.equal((await (await post(rotated)).json()).duplicate, true);
+        const eventText = '[Webhook · event]\n' + payload;
         assert.equal(
-          accepted.at(-1)!.text.includes('Private webhook instructions'),
-          false,
+          accepted.at(-1)!.text,
+          edited.additionalPrompt + '\n\n' + eventText,
         );
+        await service.webhooks.save('alice', scope, {
+          ...edited,
+          additionalPrompt: '',
+        });
+        assert.equal(
+          (await post({ ...rotated, 'idempotency-key': 'custom-2' })).status,
+          200,
+        );
+        assert.equal(accepted.at(-1)!.text, eventText);
         await service.webhooks.save('alice', scope, {
           ...edited,
           enabled: false,
@@ -588,8 +601,17 @@ test(
           enabled: true,
           target: { type: 'thread' },
         };
-        const create = { scope: project, requestId: randomUUID(), data };
+        const create = {
+          scope: project,
+          requestId: randomUUID(),
+          endpointId: 'project-' + project.projectId,
+          data,
+        };
         const hook = await call('createWebhook', create);
+        assert.equal(
+          hook.webhookPath,
+          '/api/channels/webhook/' + create.endpointId,
+        );
         assert.deepEqual(await call('createWebhook', create), hook);
         assert.deepEqual(await call('listWebhooks', { scope: project }), [
           hook,
@@ -695,8 +717,16 @@ test(
           target: { type: 'thread' },
           secret: 'second-private-secret',
         };
-        const request = { requestId: randomUUID(), data };
-        const create = async (params: typeof request) => {
+        const request = {
+          requestId: randomUUID(),
+          endpointId: 'user-bob',
+          data,
+        };
+        const create = async (params: {
+          requestId: string;
+          endpointId?: string;
+          data: typeof data;
+        }) => {
           const res = await rpc('createWebhook', params);
           assert.equal(res.status, 200);
           return (await res.json()).json as WebhookConnection;
@@ -710,6 +740,22 @@ test(
           }),
         ]);
         assert.equal(second.id, replay.id);
+        assert.equal(second.webhookPath, '/api/channels/webhook/user-bob');
+        assert.equal(third.webhookPath, '/api/channels/webhook/' + third.id);
+        for (const endpointId of [request.endpointId, legacyWebhookId]) {
+          const collision = await rpc('createWebhook', {
+            ...request,
+            requestId: randomUUID(),
+            endpointId,
+          });
+          assert.equal(collision.status, 409);
+        }
+        const invalid = await rpc('createWebhook', {
+          ...request,
+          requestId: randomUUID(),
+          endpointId: 'two/segments',
+        });
+        assert.equal(invalid.status, 400);
         assert.notEqual(second.webhookPath, third.webhookPath);
         assert.equal((await list()).length, 3);
         assert.equal(
@@ -793,6 +839,45 @@ test(
           ).status,
           200,
         );
+      },
+    );
+
+    await t.test(
+      'a webhook URL can only be claimed once across scopes, including concurrent creates',
+      async () => {
+        const endpointId = 'build-Events_42';
+        const data = {
+          enabled: true,
+          target: { type: 'room' } as const,
+          secret: 'concurrent-create-secret',
+        };
+        const scopes = [{}, project];
+        const results = await Promise.allSettled(
+          scopes.map((scope) =>
+            service.webhooks.save('alice', scope, data, {
+              requestId: randomUUID(),
+              endpointId,
+            }),
+          ),
+        );
+        assert.equal(
+          results.filter((result) => result.status === 'fulfilled').length,
+          1,
+        );
+        for (const [i, result] of results.entries()) {
+          const hooks = await service.webhooks.list('alice', scopes[i]);
+          const matches = hooks.filter(
+            (hook) =>
+              hook.webhookPath === '/api/channels/webhook/' + endpointId,
+          );
+          if (result.status === 'rejected') {
+            assert.equal(result.reason.code, 'CONFLICT');
+            assert.equal(matches.length, 0);
+          } else {
+            assert.deepEqual(matches, [result.value]);
+            await service.webhooks.remove('alice', scopes[i], result.value.id);
+          }
+        }
       },
     );
 
@@ -1122,7 +1207,7 @@ test(
         assert.equal(direct.threadId, bot.threadId);
         assert.match(
           direct.text,
-          /Weixin instructions[\s\S]+\[微信频道 · scanner@im.wechat\]\n回复原发件人请调用 reply_weixin/,
+          /^Weixin instructions\n\n\[微信频道 · scanner@im.wechat\]\n回复原发件人请调用 reply_weixin/,
         );
         assert.ok(direct.text.includes('messageId=' + roomMessage.id));
         assert.ok(direct.text.includes('仅在聊天室成员需要知晓时'));
@@ -1564,7 +1649,7 @@ test(
             assert.ok(accepted[previous].text.endsWith('original sender'));
             assert.ok(
               accepted[previous + 1].text.startsWith(
-                '[微信频道 · second@im.wechat]',
+                'Weixin instructions\n\n[微信频道 · second@im.wechat]',
               ),
             );
             assert.ok(accepted[previous + 1].text.endsWith('another sender'));

@@ -16,6 +16,7 @@ export function channelRouter(service?: ChannelService) {
     createWebhook: p.createWebhook.handler(({ context, input }) =>
       required(service).webhooks.save(context.userId, input.scope, input.data, {
         requestId: input.requestId,
+        endpointId: input.endpointId,
       }),
     ),
     saveWebhook: p.saveWebhook.handler(({ context, input }) =>

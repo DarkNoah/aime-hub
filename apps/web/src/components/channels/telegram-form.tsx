@@ -157,9 +157,7 @@ export function TelegramForm({
           onChange={setTarget}
           disabled={pending}
         />
-        {target.type === 'room' && (
-          <AdditionalPromptField value={prompt} onChange={setPrompt} />
-        )}
+        <AdditionalPromptField value={prompt} onChange={setPrompt} />
         {saved && (
           <div className="space-y-1.5 rounded-md border p-3">
             <Label htmlFor={id + '-webhook'}>Webhook</Label>

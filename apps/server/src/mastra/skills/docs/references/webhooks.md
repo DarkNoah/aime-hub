@@ -31,7 +31,7 @@ node -e '
 ```
 
 - **修改或停用**。先从 `channels.listWebhooks` 取当前值，再调用 `channels.saveWebhook`，提交 `body.scope`、`body.connectionId` 和 `body.data`。每次传入期望的 `enabled` 和 `target`。停用时设 `enabled: false` 并沿用原目标。省略 `secret` 保留现有密钥，传新值会立即轮换。连接的执行身份随保存者更新。
-- **设置 Bot 指令**。在 `data.additionalPrompt` 中传入指令，空字符串可清除。目标为默认聊天室时，Bot 会在其专属线程收到这段指令和事件。
+- 在 `data.additionalPrompt` 中设置附加提示词，传空字符串可清除。每次投递时，指定聊天或默认聊天室 Bot 的专属线程都会先收到提示词原文，再收到事件正文。
 - **删除**。调用 `channels.removeWebhook` 并提交 `body.scope` 和 `body.connectionId`。脚本成功返回 `null`。更新和删除时都应使用列表中的实际 ID，省略 ID 是旧版默认连接的兼容用法。
 
 ## 从 AI 会话直接投递
