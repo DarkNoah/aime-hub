@@ -148,12 +148,10 @@ export class MarketStore extends ClickHouseClient {
     for (const point of this.live.contractChanges(engine, symbol))
       if (point.time <= to) observations.set(point.time, point.underlying);
     const sorted = [...observations].sort(([a], [b]) => a - b);
-    const inRange = sorted.slice(
-      Math.max(
-        0,
-        sorted.findLastIndex(([time]) => time <= from),
-      ),
-    );
+    // Keep the active contract at the left boundary plus subsequent observations.
+    let first = 0;
+    while (first + 1 < sorted.length && sorted[first + 1][0] <= from) first++;
+    const inRange = sorted.slice(first);
     return inRange
       .filter(([, s], i) => !i || inRange[i - 1][1] !== s)
       .map(([time, underlying]) => ({ time, underlying }));
