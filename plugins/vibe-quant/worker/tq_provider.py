@@ -21,11 +21,16 @@ def load_catalog(api):
                 kind = 'continuous'
             record = instrument(symbol, row['instrument_name'], kind, row.get('product_id', ''),
                                 row.get('price_tick'), row.get('underlying_symbol', ''), row.get('expired', False))
+            if kind == 'stock':
+                record['assetClass'] = row['ins_class'].lower()
+            if kind in ('future', 'option'):
+                multiple = number(row.get('volume_multiple'))
+                if multiple is not None and multiple > 0:
+                    record['volumeMultiple'] = multiple
             if kind == 'option':
                 right = {'CALL': 'C', 'PUT': 'P'}.get(row.get('option_class'))
                 expiry = number(row.get('expire_datetime'))
                 fields = dict(optionRight=right, strike=number(row.get('strike_price')),
-                              volumeMultiple=number(row.get('volume_multiple')),
                               expiryDay=datetime.fromtimestamp(expiry, TZ).date().isoformat() if expiry and expiry > 0 else None)
                 record.update({key: value for key, value in fields.items() if value is not None})
             records.append(record)

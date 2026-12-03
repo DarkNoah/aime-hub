@@ -27,6 +27,7 @@ import {
   ListFilter,
   Minus,
   MousePointer2,
+  NotebookPen,
   PencilRuler,
   Slash,
   Trash2,
@@ -63,6 +64,12 @@ const TOOLS = [
     label: '水平线',
     icon: Minus,
     detail: '标记支撑或阻力',
+  },
+  {
+    tool: 'note',
+    label: '备注',
+    icon: NotebookPen,
+    detail: '在 K 线上固定文字卡片',
   },
   {
     tool: 'fibonacci',
@@ -151,7 +158,7 @@ export function DrawingToolbar({
               <div key={tool}>
                 {tool === 'long' && <DropdownMenuSeparator />}
                 <DropdownMenuItem
-                  aria-label={`绘制${label}`}
+                  aria-label={tool === 'note' ? label : `绘制${label}`}
                   onSelect={() => requestAnimationFrame(() => onTool(tool))}
                   className="gap-3 py-2"
                 >
@@ -316,17 +323,23 @@ export function DrawingHint({ state }: { state: DrawingState }) {
         : state.tool === 'fibonacci'
           ? '依次点击波段起点（100%）和终点（0%）'
           : '在主图 K 线区域点击起点和终点'
-    : state.tool === 'horizontal'
-      ? '在主图点击放置水平线，Esc 取消'
-      : state.tool === 'long' || state.tool === 'short'
-        ? state.placingEnd
-          ? `${positionDirection(state.tool)}；点击或松开完成，Esc 取消`
-          : `点击或按住入场点，${positionDirection(state.tool)}`
-        : state.selected
-          ? state.selectedPosition
-            ? `${state.selectedPosition === 'long' ? '多头' : '空头'}：${positionDirection(state.selectedPosition)}，拖动区域可整体移动`
-            : '拖动图形或控制点调整，Delete 删除'
-          : '';
+    : state.tool === 'note'
+      ? state.noteTarget
+        ? ''
+        : '点击主图 K 线添加备注，Esc 取消'
+      : state.tool === 'horizontal'
+        ? '在主图点击放置水平线，Esc 取消'
+        : state.tool === 'long' || state.tool === 'short'
+          ? state.placingEnd
+            ? `${positionDirection(state.tool)}；点击或松开完成，Esc 取消`
+            : `点击或按住入场点，${positionDirection(state.tool)}`
+          : state.selected
+            ? state.noteTarget
+              ? '拖动备注卡片调整位置，Delete 删除备注'
+              : state.selectedPosition
+                ? `${state.selectedPosition === 'long' ? '多头' : '空头'}：${positionDirection(state.selectedPosition)}，拖动区域可整体移动`
+                : '拖动图形或控制点调整，Delete 删除'
+            : '';
   return hint ? (
     <p
       role="status"

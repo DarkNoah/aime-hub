@@ -12,7 +12,14 @@ import {
   ScrollArea,
   Switch,
 } from '@app/plugin-ui';
-import { ChartCandlestick, Plus, Search, Star, Trash2 } from 'lucide-react';
+import {
+  ChartCandlestick,
+  Plus,
+  Search,
+  Star,
+  Trash2,
+  WalletCards,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import {
   KIND_LABELS,
@@ -26,6 +33,7 @@ import {
 import { MarketChartPanel } from './components/market-chart-panel';
 import { basisProduct, defaultBasisReferences } from '../rolling-basis';
 import { ProductSyncPicker } from './components/product-sync-picker';
+import { PaperTradingDialog } from './paper-trading/dialog';
 import { MarketOptionPreview } from './components/market-option-preview';
 import { useMarketSearch } from './use-market-search';
 import { useMarketView } from './use-market-view';
@@ -84,6 +92,10 @@ export function MarketPage({
 }: PluginPageProps) {
   const strategyVisibility = useStrategyVisibility();
   const [parameterMonitor, setParameterMonitor] = useState<NamedMonitor>();
+  const [paperTicket, setPaperTicket] = useState<{
+    initialSymbol: string;
+    marketSymbol: string;
+  } | null>(null);
   const [positionsRevision, setPositionsRevision] = useState(0);
   const [browserSearch, setBrowserSearch] = useState(
     () => window.location.search,
@@ -348,8 +360,13 @@ export function MarketPage({
   const basisSpot = family && basisReferences[family];
   const optionSource =
     item?.kind === 'continuous'
-      ? (currentQuote?.underlying ?? item.underlying)
+      ? currentQuote?.underlying || item.underlying
       : selected;
+  function openPaperTrading(symbol?: string) {
+    const marketSymbol =
+      item?.kind === 'continuous' ? optionSource || '' : selected;
+    setPaperTicket({ initialSymbol: symbol ?? marketSymbol, marketSymbol });
+  }
   let viewLabel = '实时行情';
   if (chartTarget?.time !== undefined) viewLabel = '交易定位';
   else if (lookup?.error || (viewSymbol && !view) || reconnecting)
@@ -362,6 +379,14 @@ export function MarketPage({
       className="flex flex-col gap-4 xl:h-[calc(100dvh-8.5rem)] xl:min-h-[32rem]"
       data-page-width="full"
     >
+      {paperTicket && (
+        <PaperTradingDialog
+          pluginId={pluginId}
+          engine={status?.engine}
+          {...paperTicket}
+          onClose={() => setPaperTicket(null)}
+        />
+      )}
       {listError && (
         <div
           role="alert"
@@ -400,8 +425,16 @@ export function MarketPage({
             >
               <Star className="size-4 text-primary" />
               我的自选
+              <Badge variant="secondary">{list.length}</Badge>
             </h2>
-            <Badge variant="secondary">{list.length}</Badge>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => openPaperTrading()}
+            >
+              <WalletCards className="size-4" />
+              模拟交易
+            </Button>
           </div>
           {status?.engine === 'tqsdk' && (
             <div className="shrink-0 px-4 pb-2">
@@ -562,6 +595,7 @@ export function MarketPage({
                       pluginId={pluginId}
                       source={optionSource}
                       revision={syncCoverage}
+                      onSelectContract={openPaperTrading}
                       label={chartTarget ? undefined : item.name || selected}
                     />
                   )}

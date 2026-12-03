@@ -18,34 +18,48 @@ export function NoteEditor({
   text,
   priceTick,
   onSave,
+  onCancelCreate,
   onClose,
 }: {
   start: Anchor;
   text?: string;
   priceTick: number;
   onSave: (value: string) => void;
+  onCancelCreate: () => void;
   onClose: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
-  const title = text === undefined ? '添加备注' : '编辑备注';
+  const creating = text === undefined;
+  const title = creating ? '添加备注' : '编辑备注';
+  function dismiss() {
+    if (creating) onCancelCreate();
+    else setEditing(false);
+  }
   return (
     <>
-      <Button
-        size="sm"
-        variant="outline"
-        aria-label={title}
-        title={text ?? title}
-        className="pointer-events-auto max-w-full bg-popover shadow-sm"
-        onClick={() => {
-          setDraft(text ?? '');
-          setOpen(true);
+      {!creating && (
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label={title}
+          title={title}
+          className="pointer-events-auto max-w-full bg-popover shadow-sm"
+          onClick={() => {
+            setDraft(text);
+            setEditing(true);
+          }}
+        >
+          <NotebookPen />
+          {title}
+        </Button>
+      )}
+      <Dialog
+        open={creating || editing}
+        onOpenChange={(open) => {
+          if (!open) dismiss();
         }}
       >
-        <NotebookPen />
-        <span className="truncate">{text ?? title}</span>
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
           className="sm:max-w-md"
           onCloseAutoFocus={(event) => {
@@ -65,7 +79,7 @@ export function NoteEditor({
             onSubmit={(event) => {
               event.preventDefault();
               if (!draft.trim()) return;
-              setOpen(false);
+              setEditing(false);
               onSave(draft);
             }}
           >
@@ -77,11 +91,7 @@ export function NoteEditor({
               onChange={(event) => setDraft(event.target.value)}
             />
             <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setOpen(false)}
-              >
+              <Button type="button" variant="outline" onClick={dismiss}>
                 取消
               </Button>
               <Button type="submit" disabled={!draft.trim()}>

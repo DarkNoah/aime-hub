@@ -31,8 +31,14 @@ import {
   hitFibonacci,
 } from './fibonacci-renderer';
 
+import {
+  drawNote,
+  hitNote,
+  type NoteCard,
+  type NotePin,
+} from './note-renderer';
+
 export type PriceSeries = ISeriesApi<'Candlestick'> | ISeriesApi<'Line'>;
-const NOTE_RADIUS = 9;
 
 /** A native series primitive follows both chart scales without adding time points. */
 export class DrawingPrimitive implements ISeriesPrimitive {
@@ -41,6 +47,7 @@ export class DrawingPrimitive implements ISeriesPrimitive {
   selected: string | null = null;
   selectedAnchor: Anchor | null = null;
   preview: Drawing | null = null;
+  private noteCards = new Map<string, NoteCard>();
   private requestUpdate = () => {};
   private readonly views: IPrimitivePaneView[] = [
     {
@@ -68,13 +75,16 @@ export class DrawingPrimitive implements ISeriesPrimitive {
 
   point(anchor: Anchor): Point | null {
     const index = logicalAtTime(anchor.time, this.bars);
-    if (index === null) return null;
+    return index === null ? null : this.project(index, anchor.price);
+  }
+
+  private project(index: number, price: number): Point | null {
     const x = this.chart.timeScale().logicalToCoordinate(index as Logical);
-    const y = this.series.priceToCoordinate(anchor.price);
+    const y = this.series.priceToCoordinate(price);
     return x === null || y === null ? null : { x, y };
   }
 
-  private notePoint(anchor: Anchor): Point | null {
+  private notePoint(anchor: Anchor): NotePin | null {
     const last = this.bars.at(-1);
     if (
       !last ||
@@ -82,7 +92,18 @@ export class DrawingPrimitive implements ISeriesPrimitive {
       anchor.time >= barEndTime(last)
     )
       return null;
-    return this.point(anchor);
+    // A shared intrabar note belongs on the containing candle in a coarser view.
+    const logical = logicalAtTime(anchor.time, this.bars);
+    if (logical === null) return null;
+    const index = Math.floor(logical);
+    const bar = this.bars[index];
+    const projected = bar && anchor.time < barEndTime(bar) ? index : logical;
+    const point = this.project(projected, anchor.price);
+    if (!point || !bar) return point;
+    return {
+      ...point,
+      wickDirection: anchor.price >= (bar.high + bar.low) / 2 ? -1 : 1,
+    };
   }
 
   segment(drawing: Exclude<Drawing, NoteDrawing>): [Point, Point] | null {
@@ -158,12 +179,9 @@ export class DrawingPrimitive implements ISeriesPrimitive {
       return null;
     for (const drawing of [...this.drawings].reverse()) {
       if (drawing.kind === 'note') {
-        const center = this.notePoint(drawing.start);
-        if (
-          center &&
-          Math.hypot(point.x - center.x, point.y - center.y) <= NOTE_RADIUS + 3
-        )
-          return { id: drawing.id, part: 'line' };
+        const card = this.noteCards.get(drawing.id);
+        const part = card && hitNote(point, card);
+        if (part) return { id: drawing.id, part };
         continue;
       }
       if (drawing.kind === 'position') {
@@ -198,19 +216,25 @@ export class DrawingPrimitive implements ISeriesPrimitive {
     return null;
   }
 
+  noteCard(id: string) {
+    return this.noteCards.get(id);
+  }
+
   hitTest(x: number, y: number) {
     const hit = this.hit({ x, y });
     return hit
       ? {
           externalId: hit.id,
           cursorStyle:
-            hit.part === 'line'
-              ? 'move'
-              : hit.part === 'entry' ||
-                  hit.part === 'stop' ||
-                  hit.part === 'target'
-                ? 'ns-resize'
-                : 'crosshair',
+            hit.part === 'note-pin'
+              ? 'pointer'
+              : hit.part === 'note-card' || hit.part === 'line'
+                ? 'move'
+                : hit.part === 'entry' ||
+                    hit.part === 'stop' ||
+                    hit.part === 'target'
+                  ? 'ns-resize'
+                  : 'crosshair',
           zOrder: 'top' as const,
         }
       : null;
@@ -220,31 +244,29 @@ export class DrawingPrimitive implements ISeriesPrimitive {
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const dark = document.documentElement.classList.contains('dark');
       const defaultColor = dark ? '#60a5fa' : '#2563eb';
+      const previousCards = this.noteCards;
+      this.noteCards = new Map();
       for (const drawing of [
         ...this.drawings,
         ...(this.preview ? [this.preview] : []),
       ]) {
         if (drawing.kind === 'note') {
-          const center = this.notePoint(drawing.start);
-          if (!center) continue;
-          const { x, y } = center;
-          ctx.save();
-          ctx.strokeStyle = drawing.color ?? defaultColor;
-          ctx.fillStyle = dark ? '#18212e' : '#ffffff';
-          ctx.lineWidth = drawing.id === this.selected ? 2.5 : 1.5;
-          ctx.beginPath();
-          ctx.arc(x, y, NOTE_RADIUS, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.lineWidth = 1.5;
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(x - 4, y - 2);
-          ctx.lineTo(x + 4, y - 2);
-          ctx.moveTo(x - 4, y + 2);
-          ctx.lineTo(x + 1, y + 2);
-          ctx.stroke();
-          ctx.restore();
+          const anchor = this.notePoint(drawing.start);
+          if (anchor)
+            this.noteCards.set(
+              drawing.id,
+              drawNote(
+                ctx,
+                drawing.text,
+                anchor,
+                drawing.cardOffset,
+                mediaSize,
+                drawing.color ?? defaultColor,
+                drawing.id === this.selected,
+                dark,
+                previousCards.get(drawing.id),
+              ),
+            );
           continue;
         }
         if (drawing.kind === 'position') {

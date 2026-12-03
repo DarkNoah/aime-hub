@@ -8,6 +8,7 @@ export interface Instrument {
   product: string;
   priceTick: number;
   underlying: string;
+  assetClass?: 'stock' | 'index' | 'fund';
   optionRight?: 'C' | 'P';
   strike?: number;
   volumeMultiple?: number;

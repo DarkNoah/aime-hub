@@ -2,6 +2,7 @@ import { randomUUID } from '@aime/shared/uuid';
 import type { IChartApi } from 'lightweight-charts';
 import { toast } from 'sonner';
 import type { Bar } from '../../shared';
+import { barStartTime } from '../chart-time';
 import { DrawingPrimitive, type PriceSeries } from './primitive';
 import {
   drawingStorageKey,
@@ -15,6 +16,7 @@ import {
   type Anchor,
   type Drawing,
   type DrawingPart,
+  type NoteDrawing,
   type DrawingState,
   type DrawingTool,
   type FibonacciOptions,
@@ -28,12 +30,15 @@ export class DrawingController {
   private placementOrigin: Point | null = null;
   private placementDragged = false;
   private pointer: number | null = null;
-  private drag: {
-    original: Drawing;
-    part: DrawingPart;
-    logical: number;
-    price: number;
-  } | null = null;
+  private drag:
+    | {
+        original: Exclude<Drawing, NoteDrawing>;
+        part: DrawingPart;
+        logical: number;
+        price: number;
+      }
+    | { original: NoteDrawing; grab: Point }
+    | null = null;
   private readonly initialScroll;
   private readonly initialScale;
   private readonly initialTouchAction: string;
@@ -115,12 +120,19 @@ export class DrawingController {
     this.publish();
   }
 
-  selectCandle(time: number, y: number) {
-    if (!this.enabled || this.tool !== 'cursor' || this.primitive.selected)
-      return;
-    const price = this.series.coordinateToPrice(y);
-    this.primitive.selectedAnchor = price === null ? null : { time, price };
-    this.publish();
+  private placeNoteOnCandle(point: Point) {
+    const bars = this.primitive.bars;
+    const labelTime = this.chart.timeScale().coordinateToTime(point.x);
+    if (!bars.length || typeof labelTime !== 'number') return;
+    const time = barStartTime(labelTime, bars[0].duration);
+    const bar = bars.find((item) => item.time === time);
+    const clickedPrice = this.series.coordinateToPrice(point.y);
+    if (!bar || clickedPrice === null) return;
+    const price =
+      this.series.seriesType() === 'Line'
+        ? bar.close
+        : Math.max(bar.low, Math.min(bar.high, clickedPrice));
+    this.primitive.selectedAnchor = { time, price };
   }
 
   saveNote(value: string) {
@@ -351,13 +363,10 @@ export class DrawingController {
     if (!this.enabled) return;
     if (event.button !== 0 || this.pointer !== null) return;
     const point = this.point(event);
-    if (this.primitive.selectedAnchor) {
-      this.primitive.selectedAnchor = null;
-      this.publish();
-    }
     if (!this.inPane(point) || !this.primitive.bars.length) return;
     if (this.tool !== 'cursor') {
       this.own(event);
+      if (this.tool === 'note') return;
       if (this.tool === 'horizontal') {
         const price = this.series.coordinateToPrice(point.y);
         if (price !== null)
@@ -404,17 +413,28 @@ export class DrawingController {
     const hit = this.primitive.hit(point);
     this.primitive.selected = hit?.id ?? null;
     if (hit) {
-      const logical = this.chart.timeScale().coordinateToLogical(point.x);
-      const price = this.series.coordinateToPrice(point.y);
-      if (logical !== null && price !== null) {
+      const original = this.primitive.drawings.find(
+        (item) => item.id === hit.id,
+      )!;
+      if (original.kind === 'note') {
         this.own(event);
-        this.drag = {
-          original: this.primitive.drawings.find((item) => item.id === hit.id)!,
-          part: hit.part,
-          logical,
-          price,
-        };
-        this.interacting(true);
+        const card = this.primitive.noteCard(hit.id);
+        if (card && hit.part === 'note-card') {
+          this.drag = {
+            original,
+            grab: { x: point.x - card.corner.x, y: point.y - card.corner.y },
+          };
+          this.interacting(true);
+          this.container.style.cursor = 'grabbing';
+        }
+      } else {
+        const logical = this.chart.timeScale().coordinateToLogical(point.x);
+        const price = this.series.coordinateToPrice(point.y);
+        if (logical !== null && price !== null) {
+          this.own(event);
+          this.drag = { original, part: hit.part, logical, price };
+          this.interacting(true);
+        }
       }
     }
     this.publish();
@@ -426,43 +446,56 @@ export class DrawingController {
     if (this.drag && event.pointerId === this.pointer) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      const { original, part, logical, price } = this.drag;
-      const nextPrice = this.series.coordinateToPrice(point.y);
-      const nextLogical = this.chart.timeScale().coordinateToLogical(point.x);
-      if (nextPrice === null || nextLogical === null) return;
-      let drawing = original;
-      if (part === 'line')
-        drawing = moveDrawing(
-          original,
-          nextLogical - logical,
-          nextPrice - price,
-          this.primitive.bars,
-        );
-      else if (
-        original.kind !== 'horizontal' &&
-        original.kind !== 'position' &&
-        original.kind !== 'note' &&
-        (part === 'start' || part === 'end')
-      ) {
-        const anchor = this.anchor(point, true);
-        if (anchor) drawing = { ...original, [part]: anchor };
-      } else if (original.kind === 'position') {
-        if (part === 'start' || part === 'end') {
-          const anchor = this.anchor(point, true);
-          if (
-            anchor &&
-            anchor.time !== original[part === 'start' ? 'end' : 'start']
-          )
-            drawing = { ...original, [part]: anchor.time };
-        } else if (part === 'entry' || part === 'target' || part === 'stop') {
-          const format = this.series.options().priceFormat;
-          const tick = format.type === 'custom' ? 0.01 : format.minMove;
-          drawing = adjustPosition(
+      let drawing: Drawing;
+      if ('grab' in this.drag) {
+        const { original, grab } = this.drag;
+        const anchor = this.primitive.noteCard(original.id)?.anchor;
+        if (!anchor) return;
+        drawing = {
+          ...original,
+          cardOffset: {
+            x: point.x - grab.x - anchor.x,
+            y: point.y - grab.y - anchor.y,
+          },
+        };
+      } else {
+        const { original, part, logical, price } = this.drag;
+        const nextPrice = this.series.coordinateToPrice(point.y);
+        const nextLogical = this.chart.timeScale().coordinateToLogical(point.x);
+        if (nextPrice === null || nextLogical === null) return;
+        drawing = original;
+        if (part === 'line')
+          drawing = moveDrawing(
             original,
-            part,
-            original[part] + nextPrice - price,
-            tick,
+            nextLogical - logical,
+            nextPrice - price,
+            this.primitive.bars,
           );
+        else if (
+          original.kind !== 'horizontal' &&
+          original.kind !== 'position' &&
+          (part === 'start' || part === 'end')
+        ) {
+          const anchor = this.anchor(point, true);
+          if (anchor) drawing = { ...original, [part]: anchor };
+        } else if (original.kind === 'position') {
+          if (part === 'start' || part === 'end') {
+            const anchor = this.anchor(point, true);
+            if (
+              anchor &&
+              anchor.time !== original[part === 'start' ? 'end' : 'start']
+            )
+              drawing = { ...original, [part]: anchor.time };
+          } else if (part === 'entry' || part === 'target' || part === 'stop') {
+            const format = this.series.options().priceFormat;
+            const tick = format.type === 'custom' ? 0.01 : format.minMove;
+            drawing = adjustPosition(
+              original,
+              part,
+              original[part] + nextPrice - price,
+              tick,
+            );
+          }
         }
       }
       this.primitive.drawings = this.primitive.drawings.map((item) =>
@@ -471,7 +504,7 @@ export class DrawingController {
       this.primitive.refresh();
       return;
     }
-    if (this.tool === 'cursor') return;
+    if (this.tool === 'cursor' || this.tool === 'note') return;
     if (
       this.placementOrigin &&
       event.pointerId === this.pointer &&
@@ -512,8 +545,11 @@ export class DrawingController {
     if (event.pointerId !== this.pointer) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (this.placementDragged && this.inPane(this.point(event))) {
-      const anchor = this.anchor(this.point(event));
+    const point = this.point(event);
+    if (this.tool === 'note' && this.inPane(point))
+      this.placeNoteOnCandle(point);
+    if (this.placementDragged && this.inPane(point)) {
+      const anchor = this.anchor(point);
       const position = anchor && this.positionCandidate(anchor, randomUUID());
       if (position) this.add(position);
     }

@@ -46,7 +46,7 @@ class Provider:
                 if row['ts_code'].endswith(('.SH', '.SZ')):
                     symbol = self.canonical(row['ts_code'])
                     self.indices.add(symbol)
-                    records[symbol] = instrument(symbol, row['name'])
+                    records[symbol] = {**instrument(symbol, row['name']), 'assetClass': 'index'}
         values = list(records.values())
         for offset in range(0, len(values), 500):
             emit('catalog', instruments=values[offset:offset + 500])

@@ -26,6 +26,7 @@ import { StrategyStore } from './strategies/store.js';
 import { migrateStrategies } from './strategies/migrate.js';
 import { strategyRoutes } from './strategies/routes.js';
 import { BacktestWorker } from './strategies/runner.js';
+import { paperTradingRoutes } from './paper-trading/routes.js';
 import { marketViewRoutes } from './market-view.js';
 import { createQuantMastra } from '../mastra/index.js';
 import { NewsStore } from './news/store.js';
@@ -71,6 +72,10 @@ export default function createServer(context: PluginContext): PluginServer {
     config,
   }));
   const api = new Hono<PluginHttpEnv>();
+  api.route(
+    '/paper-trading',
+    paperTradingRoutes(context.database, () => ({ config, state, store })),
+  );
   api.route(
     '/factors',
     factorRoutes(context, () => ({ records: factors, service: factorService })),

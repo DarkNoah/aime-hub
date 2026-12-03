@@ -14,6 +14,19 @@ class Row(dict):
 
 
 class QuotesTest(unittest.TestCase):
+    def test_catalog_keeps_actual_futures_and_option_multipliers(self):
+        rows = [dict(instrument_id='CFFEX.IM2612', instrument_name='IM', ins_class='FUTURE', volume_multiple=200),
+                dict(instrument_id='CFFEX.MO2612-P-7000', instrument_name='MO', ins_class='OPTION', volume_multiple=100),
+                dict(instrument_id='SSE.000852', instrument_name='CSI', ins_class='INDEX')]
+        api = Mock()
+        api.query_quotes.return_value = [r['instrument_id'] for r in rows]
+        api.query_symbol_info.return_value.to_dict.return_value = rows
+        with patch.object(tq_provider, 'emit') as emit:
+            tq_provider.load_catalog(api)
+        future, option, index = emit.call_args_list[0].kwargs['instruments']
+        self.assertEqual((future['volumeMultiple'], option['volumeMultiple']), (200, 100))
+        self.assertEqual(index['assetClass'], 'index')
+
     def collect_tq_quotes(self, snapshots):
         item = Row(datetime='2026-10-23 09:30:00', underlying_symbol='', ins_class='FUTURE',
                    trading_time=SimpleNamespace(day=[], night=[]), last_price=8000,

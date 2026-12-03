@@ -3,7 +3,7 @@ import { MONTH_DURATION, type Bar } from '../../shared';
 export type LineDrawingKind = 'trend' | 'ray' | 'segment';
 export type TwoPointDrawingKind = LineDrawingKind | 'fibonacci';
 export type DrawingTool =
-  'cursor' | TwoPointDrawingKind | 'horizontal' | 'long' | 'short';
+  'cursor' | TwoPointDrawingKind | 'horizontal' | 'note' | 'long' | 'short';
 export interface Anchor {
   time: number;
   price: number;
@@ -23,6 +23,8 @@ export interface NoteDrawing extends DrawingBase {
   kind: 'note';
   start: Anchor;
   text: string;
+  /** Card's top-left corner relative to the candle anchor, in CSS pixels. */
+  cardOffset?: Point;
 }
 export interface FibonacciOptions {
   reverse: boolean;
@@ -60,7 +62,14 @@ export interface Point {
   y: number;
 }
 export type DrawingPart =
-  'start' | 'end' | 'line' | 'entry' | 'target' | 'stop';
+  | 'start'
+  | 'end'
+  | 'line'
+  | 'entry'
+  | 'target'
+  | 'stop'
+  | 'note-card'
+  | 'note-pin';
 export interface DrawingState {
   tool: DrawingTool;
   selected: string | null;
@@ -241,6 +250,12 @@ export function parseDrawings(raw: string | null): Drawing[] {
           stop: item.stop,
         };
       else return [];
+      if (
+        drawing.kind === 'note' &&
+        Number.isFinite(item.cardOffset?.x) &&
+        Number.isFinite(item.cardOffset?.y)
+      )
+        drawing.cardOffset = { x: item.cardOffset.x, y: item.cardOffset.y };
       if (drawing.kind === 'fibonacci') {
         for (const key of [
           'reverse',
@@ -355,16 +370,12 @@ export function moveDrawing(
   deltaPrice: number,
   bars: Bar[],
 ): Drawing {
+  if (drawing.kind === 'note') return drawing;
   if (drawing.kind === 'horizontal')
     return { ...drawing, price: drawing.price + deltaPrice };
   const startTime =
     drawing.kind === 'position' ? drawing.start : drawing.start.time;
-  const endTime =
-    drawing.kind === 'note'
-      ? startTime
-      : drawing.kind === 'position'
-        ? drawing.end
-        : drawing.end.time;
+  const endTime = drawing.kind === 'position' ? drawing.end : drawing.end.time;
   const start = logicalAtTime(startTime, bars);
   const end = logicalAtTime(endTime, bars);
   if (start === null || end === null) return drawing;
@@ -400,7 +411,6 @@ export function moveDrawing(
     time: moveTime(startTime, start),
     price: drawing.start.price + deltaPrice,
   };
-  if (drawing.kind === 'note') return { ...drawing, start: movedStart };
   return {
     ...drawing,
     start: movedStart,

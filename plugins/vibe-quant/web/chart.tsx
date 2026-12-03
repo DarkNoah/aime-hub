@@ -217,17 +217,13 @@ export function MarketChart({
     };
     api.subscribeCrosshairMove(onCrosshairMove);
     const onClick = (event: MouseEventParams) => {
-      if (event.paneIndex !== 0 || typeof event.time !== 'number') return;
-      const time = barStartTime(event.time, duration);
-      if (!selectReplayTime.current) {
-        if (
-          event.point &&
-          prices.current &&
-          event.seriesData.has(prices.current)
-        )
-          drawingController.current?.selectCandle(time, event.point.y);
+      if (
+        !selectReplayTime.current ||
+        event.paneIndex !== 0 ||
+        typeof event.time !== 'number'
+      )
         return;
-      }
+      const time = barStartTime(event.time, duration);
       if (previous.current.some((bar) => bar.time === time))
         selectReplayTime.current(time);
     };
@@ -736,6 +732,9 @@ export function MarketChart({
                   {...drawingState.noteTarget}
                   priceTick={priceTick}
                   onSave={(text) => drawingController.current?.saveNote(text)}
+                  onCancelCreate={() =>
+                    drawingController.current?.setTool('cursor')
+                  }
                   onClose={() =>
                     container.current?.focus({ preventScroll: true })
                   }

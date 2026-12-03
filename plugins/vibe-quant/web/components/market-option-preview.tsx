@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { pluginRequest } from '@app/plugin-sdk/web';
 import {
   Badge,
+  Button,
   Select,
   SelectContent,
   SelectItem,
@@ -28,11 +29,13 @@ export function MarketOptionPreview({
   source,
   label,
   revision,
+  onSelectContract,
 }: {
   pluginId: string;
   source: string;
   label?: string;
   revision: number;
+  onSelectContract: (symbol: string) => void;
 }) {
   const [mode, setMode] = useState<'off' | typeof optionMode>('off');
   const [view, setView] = useState<{
@@ -117,14 +120,29 @@ export function MarketOptionPreview({
             '正在选约…'
           ) : (
             <>
-              <Badge variant="outline">
-                看涨{' '}
-                <span className="font-mono">{preview.call ?? '暂无合约'}</span>
-              </Badge>
-              <Badge variant="outline">
-                看跌{' '}
-                <span className="font-mono">{preview.put ?? '暂无合约'}</span>
-              </Badge>
+              {(
+                [
+                  ['看涨', preview.call],
+                  ['看跌', preview.put],
+                ] as const
+              ).map(([right, symbol]) =>
+                symbol ? (
+                  <Button
+                    key={right}
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    aria-label={`选择${right}合约 ${symbol} 模拟交易`}
+                    onClick={() => onSelectContract(symbol)}
+                  >
+                    {right} <span className="font-mono">{symbol}</span>
+                  </Button>
+                ) : (
+                  <Badge key={right} variant="outline">
+                    {right} 暂无合约
+                  </Badge>
+                ),
+              )}
               <time
                 className="text-muted-foreground"
                 title="北京时间，最近已收盘分钟线"

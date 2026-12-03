@@ -9,6 +9,8 @@ export type BasisSignal =
 export interface BasisMinute {
   time: number;
   contract: string;
+  /** Opening time of the preceding paired bar in the same continuous run. */
+  previousTime?: number;
   rate: number;
   mean?: number;
   changeBp?: number;
@@ -28,6 +30,51 @@ export function basisProduct(symbol: string) {
     /^([A-Za-z]+)\.([A-Za-z]+)\d{3,4}$/.exec(symbol) ??
     /^KQ\.m@([A-Za-z]+)\.([A-Za-z]+)$/.exec(symbol);
   return match && (match[1] + '.' + match[2]).toUpperCase();
+}
+
+// Beijing time. A recess starts at the end of its last one-minute candle.
+type Recess = readonly [start: number, reopen: number];
+const financialRecesses: readonly Recess[] = [[11 * 60 + 30, 13 * 60]];
+const commodityRecesses: readonly Recess[] = [
+  [10 * 60 + 15, 10 * 60 + 30],
+  [11 * 60 + 30, 13 * 60 + 30],
+];
+const commodityExchanges = new Set(['SHFE', 'INE', 'DCE', 'CZCE', 'GFEX']);
+function basisRecesses(symbol: string): readonly Recess[] {
+  const exchange = basisProduct(symbol)?.split('.')[0] ?? '';
+  if (exchange === 'CFFEX') return financialRecesses;
+  return commodityExchanges.has(exchange) ? commodityRecesses : [];
+}
+
+const beijingDayStart = (time: number) =>
+  Math.floor((time + 8 * 3600) / 86400) * 86400 - 8 * 3600;
+
+export function basisWarmupStart(symbol: string, from: number, count: number) {
+  const day = beijingDayStart(from);
+  let lower = from - count * 60;
+  const recesses = basisRecesses(symbol);
+  // Work backwards: skipping lunch can extend the window into an earlier recess.
+  for (let i = recesses.length - 1; i >= 0; i--) {
+    const [start, reopen] = recesses[i];
+    const end = Math.min(from, day + reopen * 60);
+    if (lower < end) lower -= Math.max(0, end - (day + start * 60));
+  }
+  return Math.max(1, lower);
+}
+
+function adjacentBasisMinutes(previous: Pair, current: Pair) {
+  if (
+    current.contract !== previous.contract ||
+    current.contractRun !== previous.contractRun
+  )
+    return false;
+  if (current.time === previous.time + 60) return true;
+  const day = beijingDayStart(current.time);
+  return basisRecesses(current.contract).some(
+    ([start, reopen]) =>
+      previous.time === day + (start - 1) * 60 &&
+      current.time === day + reopen * 60,
+  );
 }
 
 export function parseBasisReferences(input: string) {
@@ -50,6 +97,7 @@ export function parseBasisReferences(input: string) {
 interface Pair {
   time: number;
   contract: string;
+  contractRun?: number;
   future: number;
   spot: number;
   high: number;
@@ -69,17 +117,15 @@ export function rollingBasis(
   let rangeSum = 0;
   for (const [i, p] of pairs.entries()) {
     const previous = pairs[i - 1];
-    if (
-      !previous ||
-      p.time - previous.time !== 60 ||
-      p.contract !== previous.contract
-    ) {
+    const rate = ((p.spot - p.future) / p.spot) * 100;
+    const point: BasisMinute = { time: p.time, contract: p.contract, rate };
+    if (previous && adjacentBasisMinutes(previous, p)) {
+      point.previousTime = previous.time;
+    } else {
       start = i;
       sum = 0;
       rangeSum = 0;
     }
-    const rate = ((p.spot - p.future) / p.spot) * 100;
-    const point: BasisMinute = { time: p.time, contract: p.contract, rate };
     if (p.provisional) point.provisional = true;
     const n = i - start + 1;
     const prevClose = n > 1 ? previous.spot : p.spot;

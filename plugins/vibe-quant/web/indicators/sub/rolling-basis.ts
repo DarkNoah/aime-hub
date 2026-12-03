@@ -14,10 +14,7 @@ function linePoints(
   let last: BasisMinute | undefined;
   for (const row of rows) {
     if (!row || row.provisional || row[field] === undefined) continue;
-    if (
-      last &&
-      (last.contract !== row.contract || row.time - last.time !== 60)
-    ) {
+    if (last && row.previousTime !== last.time) {
       // Lightweight Charts connects across whitespace. The outgoing segment owns its color.
       points[points.length - 1].color = 'transparent';
     }
@@ -78,11 +75,11 @@ export const rollingBasisIndicator: IndicatorDefinition = {
     },
   },
   description:
-    '按同一分钟的（现货 − 期货）÷ 现货计算，正值贴水，负值升水。蓝色细线为当前值，橙色粗线为窗口均值。下方红柱向上表示期货相对走强，绿柱向下表示走弱，柱高为窗口内的变化（bp）。虚线与浅色柱为盘中暂估。缺失分钟、休市或换月后重新累计。',
+    '按同一分钟的（现货 − 期货）÷ 现货计算，正值贴水，负值升水。蓝色细线为当前值，橙色粗线为窗口均值。窗口按交易分钟累计，跨日盘的例行小休和午休。盘中缺数、隔夜休市或换月后重新累计。下方红柱向上表示期货相对走强，绿柱向下表示走弱，柱高为窗口内的变化（bp）。虚线与浅色柱为盘中暂估。',
   parameters: [
     {
       key: 'minutes',
-      label: '滚动窗口（分钟）',
+      label: '滚动窗口（交易分钟）',
       type: 'number',
       integer: true,
       min: 1,
@@ -124,8 +121,7 @@ export const rollingBasisIndicator: IndicatorDefinition = {
         const data =
           before &&
           before[field] !== undefined &&
-          before.contract === current.contract &&
-          current.time - before.time === 60
+          current.previousTime === before.time
             ? [{ time: before.time, value: before[field] }]
             : [];
         data.push({ time: current.time, value: current[field] });
@@ -149,13 +145,7 @@ export const rollingBasisIndicator: IndicatorDefinition = {
     let confirmed: string | undefined, prior: BasisMinute | undefined;
     for (const [i, bar] of bars.entries()) {
       const row = context?.basis?.get(bar.time);
-      if (
-        !row ||
-        row.provisional ||
-        !prior ||
-        row.time - prior.time !== 60 ||
-        row.contract !== prior.contract
-      )
+      if (!row || row.provisional || !prior || row.previousTime !== prior.time)
         confirmed = undefined;
       else if (row.signal === prior.signal && confirmed !== row.signal) {
         confirmed = row.signal;

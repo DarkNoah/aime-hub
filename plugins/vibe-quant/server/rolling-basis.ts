@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { basisProduct, rollingBasis } from '../rolling-basis.js';
+import {
+  basisProduct,
+  basisWarmupStart,
+  rollingBasis,
+} from '../rolling-basis.js';
 import type { Bar, Engine, Instrument, Quote } from '../shared.js';
 import type { MarketStore } from './clickhouse.js';
 import { symbolSchema } from './symbols.js';
@@ -31,7 +35,7 @@ export async function readRollingBasis(
 ) {
   const { symbol, minutes, from, to } = query;
   const current = Math.floor(now / 60) * 60;
-  const lower = Math.max(1, from - (Math.max(minutes, 14) + 2) * 60);
+  const lower = basisWarmupStart(symbol, from, Math.max(minutes, 14) + 2);
   const upper = Math.min(to, current - 60);
   const main = symbol.startsWith('KQ.m@');
   const product = basisProduct(symbol);
@@ -80,6 +84,7 @@ export async function readRollingBasis(
       continue;
     pairs.push({
       contract,
+      contractRun: active,
       time: row.time,
       future,
       spot: row.close,
@@ -114,6 +119,8 @@ export async function readRollingBasis(
         pairs.push({
           time: current,
           contract,
+          // The live query includes historical mapping changes up to the minute open.
+          contractRun: spans.length - 1,
           future: future.last,
           spot: cash.last,
           high: cash.last,
