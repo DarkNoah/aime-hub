@@ -610,3 +610,46 @@ test('streaming text updates reuse lightweight media projections without parsing
   assert.equal(first.assistant?.parts[0], second.assistant?.parts[0]);
   assert.doesNotMatch(JSON.stringify(second), /AAAA/);
 });
+
+test('detail pages span assistant messages and only changed pages get new revisions', () => {
+  const messages = [
+    assistant(
+      'a',
+      Array.from({ length: 15 }, (_, i) => tool(String(i))),
+    ),
+    assistant(
+      'b',
+      Array.from({ length: 25 }, (_, i) => tool(String(i + 15))),
+    ),
+  ];
+  const turn = { id: 'turn', messages };
+  const first = getTurnToolGroup(turn, '0', {}, 0)!;
+  const second = getTurnToolGroup(turn, '0', {}, 1)!;
+  assert.deepEqual(
+    first.messages.map((m) => [m.id, m.parts.length]),
+    [
+      ['a', 15],
+      ['b', 5],
+    ],
+  );
+  assert.deepEqual(
+    second.messages.map((m) => [m.id, m.parts.length]),
+    [['b', 20]],
+  );
+  assert.deepEqual(first.summary.pageRevisions, second.summary.pageRevisions);
+  assert.deepEqual(
+    first.summary,
+    groups(summarizeTurn(turn).assistant!.parts)[0],
+  );
+  messages[1].parts[24] = tool('39', 'updated result');
+  const changed = getTurnToolGroup(turn, '0', {}, 1)!;
+  assert.notEqual(changed.summary.revision, second.summary.revision);
+  assert.equal(
+    changed.summary.pageRevisions[0],
+    first.summary.pageRevisions[0],
+  );
+  assert.notEqual(
+    changed.summary.pageRevisions[1],
+    second.summary.pageRevisions[1],
+  );
+});

@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { isToolUIPart, type UIMessage } from 'ai';
-import type { ChatToolGroup } from '@aime/shared/chat-turns';
+import {
+  TOOL_GROUP_PAGE_SIZE,
+  type ChatToolGroup,
+} from '@aime/shared/chat-turns';
 import type { ToolResponse } from '@aime/shared/threads';
 import { getToolDisplayState } from '@aime/shared/tool-status';
 import { getMessageCompression } from '@aime/shared/message-compression';
@@ -241,16 +244,32 @@ function displayedTool(
 
 type HiddenPart = { message: UIMessage; part: Part; index: number };
 export type ProjectedToolGroup = {
-  summary: ChatToolGroup;
+  summary: ChatToolGroup & { pageRevisions: string[] };
   messages: UIMessage[];
 };
 
-function toolGroup(parts: HiddenPart[]): ProjectedToolGroup {
+function groupId(first: HiddenPart) {
+  return isToolUIPart(first.part)
+    ? first.part.toolCallId
+    : `${first.message.id}:${first.index}`;
+}
+
+function toolGroup(parts: HiddenPart[], page?: number): ProjectedToolGroup {
+  const start = page === undefined ? 0 : page * TOOL_GROUP_PAGE_SIZE;
+  const end = page === undefined ? parts.length : start + TOOL_GROUP_PAGE_SIZE;
   const calls = new Map<string, keyof ChatToolGroup['statusCounts']>();
   const messages: UIMessage[] = [];
-  const revision = createHash('sha256');
-  for (const { message, part } of parts) {
-    revision.update(JSON.stringify([message.id, partRevision(part)]));
+  const pageRevisions: string[] = [];
+  let hash = createHash('sha256');
+  for (const [index, { message, part }] of parts.entries()) {
+    hash.update(JSON.stringify([message.id, partRevision(part)]));
+    if (
+      (index + 1) % TOOL_GROUP_PAGE_SIZE === 0 ||
+      index === parts.length - 1
+    ) {
+      pageRevisions.push(hash.digest('hex'));
+      if (index < parts.length - 1) hash = createHash('sha256');
+    }
     if (isToolUIPart(part)) {
       const state = getToolDisplayState(part.state, part.output);
       const failed = state === 'output-error' || state === 'output-denied';
@@ -264,6 +283,7 @@ function toolGroup(parts: HiddenPart[]): ProjectedToolGroup {
             : 'running',
       );
     }
+    if (index < start || index >= end) continue;
     if (messages.at(-1)?.id === message.id) messages.at(-1)!.parts.push(part);
     else messages.push({ ...message, parts: [part] });
   }
@@ -271,12 +291,14 @@ function toolGroup(parts: HiddenPart[]): ProjectedToolGroup {
   for (const state of calls.values()) statusCounts[state]++;
   return {
     summary: {
-      id: isToolUIPart(parts[0].part)
-        ? parts[0].part.toolCallId
-        : `${parts[0].message.id}:${parts[0].index}`,
+      id: groupId(parts[0]),
       count: calls.size,
       statusCounts,
-      revision: revision.digest('hex'),
+      revision:
+        pageRevisions.length === 1
+          ? pageRevisions[0]
+          : createHash('sha256').update(pageRevisions.join('')).digest('hex'),
+      pageRevisions,
       state:
         statusCounts.running > 0
           ? 'running'
@@ -288,43 +310,34 @@ function toolGroup(parts: HiddenPart[]): ProjectedToolGroup {
   };
 }
 
-/** One ordered display projection serves snapshots, history and detail locators. */
-export function projectTurn(
+type VisiblePart = {
+  messageId: string;
+  part: Extract<Part, { type: 'text' }> | ToolPart;
+};
+
+/** The overview and detail locators must split groups at exactly the same boundaries. */
+function* turnSegments(
   messages: readonly UIMessage[],
-  context: ProjectionContext,
-) {
-  const parts: Part[] = [];
-  const groups: ProjectedToolGroup[] = [];
+  forceRender = (name: string) => historicalDisplayTools.has(name),
+): Generator<HiddenPart[] | VisiblePart> {
   let hidden: HiddenPart[] = [];
-  const flush = () => {
-    if (!hidden.length) return;
-    const group = toolGroup(hidden);
-    groups.push(group);
-    parts.push({ type: 'data-tool-group', data: group.summary });
-    hidden = [];
-  };
-  const forceRender =
-    context.forceRender ?? ((name: string) => historicalDisplayTools.has(name));
   for (const message of messages) {
     if (message.role !== 'assistant') {
-      flush();
+      if (hidden.length) yield hidden;
+      hidden = [];
       continue;
     }
     for (const [index, part] of message.parts.entries()) {
-      if (part.type === 'text') {
-        if (!part.text.trim()) continue;
-        flush();
-        parts.push({
-          type: 'text',
-          text: part.text,
-          state: part.state ?? 'done',
-        });
-      } else if (isToolUIPart(part)) {
-        if (forceRender(toolName(part))) {
-          flush();
-          parts.push(displayedTool(part, message.id, context));
-        } else hidden.push({ message, part, index });
+      if (part.type === 'text' && !part.text.trim()) continue;
+      if (
+        part.type === 'text' ||
+        (isToolUIPart(part) && forceRender(toolName(part)))
+      ) {
+        if (hidden.length) yield hidden;
+        hidden = [];
+        yield { messageId: message.id, part };
       } else if (
+        isToolUIPart(part) ||
         (part.type === 'file' && part.mediaType.startsWith('image/')) ||
         getMessageCompression(part) !== null ||
         (part.type === 'data-background-task-completed' &&
@@ -333,6 +346,40 @@ export function projectTurn(
         hidden.push({ message, part, index });
     }
   }
-  flush();
+  if (hidden.length) yield hidden;
+}
+
+export function projectTurn(
+  messages: readonly UIMessage[],
+  context: ProjectionContext,
+) {
+  const parts: Part[] = [];
+  const groups: ProjectedToolGroup[] = [];
+  for (const segment of turnSegments(messages, context.forceRender)) {
+    if (Array.isArray(segment)) {
+      const group = toolGroup(segment);
+      groups.push(group);
+      parts.push({ type: 'data-tool-group', data: group.summary });
+    } else {
+      const { part, messageId } = segment;
+      parts.push(
+        part.type === 'text'
+          ? { type: 'text', text: part.text, state: part.state ?? 'done' }
+          : displayedTool(part, messageId, context),
+      );
+    }
+  }
   return { parts, groups };
+}
+
+export function findToolGroup(
+  messages: readonly UIMessage[],
+  id: string,
+  forceRender?: TurnProjectionOptions['forceRender'],
+  page?: number,
+) {
+  for (const segment of turnSegments(messages, forceRender)) {
+    if (Array.isArray(segment) && groupId(segment[0]) === id)
+      return toolGroup(segment, page);
+  }
 }

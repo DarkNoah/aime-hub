@@ -16,14 +16,15 @@ import type {
 import { chatApi, ChatApiError } from './api';
 import type {
   ChatToolGroup,
-  ChatToolGroupDetail,
   ChatTurnPage,
   ChatTurnSnapshot,
   ChatTurnSummary,
 } from '@aime/shared/chat-turns';
 import { mergeTurns } from './turns';
-import { appendToolGroupPage } from './tool-group-pages';
-import type { LoadedChatToolGroup } from './chat-tool-group';
+import {
+  readToolGroupPages,
+  type LoadedChatToolGroup,
+} from './tool-group-pages';
 import { useAuthSession } from '@/features/auth/session-context';
 import { SharedEventSource } from '@/components/realtime/event-source';
 
@@ -85,8 +86,7 @@ export function useThreadChat(
     () => new Map<string, LoadedChatToolGroup>(),
   );
   const groupCache = useRef(new Map<string, LoadedChatToolGroup>());
-  const groupRequests = useRef(new Map<string, Promise<ChatToolGroupDetail>>());
-  const groupRevisions = useRef(new Map<string, string>());
+  const groupRequests = useRef(new Map<string, Promise<void>>());
   // Workspace previews can resolve complete tool parts only after the user opens details.
   const messages = useMemo(
     () => [
@@ -152,7 +152,7 @@ export function useThreadChat(
       setTurns([]);
       setGroupDetails(new Map());
       groupCache.current.clear();
-      groupRevisions.current.clear();
+      groupRequests.current.clear();
       setThread(null);
       setUsage(null);
       setGoal(null);
@@ -195,55 +195,36 @@ export function useThreadChat(
   const loadGroupDetails = useCallback(
     async (turn: ChatTurnSummary, group: ChatToolGroup, page = 0) => {
       const key = `${turn.id}:${group.id}`;
-      const cached = groupCache.current.get(key);
-      const current = cached?.summaryRevision === group.revision;
-      if (current && page <= cached.page) return cached;
-      // A changed group starts a fresh page sequence, so pages never mix revisions.
-      const nextPage = current && page === cached.page + 1 ? page : 0;
-      const requestKey = `${key}:${group.revision}:${nextPage}`;
-      const pending = groupRequests.current.get(requestKey);
+      const pending = groupRequests.current.get(key);
       if (pending) return pending;
       const controller = session.current;
       if (!controller || controller.signal.aborted)
         throw new Error('Chat is closed');
-      groupRevisions.current.set(key, group.revision);
-      const request = (async () => {
-        let result = await chatApi.toolGroup(
-          threadId,
-          turn.id,
-          group.id,
-          turn.cursor,
-          nextPage,
-          controller.signal,
-        );
-        // A live tool can change between pages even before the summary arrives.
-        if (nextPage > 0 && result.revision !== cached?.revision)
-          result = await chatApi.toolGroup(
+      const request = readToolGroupPages(
+        group,
+        groupCache.current.get(key),
+        page,
+        (nextPage) =>
+          chatApi.toolGroup(
             threadId,
             turn.id,
             group.id,
             turn.cursor,
-            0,
+            nextPage,
             controller.signal,
-          );
-        const loaded: LoadedChatToolGroup = {
-          ...result,
-          summaryRevision: group.revision,
-          messages:
-            result.page > 0 && cached
-              ? appendToolGroupPage(cached.messages, result.messages)
-              : result.messages,
-        };
-        if (
-          !controller.signal.aborted &&
-          groupRevisions.current.get(key) === group.revision
-        ) {
-          groupCache.current.set(key, loaded);
-          setGroupDetails((existing) => new Map(existing).set(key, loaded));
-        }
-        return loaded;
-      })().finally(() => groupRequests.current.delete(requestKey));
-      groupRequests.current.set(requestKey, request);
+          ),
+      )
+        .then((loaded) => {
+          if (!controller.signal.aborted && loaded) {
+            groupCache.current.set(key, loaded);
+            setGroupDetails((existing) => new Map(existing).set(key, loaded));
+          }
+        })
+        .finally(() => {
+          if (groupRequests.current.get(key) === request)
+            groupRequests.current.delete(key);
+        });
+      groupRequests.current.set(key, request);
       return request;
     },
     [threadId],

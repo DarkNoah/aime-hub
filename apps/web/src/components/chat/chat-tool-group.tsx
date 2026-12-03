@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { isToolUIPart } from 'ai';
 import {
   CheckIcon,
@@ -11,11 +11,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import type {
-  ChatToolGroup,
-  ChatToolGroupDetail,
-  ChatTurnSummary,
-} from '@aime/shared/chat-turns';
+import type { ChatToolGroup, ChatTurnSummary } from '@aime/shared/chat-turns';
 import {
   Collapsible,
   CollapsibleContent,
@@ -29,16 +25,16 @@ import { cn } from '@/lib/utils';
 import { ChatMessages } from './chat-messages';
 import { chatErrorKey } from './api';
 
-export type LoadedChatToolGroup = ChatToolGroupDetail & {
-  /** Summary that initiated this read; the server may already have a newer revision. */
-  summaryRevision: string;
-};
+import type { LoadedChatToolGroup } from './tool-group-pages';
+
+const DetailMessages = memo(ChatMessages);
+const LIVE_REFRESH_INTERVAL_MS = 1000;
 
 export type LoadChatToolGroup = (
   turn: ChatTurnSummary,
   group: ChatToolGroup,
   page?: number,
-) => Promise<ChatToolGroupDetail>;
+) => Promise<void>;
 
 function ToolGroupStatusBadge({
   status,
@@ -119,67 +115,74 @@ export const ChatToolGroupRow = memo(function ChatToolGroupRow({
 }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [requestedPage, setRequestedPage] = useState(0);
+  const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const latest = useRef({ turn, group });
   const lastRequestAt = useRef(0);
+  const openGeneration = useRef(0);
   useEffect(() => {
     latest.current = { turn, group };
   }, [turn, group]);
-  const current = detail?.summaryRevision === group.revision;
-  const loading = loadingMore || (expanded && !current && !failed);
-  const messages = detail?.messages
-    .map((message) => ({
-      ...message,
-      parts: message.parts.filter(
-        (part) =>
-          !isToolUIPart(part) || !pendingToolCallIds.has(part.toolCallId),
-      ),
-    }))
-    .filter((message) => message.parts.length > 0);
+  useEffect(
+    () => () => {
+      openGeneration.current++;
+    },
+    [expanded],
+  );
+  const current =
+    detail?.summaryRevision === group.revision ||
+    detail?.revision === group.revision;
+  const needsRead =
+    !current || (!!detail?.hasMore && requestedPage > detail.page);
+  const loading = pending || (expanded && needsRead && !failed);
+  const pageMessages = detail?.messages;
+  const messages = useMemo(() => {
+    if (!pageMessages || !pendingToolCallIds.size) return pageMessages ?? [];
+    return pageMessages
+      .map((message) => ({
+        ...message,
+        parts: message.parts.filter(
+          (part) =>
+            !isToolUIPart(part) || !pendingToolCallIds.has(part.toolCallId),
+        ),
+      }))
+      .filter((message) => message.parts.length > 0);
+  }, [pageMessages, pendingToolCallIds]);
 
   useEffect(() => {
-    if (!expanded || current || failed || !loadDetails) return;
-    let disposed = false;
-    // Frequent deltas keep the same deadline instead of postponing the read.
+    if (!expanded || !needsRead || pending || failed || !loadDetails) return;
+    const generation = openGeneration.current;
     const timer = setTimeout(
       () => {
+        setPending(true);
         lastRequestAt.current = Date.now();
-        void loadDetails(latest.current.turn, latest.current.group).catch(
-          (cause) => {
-            if (!disposed) {
+        void loadDetails(
+          latest.current.turn,
+          latest.current.group,
+          requestedPage,
+        )
+          .catch((cause) => {
+            if (generation === openGeneration.current) {
               setFailed(true);
               toast.error(t(chatErrorKey(cause)));
             }
-          },
-        );
+          })
+          .finally(() => setPending(false));
       },
-      Math.max(0, 350 - (Date.now() - lastRequestAt.current)),
+      Math.max(
+        0,
+        LIVE_REFRESH_INTERVAL_MS - (Date.now() - lastRequestAt.current),
+      ),
     );
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-    };
-  }, [expanded, current, group.revision, failed, loadDetails, t]);
-
-  const loadMore = async () => {
-    if (!loadDetails || !detail || loading) return;
-    setLoadingMore(true);
-    setFailed(false);
-    try {
-      await loadDetails(turn, group, current ? detail.page + 1 : 0);
-    } catch (cause) {
-      setFailed(true);
-      toast.error(t(chatErrorKey(cause)));
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+    return () => clearTimeout(timer);
+  }, [expanded, needsRead, pending, requestedPage, failed, loadDetails, t]);
 
   return (
     <Collapsible
       open={expanded}
       onOpenChange={(open) => {
+        lastRequestAt.current = 0;
         setExpanded(open);
         setFailed(false);
       }}
@@ -264,8 +267,8 @@ export const ChatToolGroupRow = memo(function ChatToolGroupRow({
             }}
           >
             <div data-chat-tool-group-detail={group.id} className="px-1 py-1">
-              <ChatMessages
-                messages={messages ?? []}
+              <DetailMessages
+                messages={messages}
                 threadId={threadId}
                 running={false}
                 activeMessageId={null}
@@ -318,8 +321,8 @@ export const ChatToolGroupRow = memo(function ChatToolGroupRow({
               size="sm"
               className="min-h-11 sm:min-h-8"
               onClick={() => {
-                if (detail && current) void loadMore();
-                else setFailed(false);
+                lastRequestAt.current = 0;
+                setFailed(false);
               }}
             >
               <RotateCcwIcon className="size-3.5" aria-hidden />
@@ -332,8 +335,11 @@ export const ChatToolGroupRow = memo(function ChatToolGroupRow({
             variant="ghost"
             size="sm"
             className="min-h-11 w-full rounded-t-none border-t border-border/70 text-muted-foreground hover:text-foreground"
-            disabled={loading || !current}
-            onClick={() => void loadMore()}
+            disabled={requestedPage > detail.page}
+            onClick={() => {
+              lastRequestAt.current = 0;
+              setRequestedPage(detail.page + 1);
+            }}
           >
             {loading ? (
               <LoaderCircle

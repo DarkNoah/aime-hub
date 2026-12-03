@@ -2004,28 +2004,21 @@ export class ThreadService {
     if (!Number.isSafeInteger(page) || page < 0)
       throw new ThreadError('VALIDATION_ERROR');
     const messages = await this.readTurnMessages(userId, id, turnId, cursor);
-    const group = getTurnToolGroup({ id: turnId, messages }, groupId, {
-      threadId: id,
-      forceRender: this.runner.isToolForceRendered,
-    });
-    if (!group) throw new ThreadError('TOOL_GROUP_NOT_FOUND', 404);
-    // Page by parts: one model message can contain thousands of tool calls.
-    const parts = group.messages.flatMap((message) =>
-      message.parts.map((part) => ({ ...message, parts: [part] })),
-    );
-    const selected = parts.slice(page * 20, (page + 1) * 20);
-    const pageMessages: UIMessage[] = [];
-    for (const message of selected) {
-      const previous = pageMessages.at(-1);
-      if (previous?.id === message.id) previous.parts.push(...message.parts);
-      else pageMessages.push(message);
-    }
-    return {
-      id: group.summary.id,
-      revision: group.summary.revision,
-      messages: pageMessages,
+    const group = getTurnToolGroup(
+      { id: turnId, messages },
+      groupId,
+      { forceRender: this.runner.isToolForceRendered },
       page,
-      hasMore: (page + 1) * 20 < parts.length,
+    );
+    if (!group) throw new ThreadError('TOOL_GROUP_NOT_FOUND', 404);
+    const { revision, pageRevisions } = group.summary;
+    return {
+      id: groupId,
+      revision,
+      pageRevisions,
+      messages: group.messages,
+      page,
+      hasMore: page + 1 < pageRevisions.length,
     };
   }
 

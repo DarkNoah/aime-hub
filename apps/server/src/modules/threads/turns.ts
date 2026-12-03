@@ -8,7 +8,11 @@ import {
   type ChatSubagentSummary,
   type ChatTurnSummary,
 } from '@aime/shared/chat-turns';
-import { projectTurn, type TurnProjectionOptions } from './turn-projection.js';
+import {
+  findToolGroup,
+  projectTurn,
+  type TurnProjectionOptions,
+} from './turn-projection.js';
 import { messageRevision } from './turn-revision.js';
 export type { TurnProjectionOptions } from './turn-projection.js';
 
@@ -157,9 +161,7 @@ export function getTurnToolGroup(
   turn: ChatTurn,
   groupId: string,
   options: TurnProjectionOptions = {},
+  page?: number,
 ) {
-  return projectTurn(turn.messages, {
-    ...options,
-    turnId: turn.id,
-  }).groups.find((group) => group.summary.id === groupId);
+  return findToolGroup(turn.messages, groupId, options.forceRender, page);
 }

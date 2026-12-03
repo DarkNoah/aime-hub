@@ -27,6 +27,8 @@ export type ChatSubagentSummary = {
   state: ToolUIPart['state'];
 };
 
+export const TOOL_GROUP_PAGE_SIZE = 20;
+
 /** A consecutive group of details whose payloads are loaded on expansion. */
 export type ChatToolGroup = {
   id: string;
@@ -34,6 +36,8 @@ export type ChatToolGroup = {
   /** Full-group counts of unique tool calls, independent of loaded detail pages. */
   statusCounts: { success: number; failed: number; running: number };
   revision: string;
+  /** Ordered content hashes let clients reuse unchanged pages across streaming revisions. */
+  pageRevisions?: string[];
   state: 'running' | 'completed' | 'failed';
   /** Legacy summaries included reasoning in the group detail. */
   reasoningIndex?: number;
@@ -63,6 +67,7 @@ export function isChatToolGroupPart(
 }
 
 export type ChatToolGroupDetail = {
+  pageRevisions?: string[];
   id: string;
   revision: string;
   messages: UIMessage[];

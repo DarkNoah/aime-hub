@@ -20,11 +20,8 @@ import {
 import { ChatMessage, ChatMessages } from './chat-messages';
 import { getToolName } from './tool-renderers/registry';
 import { ChatQuestionDrafts, type QuestionDraft } from './question-answer';
-import {
-  ChatToolGroupRow,
-  type LoadedChatToolGroup,
-  type LoadChatToolGroup,
-} from './chat-tool-group';
+import { ChatToolGroupRow, type LoadChatToolGroup } from './chat-tool-group';
+import type { LoadedChatToolGroup } from './tool-group-pages';
 
 type Props = {
   turns: ChatTurnSummary[];

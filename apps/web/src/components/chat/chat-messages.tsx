@@ -252,6 +252,22 @@ export const ChatMessage = memo(function ChatMessage({
                   </Fragment>
                 );
               const tools = item.tools.map((tool) => {
+                const header = (
+                  <ToolHeader
+                    key={tool.toolCallId}
+                    {...(tool.type === 'dynamic-tool'
+                      ? { type: tool.type, toolName: tool.toolName }
+                      : { type: tool.type })}
+                    state={tool.state}
+                    output={tool.output}
+                    compact={toolGroupsExpanded}
+                    onPreview={
+                      openPreview ? () => openPreview(tool) : undefined
+                    }
+                  />
+                );
+                // A preview action opens in the side panel and needs no inline collapsible.
+                if (toolGroupsExpanded && openPreview) return header;
                 const content = (
                   <Tool
                     key={tool.toolCallId}
@@ -260,17 +276,7 @@ export const ChatMessage = memo(function ChatMessage({
                       toolGroupsExpanded ? 'mb-0 rounded-none border-0' : 'mb-0'
                     }
                   >
-                    <ToolHeader
-                      {...(tool.type === 'dynamic-tool'
-                        ? { type: tool.type, toolName: tool.toolName }
-                        : { type: tool.type })}
-                      state={tool.state}
-                      output={tool.output}
-                      compact={toolGroupsExpanded}
-                      onPreview={
-                        openPreview ? () => openPreview(tool) : undefined
-                      }
-                    />
+                    {header}
                     <ToolContent
                       className={
                         toolGroupsExpanded
