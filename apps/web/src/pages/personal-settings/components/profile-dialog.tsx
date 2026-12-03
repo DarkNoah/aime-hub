@@ -6,6 +6,7 @@ import {
   AVATAR_MAX_BYTES,
   AVATAR_MIME_TYPES,
   AVATAR_SIZE,
+  PHONE_NUMBER_MAX_LENGTH,
 } from '@aime/shared/profile';
 import { ImageCropDialog } from '@/components/image-crop-dialog';
 import { Button } from '@/components/ui/button';
@@ -35,6 +36,7 @@ export function ProfileDialog({
 }) {
   const { t } = useTranslation();
   const [name, setName] = useState(user.name);
+  const [phoneNumber, setPhoneNumber] = useState(user.phoneNumber ?? '');
   const [image, setImage] = useState(user.image ?? '');
   const [cropFile, setCropFile] = useState<File | null>(null);
   const [selection, setSelection] = useState<{
@@ -46,8 +48,10 @@ export function ProfileDialog({
   const [error, setError] = useState<ErrorKey | null>(null);
   const submitting = useRef(false);
   const avatar = selection?.url ?? image;
+  const nameChanged = name.trim() !== user.name;
+  const phoneChanged = phoneNumber.trim() !== (user.phoneNumber ?? '');
   const changed =
-    !!selection || name.trim() !== user.name || image !== (user.image ?? '');
+    !!selection || nameChanged || phoneChanged || image !== (user.image ?? '');
   useEffect(
     () => () => {
       if (selection) URL.revokeObjectURL(selection.url);
@@ -89,8 +93,12 @@ export function ProfileDialog({
         setSelection(null);
       }
       const result = await authClient.updateUser({
-        name: name.trim(),
-        image: savedImage || null,
+        name: nameChanged ? name.trim() : undefined,
+        image:
+          selection || savedImage !== (user.image ?? '')
+            ? savedImage || null
+            : undefined,
+        phoneNumber: phoneChanged ? phoneNumber.trim() : undefined,
       });
       if (result.error) throw result.error;
       // Better Auth invalidates useSession and broadcasts the profile update.
@@ -217,6 +225,20 @@ export function ProfileDialog({
               <p className="text-xs leading-5 text-muted-foreground">
                 {t('personalSettings.usernameHint')}
               </p>
+              <div className="space-y-2">
+                <Label htmlFor="profile-phone">
+                  {t('personalSettings.phoneNumberOptional')}
+                </Label>
+                <Input
+                  id="profile-phone"
+                  name="phoneNumber"
+                  type="tel"
+                  autoComplete="tel"
+                  maxLength={PHONE_NUMBER_MAX_LENGTH}
+                  value={phoneNumber}
+                  onChange={(event) => setPhoneNumber(event.target.value)}
+                />
+              </div>
               {error && (
                 <p role="alert" className="text-sm text-destructive">
                   {t(error)}

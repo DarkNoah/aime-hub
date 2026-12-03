@@ -55,6 +55,12 @@ export function ProfilePanel() {
           <dt className="text-muted-foreground">{t('auth.username')}</dt>
           <dd className="break-words">{user.username || '—'}</dd>
         </div>
+        <div className="min-w-0 space-y-1.5">
+          <dt className="text-muted-foreground">
+            {t('personalSettings.phoneNumber')}
+          </dt>
+          <dd className="break-words">{user.phoneNumber || '—'}</dd>
+        </div>
       </dl>
       {editing && (
         <ProfileDialog user={user} onClose={() => setEditing(false)} />

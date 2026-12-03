@@ -2917,7 +2917,9 @@ export const en = {
     'Manage your profile, environment variables, and chat history.',
   'personalSettings.profile': 'Profile',
   'personalSettings.profileHint':
-    'Set the avatar and nickname shown in your workspace.',
+    'Manage your avatar, nickname, and contact phone number.',
+  'personalSettings.phoneNumber': 'Contact phone number',
+  'personalSettings.phoneNumberOptional': 'Contact phone number (optional)',
   'personalSettings.editProfile': 'Edit profile',
   'personalSettings.nickname': 'Nickname',
   'personalSettings.uploadAvatar': 'Upload avatar',

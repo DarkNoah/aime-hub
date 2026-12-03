@@ -22,6 +22,7 @@ coverage/
 *.test.*
 *.spec.*
 
+!scripts/profile-phone.test.ts
 # Generated plugin skill bundles (refreshed before dev/build)
 apps/server/src/modules/plugins/bundled-skills/
 

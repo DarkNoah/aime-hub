@@ -1,6 +1,7 @@
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { admin, username } from 'better-auth/plugins';
+import { profileUserFields } from '@aime/shared/profile';
 import {
   normalizeWebOrigins,
   parseAdminUsernames,
@@ -62,6 +63,7 @@ export function createAuthOptions(config: AuthConfig) {
     },
     user: {
       modelName: 'users',
+      additionalFields: profileUserFields,
       fields: {
         emailVerified: 'email_verified',
         createdAt: 'created_at',
