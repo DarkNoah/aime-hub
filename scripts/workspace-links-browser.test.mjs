@@ -41,6 +41,11 @@ test(
       'http://localhost:4173/report?tab=summary#totals',
       'http://127.0.0.1:8080/preview?mode=full#section',
     ];
+    const mediaMarkdown = [
+      '[Listen](outputs/sample.wav) and ![Audio preview](outputs/sample.wav)',
+      '[Picture](/workspace/photo.png)',
+      '[Video](https://media.fixture/clip.mp4) and ![Video preview](https://media.fixture/clip.mp4)',
+    ];
     const markdown = [
       '[Code at 120](/workspace/src/app.ts:120)',
       '[Code at 30](/workspace/src/app.ts:30)',
@@ -55,10 +60,12 @@ test(
       `[Chat app](${localUrls[0].replace('http://', '')})`,
       '~~Removed~~',
       '| Feature | Supported |\n| --- | --- |\n| GFM | yes |',
+      ...mediaMarkdown,
     ].join('\n\n');
     const userText = [
       '**Plain text** [Open notes](sandbox:/notes/manual.txt)',
       'Example: `[Sample](sandbox:/skip.txt)`',
+      ...mediaMarkdown,
     ].join('\n');
     const sharedDocuments = {
       'docs/guide/index.md': [
@@ -180,7 +187,28 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><SessionContex
       page
         .getByTestId('message')
         .locator(`[data-workspace-attachment="${path}"]`);
-    const sharedGuide = card('../shared/docs/guide/index.md');
+    const sharedGuide = link('Shared guide');
+    async function checkMediaSyntax() {
+      const audio = card('outputs/sample.wav');
+      await audio.scrollIntoViewIfNeeded();
+      await audio.locator('audio').waitFor({ state: 'attached' });
+      assert.equal(await audio.count(), 1);
+      assert.equal(await link('Listen').textContent(), 'Listen');
+      assert.equal(await link('Picture').textContent(), 'Picture');
+      assert.equal(await card('/workspace/photo.png').count(), 0);
+      assert.equal(
+        await link('Video').getAttribute('href'),
+        'https://media.fixture/clip.mp4',
+      );
+      await page
+        .locator('video[aria-label="Video preview"]')
+        .waitFor({ state: 'attached' });
+      assert.ok(
+        !(await page.evaluate(() =>
+          window.fileCalls.some((call) => call.path === '/workspace/photo.png'),
+        )),
+      );
+    }
     async function assertLine(line) {
       await page.waitForFunction((line) => {
         const code = [...document.querySelectorAll('code')].find(
@@ -197,6 +225,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><SessionContex
     }
     for (const query of ['', '?room']) {
       await page.goto(url + '/' + query);
+      await checkMediaSyntax();
       await link('Chat export').click();
       await assertLine(12);
       assert.deepEqual(
@@ -305,18 +334,12 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><SessionContex
     }
     for (const query of ['?user', '?user&room']) {
       await page.goto(url + '/' + query);
-      const notes = card('notes/manual.txt');
-      await notes.getByRole('button', { name: /^Open notes/ }).click();
+      await checkMediaSyntax();
+      assert.equal(await card('notes/manual.txt').count(), 0);
+      await link('Open notes').click();
       await page
         .getByRole('tab', { name: 'manual.txt', exact: true })
         .waitFor();
-      const download = notes.getByRole('link', {
-        name: '下载文件: manual.txt',
-      });
-      assert.equal(
-        await download.getAttribute('href'),
-        '/api/threads/bot-thread/files/raw?path=notes%2Fmanual.txt&download=1',
-      );
       assert.equal(await link('Sample').count(), 0);
       const messageText = await page.getByTestId('message').innerText();
       assert.ok(messageText.includes('**Plain text**'));
@@ -367,14 +390,14 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><SessionContex
       await page
         .context()
         .route(target.split('#')[0], (route) => route.abort());
-      await sharedGuide.getByRole('button', { name: /^Shared guide/ }).click();
+      await sharedGuide.click();
       await expectPanelNavigation(
         documentLink('Preview ' + new URL(target).hostname),
         target,
       );
     }
     await expectPanelNavigation(link('Chat app'), localUrls[0]);
-    await sharedGuide.getByRole('button', { name: /^Shared guide/ }).click();
+    await sharedGuide.click();
     const callsBeforeRemote = navigationCalls.length;
     const remoteUrl = 'https://example.com/guide';
     await page.context().route(remoteUrl, (route) =>
@@ -399,7 +422,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><SessionContex
     await assertLine(80);
     await page.screenshot({ path: '/tmp/workspace-file-links-readonly.png' });
     const preview = page.getByTestId('readonly');
-    await sharedGuide.getByRole('button', { name: /^Shared guide/ }).click();
+    await sharedGuide.click();
     await preview.getByRole('heading', { name: 'Shared guide' }).waitFor();
     for (const protocol of ['http', 'https']) {
       const external = preview.getByRole('link', {
@@ -416,7 +439,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><SessionContex
     await preview.getByRole('heading', { name: 'Chapter' }).waitFor();
     await preview.getByRole('link', { name: 'Browse assets' }).click();
     await preview.getByRole('button', { name: 'image.png' }).waitFor();
-    await sharedGuide.getByRole('button', { name: /^Shared guide/ }).click();
+    await sharedGuide.click();
     await preview.getByRole('link', { name: 'Sandbox report' }).click();
     await preview.getByRole('heading', { name: 'Quarterly report' }).waitFor();
     await page.setViewportSize({ width: 375, height: 812 });

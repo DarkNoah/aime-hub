@@ -249,13 +249,13 @@ test('literal code, escaped syntax, images and other URLs stay plain in user mes
 test('user messages with a workspace recognize file and image syntax without changing surrounding text', () => {
   const links = getUserMessageLinks(
     '看 [**季度报告**](../shared/报告%20v2.pdf) 和 ![视频](./clip.webm "演示")。\n' +
-      '`[代码示例](ignore.txt)` [网站](https://example.com) [预览](localhost:3000) ![外链](https://example.com/photo.png)',
+      '`[代码示例](ignore.txt)` [源码](/workspace/app.ts:3) [网站](https://example.com) [预览](localhost:3000) ![外链](https://example.com/photo.png) [无效](javascript:alert) ![无效](https://user:pass@example.com/img.png)',
     true,
   );
   assert.deepEqual(
     links.map(({ label, href, image, title }) => ({
       label,
-      target: getWorkspaceFileTarget(href),
+      target: getWorkspaceFileTarget(href) ?? href,
       image,
       title,
     })),
@@ -271,6 +271,24 @@ test('user messages with a workspace recognize file and image syntax without cha
         target: { path: 'clip.webm' },
         image: true,
         title: '演示',
+      },
+      {
+        label: '源码',
+        target: { path: '/workspace/app.ts', line: 3 },
+        image: undefined,
+        title: undefined,
+      },
+      {
+        label: '网站',
+        target: 'https://example.com/',
+        image: undefined,
+        title: undefined,
+      },
+      {
+        label: '外链',
+        target: 'https://example.com/photo.png',
+        image: true,
+        title: undefined,
       },
     ],
   );

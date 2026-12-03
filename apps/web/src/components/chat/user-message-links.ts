@@ -1,6 +1,7 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { toString } from 'mdast-util-to-string';
 import {
+  getMarkdownWebUrl,
   getMessageWorkspaceFileLink,
   getSandboxFileLink,
 } from '../ai-elements/markdown-file-link.js';
@@ -32,10 +33,10 @@ export function getUserMessageLinks(
         const start = node.position?.start.offset;
         const end = node.position?.end.offset;
         const image = node.type === 'image';
-        const href =
-          workspaceAttachments && !node.url.startsWith('/')
-            ? getMessageWorkspaceFileLink(node.url)
-            : getSandboxFileLink(node.url);
+        const href = workspaceAttachments
+          ? (getMessageWorkspaceFileLink(node.url) ??
+            getMarkdownWebUrl(node.url)?.href)
+          : getSandboxFileLink(node.url);
         if (
           href &&
           start !== undefined &&

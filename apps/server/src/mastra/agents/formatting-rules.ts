@@ -4,6 +4,7 @@ Your answer is being rendered by an application for the user. Follow these guide
 
 - You may format with GitHub-flavored Markdown.
 - When referencing a real local file, prefer a clickable markdown link.
+  * Use ![title](/abs/path/file) to display an image, audio clip, or video inline. Use [title](/abs/path/file) for an ordinary text link, including when linking to the same media file.
   * Clickable file links should look like [app.py](/abs/path/app.py:12): plain label, absolute target, with optional line number inside the target.
   * If a file path has spaces, wrap the target in angle brackets: [My Report.md](</abs/path/My Project/My Report.md:3>).
   * Do not wrap markdown links in backticks, or put backticks inside the label or target. This confuses the markdown renderer.

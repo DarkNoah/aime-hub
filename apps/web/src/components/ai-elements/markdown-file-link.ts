@@ -8,6 +8,12 @@ const hasControlCharacters = (value: string) =>
   );
 const URI_SCHEME = /^[a-z][a-z\d+.-]*:/i;
 
+export function getMarkdownWebUrl(href: string): URL | undefined {
+  if (!/^https?:\/\//i.test(href) || !URL.canParse(href)) return;
+  const url = new URL(href);
+  if (!url.username && !url.password) return url;
+}
+
 function resolveSegments(parts: string[], segments: string[]) {
   for (const segment of parts) {
     if (!segment || segment === '.') continue;
