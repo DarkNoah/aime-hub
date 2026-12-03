@@ -13,6 +13,8 @@ import { marketBarsQuery, readMarketBars } from './market-bars.js';
 import { readVolumeProfile, volumeProfileQuery } from './volume-profile.js';
 import { readMonitorMarketBars } from './signals/market.js';
 import { StrategyError } from './strategies/schema.js';
+import { basisProduct, parseBasisReferences } from '../rolling-basis.js';
+import { basisQuery, readRollingBasis } from './rolling-basis.js';
 
 export function marketViewRoutes(
   get: () => {
@@ -101,7 +103,37 @@ export function marketViewRoutes(
         visible.has(item.symbol),
       );
     }
-    return c.json({ status, quotes, orderBooks });
+    return c.json({
+      status,
+      quotes,
+      orderBooks,
+      basisReferences: parseBasisReferences(config.basisSpotReferences ?? ''),
+    });
+  });
+  api.get('/rolling-basis', async (c) => {
+    const query = basisQuery.safeParse(c.req.query());
+    if (!query.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    const { config, state, store } = get();
+    const { symbol } = query.data;
+    const family = basisProduct(symbol);
+    const spot =
+      family && parseBasisReferences(config.basisSpotReferences ?? '')[family];
+    if (!spot) return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
+    const item = await state.viewInstrument(config.engine, symbol);
+    if (!item) return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
+    if (!['future', 'continuous'].includes(item.kind))
+      return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
+    return c.json({
+      spot,
+      points: await readRollingBasis(
+        store,
+        config.engine,
+        item,
+        spot,
+        query.data,
+        c.req.raw.signal,
+      ),
+    });
   });
   api.get('/bars', async (c) => {
     const { config, store, state, monitors } = get();

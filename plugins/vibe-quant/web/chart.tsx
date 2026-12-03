@@ -3,7 +3,12 @@ import {
   strategyHintMarkers,
   strategyHintDrawings,
 } from './signals/chart-overlays';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BasisReadout } from './indicators/sub/rolling-basis/readout';
+import {
+  useRollingBasis,
+  type BasisSource,
+} from './indicators/sub/rolling-basis/use-rolling-basis';
 import { Badge } from '@app/plugin-ui';
 import {
   CandlestickSeries,
@@ -30,6 +35,7 @@ import { centeredRange, type PageDirection } from './chart-navigation';
 import { DrawingController } from './drawings/controller';
 import { DrawingHint, DrawingToolbar } from './drawings/toolbar';
 import { DrawingSelectionToolbar } from './drawings/selection-toolbar';
+import { NoteEditor } from './drawings/note-editor';
 import { EMPTY_DRAWING_STATE, type Drawing } from './drawings/model';
 import { ChartReadout, type ChartReadoutHandle } from './chart-readout';
 import { pricePrecision } from './readout-format';
@@ -67,6 +73,7 @@ export function MarketChart({
   hiddenStrategyIds,
   showDrawingTools = true,
   volumeProfileSource,
+  basisSource,
   replay = false,
   onSelectReplayTime,
   className = 'min-h-[440px] lg:min-h-[560px]',
@@ -89,11 +96,28 @@ export function MarketChart({
   hiddenStrategyIds?: ReadonlySet<string>;
   showDrawingTools?: boolean;
   volumeProfileSource?: VolumeProfileSource;
+  basisSource?: BasisSource;
   replay?: boolean;
   onSelectReplayTime?: (time: number) => void;
   className?: string;
 }) {
   const hasStrategyHints = strategyHints !== undefined;
+  const basisEnabled =
+    !!basisSource && duration === 60 && !!indicators.rollingBasis?.visible;
+  const minutes = Number(indicators.rollingBasis?.parameters.minutes ?? 15);
+  const basis = useRollingBasis(
+    basisEnabled ? basisSource : undefined,
+    bars,
+    minutes,
+    historical || basisSource?.live === false,
+  );
+  const effectiveIndicators = useMemo(() => {
+    if (basisEnabled || !indicators.rollingBasis?.visible) return indicators;
+    return {
+      ...indicators,
+      rollingBasis: { ...indicators.rollingBasis, visible: false },
+    };
+  }, [indicators, basisEnabled]);
   const container = useRef<HTMLDivElement>(null);
   const readout = useRef<ChartReadoutHandle | null>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -193,13 +217,17 @@ export function MarketChart({
     };
     api.subscribeCrosshairMove(onCrosshairMove);
     const onClick = (event: MouseEventParams) => {
-      if (
-        !selectReplayTime.current ||
-        typeof event.time !== 'number' ||
-        event.paneIndex !== 0
-      )
-        return;
+      if (event.paneIndex !== 0 || typeof event.time !== 'number') return;
       const time = barStartTime(event.time, duration);
+      if (!selectReplayTime.current) {
+        if (
+          event.point &&
+          prices.current &&
+          event.seriesData.has(prices.current)
+        )
+          drawingController.current?.selectCandle(time, event.point.y);
+        return;
+      }
       if (previous.current.some((bar) => bar.time === time))
         selectReplayTime.current(time);
     };
@@ -466,7 +494,10 @@ export function MarketChart({
     replay,
   ]);
   useEffect(() => {
-    indicatorRenderer.current?.update(bars, indicators, profile.context);
+    indicatorRenderer.current?.update(bars, effectiveIndicators, {
+      ...profile.context,
+      basis: basis.points,
+    });
     // Fit only after all series drop the previous session's timestamps.
     if (fitAfterIndicators.current) {
       chart.current?.timeScale().fitContent();
@@ -487,7 +518,8 @@ export function MarketChart({
     }
   }, [
     bars,
-    indicators,
+    effectiveIndicators,
+    basis.points,
     profile.context,
     identity,
     priceTick,
@@ -617,6 +649,15 @@ export function MarketChart({
           priceTick={priceTick}
           replay={replay}
         />
+        {basisEnabled && (
+          <BasisReadout
+            source={basisSource}
+            minutes={minutes}
+            points={basis.points}
+            time={bars.at(-1)?.time}
+            message={basis.message}
+          />
+        )}
         {profile.enabled && (
           <div
             className="flex flex-wrap items-center gap-2 border-b px-3 py-1 text-xs text-muted-foreground"
@@ -689,8 +730,20 @@ export function MarketChart({
           <IndicatorDashboards dashboards={indicatorDashboards} />
           {!!bars.length && showDrawingTools && !pickingReplay && (
             <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-col items-start gap-1">
+              {drawingState.noteTarget && (
+                <NoteEditor
+                  key={`${identity}:${drawingState.selected ?? 'new'}`}
+                  {...drawingState.noteTarget}
+                  priceTick={priceTick}
+                  onSave={(text) => drawingController.current?.saveNote(text)}
+                  onClose={() =>
+                    container.current?.focus({ preventScroll: true })
+                  }
+                />
+              )}
               {drawingState.selected && (
                 <DrawingSelectionToolbar
+                  isNote={drawingState.noteTarget !== null}
                   color={drawingState.selectedColor}
                   onColor={(color) => {
                     drawingController.current?.setSelectedColor(color);

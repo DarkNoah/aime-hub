@@ -80,6 +80,8 @@ plugins/vibe-quant/**/__pycache__/
 
 !plugins/vibe-quant/tests/orb.test.ts
 !plugins/vibe-quant/tests/indicator-renderer.test.ts
+!plugins/vibe-quant/tests/rolling-basis.test.ts
+!plugins/vibe-quant/tests/chart-notes.test.ts
 
 !scripts/local-api.test.ts
 !scripts/thread-summary.test.ts

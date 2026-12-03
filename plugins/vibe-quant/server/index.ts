@@ -14,6 +14,11 @@ import { symbolSchema } from './symbols.js';
 import { watchlistRoutes } from './watchlist-routes.js';
 import { ProductSyncStore } from './product-sync/store.js';
 import { productSyncRoutes } from './product-sync/routes.js';
+import {
+  createPreviewCalculator,
+  readOptionPreview,
+} from './product-sync/option-preview.js';
+import { ensurePython } from './python.js';
 import { StrategyFeed } from './sdk/feed.js';
 import { StrategySubscriptions } from './sdk/subscriptions.js';
 import { strategyDataRoutes } from './sdk/routes.js';
@@ -120,9 +125,25 @@ export default function createServer(context: PluginContext): PluginServer {
     '/',
     watchlistRoutes(() => ({ config, state, store })),
   );
+  const calculatePreview = createPreviewCalculator(
+    context.runtime.paths.pluginRoot,
+    (signal) => ensurePython(context.runtime, signal),
+  );
   api.route(
     '/product-sync',
-    productSyncRoutes(() => ({ config, products })),
+    productSyncRoutes(
+      () => ({ config, products }),
+      (userId, symbol, mode, signal) =>
+        readOptionPreview(
+          products,
+          store,
+          calculatePreview,
+          userId,
+          symbol,
+          mode,
+          signal,
+        ),
+    ),
   );
   api.route(
     '/',

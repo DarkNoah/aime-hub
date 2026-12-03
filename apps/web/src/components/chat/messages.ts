@@ -46,12 +46,13 @@ export function groupMessageParts(
     if (part.type === 'reasoning') continue;
     if (
       isToolUIPart(part) &&
+      getToolName(part) !== 'speech' &&
       !isSpecialTool(getToolName(part)) &&
       !isSubagentTool(getToolName(part)) &&
       !(
         'forceRender' in part &&
         part.forceRender === true &&
-        !['image_gen', 'speech'].includes(getToolName(part) ?? '')
+        getToolName(part) !== 'image_gen'
       ) &&
       !interactiveToolIds?.has(part.toolCallId)
     ) {

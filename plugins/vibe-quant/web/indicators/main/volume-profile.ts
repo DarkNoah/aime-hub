@@ -4,6 +4,7 @@ import { volumeProfileOverlay } from './volume-profile/overlay';
 
 export const volumeProfileIndicator: IndicatorDefinition = {
   id: 'volumeProfile',
+  contextKey: 'volumeProfile',
   type: 'main',
   name: '成交量分布',
   defaultVisible: false,

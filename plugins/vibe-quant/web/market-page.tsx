@@ -12,14 +12,7 @@ import {
   ScrollArea,
   Switch,
 } from '@app/plugin-ui';
-import {
-  Activity,
-  ChartCandlestick,
-  Plus,
-  Search,
-  Star,
-  Trash2,
-} from 'lucide-react';
+import { ChartCandlestick, Plus, Search, Star, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   KIND_LABELS,
@@ -31,7 +24,9 @@ import {
   type WatchItem,
 } from '../shared';
 import { MarketChartPanel } from './components/market-chart-panel';
+import { basisProduct, defaultBasisReferences } from '../rolling-basis';
 import { ProductSyncPicker } from './components/product-sync-picker';
+import { MarketOptionPreview } from './components/market-option-preview';
 import { useMarketSearch } from './use-market-search';
 import { useMarketView } from './use-market-view';
 import { derivedPeriod } from '../server/bar-periods';
@@ -57,15 +52,6 @@ import {
   type MarketViewTarget,
 } from '../market-navigation';
 
-const ENGINE_NAMES = { tqsdk: 'TqSdk', tushare: 'Tushare', tdx: '通达信' };
-const STATE_LABELS = {
-  starting: '连接中',
-  syncing: '同步中',
-  closed: '休市',
-  idle: '待订阅',
-  error: '连接中',
-  standby: '待命',
-};
 const price = (value?: number | null) =>
   value == null
     ? '—'
@@ -90,13 +76,6 @@ const errorText = (error: unknown) =>
     : error instanceof Error && error.message === 'UNSUPPORTED_INSTRUMENT'
       ? '当前数据引擎不支持此标的，请切换引擎'
       : '操作失败，请检查连接与插件状态后重试';
-const timeText = (value?: string | null) =>
-  value
-    ? new Date(value).toLocaleTimeString('zh-CN', {
-        timeZone: 'Asia/Shanghai',
-        hour12: false,
-      })
-    : '暂无';
 
 export function MarketPage({
   pluginId,
@@ -129,6 +108,10 @@ export function MarketPage({
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [orderBooks, setOrderBooks] = useState<OrderBook[]>([]);
   const [status, setStatus] = useState<SyncStatus>();
+  const [basisReferences, setBasisReferences] = useState(
+    defaultBasisReferences,
+  );
+  const [syncCoverage, setSyncCoverage] = useState<number | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
   const [listError, setListError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -260,6 +243,7 @@ export function MarketPage({
           status: SyncStatus;
           quotes: Quote[];
           orderBooks: OrderBook[];
+          basisReferences?: Record<string, string>;
         }>(
           pluginId,
           snapshotSymbol
@@ -271,6 +255,7 @@ export function MarketPage({
           setQuotes(data.quotes);
           setOrderBooks(data.orderBooks ?? []);
           setStatus(data.status);
+          setBasisReferences(data.basisReferences ?? defaultBasisReferences);
           setReconnecting(false);
         }
       } catch {
@@ -359,6 +344,12 @@ export function MarketPage({
         }
       : undefined);
   const currentQuote = quotes.find((entry) => entry.symbol === selected);
+  const family = basisProduct(selected);
+  const basisSpot = family && basisReferences[family];
+  const optionSource =
+    item?.kind === 'continuous'
+      ? (currentQuote?.underlying ?? item.underlying)
+      : selected;
   let viewLabel = '实时行情';
   if (chartTarget?.time !== undefined) viewLabel = '交易定位';
   else if (lookup?.error || (viewSymbol && !view) || reconnecting)
@@ -371,43 +362,6 @@ export function MarketPage({
       className="flex flex-col gap-4 xl:h-[calc(100dvh-8.5rem)] xl:min-h-[32rem]"
       data-page-width="full"
     >
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="rounded-lg bg-primary/10 p-2 text-primary">
-            <ChartCandlestick className="size-5" />
-          </div>
-          <div>
-            <h1 className="text-xl font-semibold">
-              量化行情{' '}
-              <span className="ml-2 text-sm font-normal text-muted-foreground">
-                Vibe Quant
-              </span>
-            </h1>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              中国标准时间 UTC+8
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {status?.engine === 'tqsdk' && (
-            <ProductSyncPicker key={pluginId} pluginId={pluginId} />
-          )}
-          <Badge variant="outline">
-            {status ? ENGINE_NAMES[status.engine] : '连接引擎'}
-          </Badge>
-          {status?.clickhouseReadOnly && (
-            <Badge variant="outline">行情不落库</Badge>
-          )}
-          <Badge variant="secondary">
-            <Activity className="mr-1 size-3" />
-            {reconnecting
-              ? '连接中'
-              : status
-                ? STATE_LABELS[status.state]
-                : '连接中'}
-          </Badge>
-        </div>
-      </header>
       {listError && (
         <div
           role="alert"
@@ -424,7 +378,10 @@ export function MarketPage({
         </div>
       )}
       <div className="grid min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border bg-card lg:grid-cols-[240px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_340px] xl:grid-rows-[minmax(0,1fr)] 2xl:grid-cols-[260px_minmax(0,1fr)_360px]">
-        <aside className="flex min-h-0 min-w-0 flex-col border-b lg:border-r lg:border-b-0">
+        <aside
+          aria-labelledby="market-watchlist-title"
+          className="flex min-h-0 min-w-0 flex-col border-b lg:border-r lg:border-b-0"
+        >
           <div className="shrink-0 border-b p-4">
             <Button
               variant="outline"
@@ -437,12 +394,24 @@ export function MarketPage({
             </Button>
           </div>
           <div className="flex shrink-0 items-center justify-between px-4 pt-4 pb-2">
-            <h2 className="flex items-center gap-2 text-sm font-medium">
+            <h2
+              id="market-watchlist-title"
+              className="flex items-center gap-2 text-sm font-medium"
+            >
               <Star className="size-4 text-primary" />
               我的自选
             </h2>
             <Badge variant="secondary">{list.length}</Badge>
           </div>
+          {status?.engine === 'tqsdk' && (
+            <div className="shrink-0 px-4 pb-2">
+              <ProductSyncPicker
+                key={pluginId}
+                pluginId={pluginId}
+                onCoverage={setSyncCoverage}
+              />
+            </div>
+          )}
           <ScrollArea className="h-[220px] lg:h-[586px] xl:h-0 xl:min-h-0 xl:flex-1">
             {loading ? (
               <p className="p-4 text-sm text-muted-foreground" role="status">
@@ -551,33 +520,52 @@ export function MarketPage({
         <section className="flex min-h-0 min-w-0 flex-col">
           {item ? (
             <>
-              {chartTarget && (
-                <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-xs">
-                  {item.name !== selected && (
-                    <span className="font-medium">{item.name}</span>
-                  )}
-                  <span className="min-w-0 truncate font-mono">{selected}</span>
-                  <Badge variant="outline">{viewLabel}</Badge>
-                  {currentQuote?.last != null && (
-                    <span className="tabular-nums">
-                      {price(currentQuote.last)}
+              <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-xs empty:hidden">
+                {chartTarget && (
+                  <>
+                    {item.name !== selected && (
+                      <span className="font-medium">{item.name}</span>
+                    )}
+                    <span className="min-w-0 truncate font-mono">
+                      {selected}
                     </span>
+                    <Badge variant="outline">{viewLabel}</Badge>
+                    {currentQuote?.last != null && (
+                      <span className="tabular-nums">
+                        {price(currentQuote.last)}
+                      </span>
+                    )}
+                    {currentQuote?.time != null && (
+                      <time
+                        className="text-muted-foreground"
+                        dateTime={new Date(
+                          currentQuote.time * 1000,
+                        ).toISOString()}
+                      >
+                        {new Date(currentQuote.time * 1000).toLocaleString(
+                          'zh-CN',
+                          { timeZone: 'Asia/Shanghai', hour12: false },
+                        )}
+                      </time>
+                    )}
+                  </>
+                )}
+                {status?.engine === 'tqsdk' &&
+                  syncCoverage !== null &&
+                  !chartTarget?.monitor &&
+                  !item.expired &&
+                  !item.historyOnly &&
+                  item.kind !== 'option' &&
+                  optionSource && (
+                    <MarketOptionPreview
+                      key={`${pluginId}:${selected}`}
+                      pluginId={pluginId}
+                      source={optionSource}
+                      revision={syncCoverage}
+                      label={chartTarget ? undefined : item.name || selected}
+                    />
                   )}
-                  {currentQuote?.time != null && (
-                    <time
-                      className="text-muted-foreground"
-                      dateTime={new Date(
-                        currentQuote.time * 1000,
-                      ).toISOString()}
-                    >
-                      {new Date(currentQuote.time * 1000).toLocaleString(
-                        'zh-CN',
-                        { timeZone: 'Asia/Shanghai', hour12: false },
-                      )}
-                    </time>
-                  )}
-                </div>
-              )}
+              </div>
               <MarketChartPanel
                 chartClassName="min-h-[440px] lg:min-h-[560px] xl:min-h-0"
                 toolbarActions={(replay) => (
@@ -607,6 +595,30 @@ export function MarketPage({
                       : undefined
                 }
                 priceTick={item.priceTick}
+                basisSource={
+                  !chartTarget?.monitor &&
+                  basisSpot &&
+                  status &&
+                  (item.kind === 'future' || item.kind === 'continuous')
+                    ? {
+                        pluginId,
+                        symbol: selected,
+                        spot: basisSpot,
+                        engine: status.engine,
+                        live:
+                          !item.expired &&
+                          !item.historyOnly &&
+                          view?.mode !== 'history',
+                        actual:
+                          item.kind === 'continuous' &&
+                          optionSource &&
+                          basisProduct(optionSource) === family &&
+                          !optionSource.startsWith('KQ.')
+                            ? optionSource
+                            : undefined,
+                      }
+                    : undefined
+                }
                 volumeProfileSource={
                   chartTarget?.monitor
                     ? undefined
@@ -698,31 +710,6 @@ export function MarketPage({
           }
         />
       </div>
-      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span>
-          {reconnecting || status?.state === 'error'
-            ? '正在连接同步服务'
-            : (status?.message ?? '正在连接同步服务')}{' '}
-          · {status?.clickhouseReadOnly ? '最近接收' : '最近入库'}{' '}
-          {timeText(
-            status?.clickhouseReadOnly
-              ? status.lastReceivedAt
-              : status?.lastWriteAt,
-          )}
-        </span>
-        <span>
-          开市前 {status?.beforeOpenMinutes ?? '—'} 分钟 / 休市后{' '}
-          {status?.afterCloseMinutes ?? '—'} 分钟 ·{' '}
-          <a
-            href="https://www.tradingview.com/"
-            target="_blank"
-            rel="noreferrer"
-            className="underline underline-offset-2"
-          >
-            TradingView
-          </a>
-        </span>
-      </footer>
       {parameterMonitor && (
         <MonitorParametersDialog
           key={parameterMonitor.id}

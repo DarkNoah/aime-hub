@@ -12,6 +12,14 @@ export function parseSpeechOutput(output: unknown, threadId?: string) {
   if (!output || typeof output !== 'object' || Array.isArray(output))
     return null;
   const record = output as Record<string, unknown>;
+  if (record.status === 'queued') {
+    return {
+      queued: true,
+      text: typeof record.text === 'string' ? record.text : undefined,
+      audio: [],
+      failed: false,
+    };
+  }
   const path =
     typeof record.file_path === 'string' ? record.file_path : undefined;
   if (

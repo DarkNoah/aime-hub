@@ -410,7 +410,7 @@ function VoiceLibraryItem({
           }}
         >
           <AudioClip
-            compact
+            layout="compact"
             src={audioApi.raw(voice.audioPath)}
             filename={voice.name}
             className="flex-1"

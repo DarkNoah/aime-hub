@@ -16,6 +16,7 @@ import {
   type Anchor,
   type Drawing,
   type DrawingPart,
+  type NoteDrawing,
   type Point,
   type PositionDrawing,
 } from './model';
@@ -31,12 +32,14 @@ import {
 } from './fibonacci-renderer';
 
 export type PriceSeries = ISeriesApi<'Candlestick'> | ISeriesApi<'Line'>;
+const NOTE_RADIUS = 9;
 
 /** A native series primitive follows both chart scales without adding time points. */
 export class DrawingPrimitive implements ISeriesPrimitive {
   bars: Bar[] = [];
   drawings: Drawing[] = [];
   selected: string | null = null;
+  selectedAnchor: Anchor | null = null;
   preview: Drawing | null = null;
   private requestUpdate = () => {};
   private readonly views: IPrimitivePaneView[] = [
@@ -71,7 +74,18 @@ export class DrawingPrimitive implements ISeriesPrimitive {
     return x === null || y === null ? null : { x, y };
   }
 
-  segment(drawing: Drawing): [Point, Point] | null {
+  private notePoint(anchor: Anchor): Point | null {
+    const last = this.bars.at(-1);
+    if (
+      !last ||
+      anchor.time < this.bars[0].time ||
+      anchor.time >= barEndTime(last)
+    )
+      return null;
+    return this.point(anchor);
+  }
+
+  segment(drawing: Exclude<Drawing, NoteDrawing>): [Point, Point] | null {
     if (!this.bars.length) return null;
     if (drawing.kind === 'horizontal') {
       const y = this.series.priceToCoordinate(drawing.price);
@@ -143,6 +157,15 @@ export class DrawingPrimitive implements ISeriesPrimitive {
     if (point.x < 0 || point.x > width || point.y < 0 || point.y > height)
       return null;
     for (const drawing of [...this.drawings].reverse()) {
+      if (drawing.kind === 'note') {
+        const center = this.notePoint(drawing.start);
+        if (
+          center &&
+          Math.hypot(point.x - center.x, point.y - center.y) <= NOTE_RADIUS + 3
+        )
+          return { id: drawing.id, part: 'line' };
+        continue;
+      }
       if (drawing.kind === 'position') {
         const geometry = this.positionGeometry(drawing);
         const part =
@@ -201,6 +224,29 @@ export class DrawingPrimitive implements ISeriesPrimitive {
         ...this.drawings,
         ...(this.preview ? [this.preview] : []),
       ]) {
+        if (drawing.kind === 'note') {
+          const center = this.notePoint(drawing.start);
+          if (!center) continue;
+          const { x, y } = center;
+          ctx.save();
+          ctx.strokeStyle = drawing.color ?? defaultColor;
+          ctx.fillStyle = dark ? '#18212e' : '#ffffff';
+          ctx.lineWidth = drawing.id === this.selected ? 2.5 : 1.5;
+          ctx.beginPath();
+          ctx.arc(x, y, NOTE_RADIUS, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.lineWidth = 1.5;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(x - 4, y - 2);
+          ctx.lineTo(x + 4, y - 2);
+          ctx.moveTo(x - 4, y + 2);
+          ctx.lineTo(x + 1, y + 2);
+          ctx.stroke();
+          ctx.restore();
+          continue;
+        }
         if (drawing.kind === 'position') {
           const geometry = this.positionGeometry(drawing);
           if (geometry)
@@ -271,6 +317,18 @@ export class DrawingPrimitive implements ISeriesPrimitive {
             ctx.stroke();
           }
         }
+        ctx.restore();
+      }
+      const anchor = this.selectedAnchor && this.notePoint(this.selectedAnchor);
+      if (anchor) {
+        ctx.save();
+        ctx.fillStyle = defaultColor;
+        ctx.strokeStyle = dark ? '#18212e' : '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(anchor.x, anchor.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
         ctx.restore();
       }
     });

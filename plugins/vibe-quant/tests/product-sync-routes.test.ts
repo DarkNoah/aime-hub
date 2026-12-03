@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
 import test from 'node:test';
 import { Hono } from 'hono';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
@@ -9,6 +10,10 @@ import { MarketStore } from '../server/clickhouse.js';
 import { StateStore } from '../server/state-store.js';
 import { ProductSyncStore } from '../server/product-sync/store.js';
 import { productSyncRoutes } from '../server/product-sync/routes.js';
+import {
+  createPreviewCalculator,
+  readOptionPreview,
+} from '../server/product-sync/option-preview.js';
 import { watchlistRoutes } from '../server/watchlist-routes.js';
 
 test('a saved selection uses the authenticated account, and rejects wildcards and non-Tq engines', async () => {
@@ -41,7 +46,16 @@ test('a saved selection uses the authenticated account, and rejects wildcards an
   });
   app.route(
     '/product-sync',
-    productSyncRoutes(() => ({ config: { ...config, engine }, products })),
+    productSyncRoutes(
+      () => ({ config: { ...config, engine }, products }),
+      async (owner, source, mode) => {
+        assert.deepEqual(
+          [owner, source, mode],
+          ['reader', 'CFFEX.IF2612', undefined],
+        );
+        return { available: true };
+      },
+    ),
   );
   const select = (key: string) =>
     app.request('/product-sync', {
@@ -51,12 +65,18 @@ test('a saved selection uses the authenticated account, and rejects wildcards an
     });
   assert.equal((await select('CFFEX.*')).status, 400);
   assert.equal((await select('CFFEX.MO')).status, 200);
+  const preview = '/product-sync/option-preview?symbol=CFFEX.IF2612';
+  assert.deepEqual(await (await app.request(preview)).json(), {
+    available: true,
+  });
+  assert.equal((await app.request(preview + '&mode=unknown')).status, 400);
   assert.equal(
     (await (await app.request('/product-sync')).json()).writable,
     false,
   );
   engine = 'tdx';
   assert.equal((await select('CFFEX.MO')).status, 400);
+  assert.equal((await app.request(preview)).status, 400);
 });
 
 test(
@@ -95,9 +115,29 @@ test(
       '/',
       watchlistRoutes(() => ({ config, state, store })),
     );
+    const calculate = createPreviewCalculator(
+      resolve(import.meta.dirname, '..'),
+      async () =>
+        resolve(
+          process.env.QUANT_PYTHON ??
+            'workspaces/plugins/vibe-quant/.venv/bin/python',
+        ),
+    );
     app.route(
       '/product-sync',
-      productSyncRoutes(() => ({ config, products })),
+      productSyncRoutes(
+        () => ({ config, products }),
+        (owner, source, mode, signal) =>
+          readOptionPreview(
+            products,
+            store,
+            calculate,
+            owner,
+            source,
+            mode,
+            signal,
+          ),
+      ),
     );
     const write = (path: string, method: string, body: unknown) =>
       app.request(path, {
@@ -310,5 +350,85 @@ test(
     assert.equal(await state.owns('reader', missing), false);
     assert.equal((await search('IM2609'))[0].localHistory, true);
     assert.deepEqual(await state.subscriptions('tqsdk'), [live.symbol]);
+
+    await t.test(
+      'previews only synchronized options for the same account, underlying and closed minute',
+      async () => {
+        const source = 'CFFEX.IM2701';
+        const put = 'CFFEX.MO2701-P-5100';
+        const minute = Date.parse('2026-11-20T10:00:00+08:00') / 1000;
+        const bar = (symbol: string, close: number, time = minute) => ({
+          symbol,
+          duration: 60,
+          time,
+          open: close,
+          close,
+          high: close,
+          low: close,
+          volume: 20,
+        });
+        const read = async (symbol: string, selected = true) =>
+          (
+            await app.request(
+              '/product-sync/option-preview?symbol=' +
+                symbol +
+                (selected ? '&mode=time_value_third' : ''),
+            )
+          ).json();
+        await state.saveCatalog('tqsdk', [{ ...live, symbol: put }]);
+        await store.write(
+          'tqsdk',
+          [],
+          [
+            bar(source, 5200),
+            bar('SSE.000852', 5050),
+            bar(live.symbol, 75),
+            bar(put, 75),
+          ],
+        );
+        assert.deepEqual(await read(source, false), { available: true });
+        assert.deepEqual(await read(source), {
+          available: true,
+          asOf: minute + 60,
+          call: live.symbol,
+          put,
+        });
+        assert.deepEqual(await read('CFFEX.IM2702'), { available: false });
+        assert.deepEqual(await read('SSE.600000'), { available: false });
+        await products.setSelected('tqsdk', 'another-user', 'CFFEX.MO', true);
+        await products.setSelected('tqsdk', 'reader', 'CFFEX.MO', false);
+        assert.deepEqual(await read(source), { available: false });
+        await products.setSelected('tqsdk', 'reader', put, true);
+        assert.deepEqual(await read(source), {
+          available: true,
+          asOf: minute + 60,
+          call: null,
+          put,
+        });
+        await store.write('tqsdk', [], [bar(source, 5200, minute + 60)]);
+        assert.equal((await read(source)).waitingFor, 'SSE.000852');
+        const commodity = {
+          ...live,
+          symbol: 'SHFE.au2612C700',
+          underlying: 'SHFE.au2612',
+          optionRight: 'C' as const,
+          strike: 700,
+          volumeMultiple: 1000,
+        };
+        await state.saveCatalog('tqsdk', [commodity]);
+        await products.setSelected('tqsdk', 'reader', commodity.symbol, true);
+        await store.write(
+          'tqsdk',
+          [],
+          [bar(commodity.underlying, 710), bar(commodity.symbol, 15)],
+        );
+        assert.deepEqual(await read(commodity.underlying), {
+          available: true,
+          asOf: minute + 60,
+          call: commodity.symbol,
+          put: null,
+        });
+      },
+    );
   },
 );

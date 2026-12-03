@@ -49,7 +49,7 @@ export function RoomUrlAttachment({ file }: { file: GroupChatUrlFile }) {
       )}
       {mime?.startsWith('audio/') && (
         <AudioClip
-          compact
+          layout="compact"
           src={url.href}
           filename={file.name}
           mediaType={mime}

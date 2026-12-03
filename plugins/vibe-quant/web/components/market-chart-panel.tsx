@@ -34,6 +34,7 @@ import { IndicatorControls } from '../indicators/indicator-controls';
 import { useIndicators } from '../indicators/use-indicators';
 import type { useMarketBars } from '../use-market-bars';
 import type { VolumeProfileSource } from '../indicators/main/volume-profile/use-volume-profile';
+import type { BasisSource } from '../indicators/sub/rolling-basis/use-rolling-basis';
 import { useCandleReplay } from '../replay/use-candle-replay';
 import { ReplayControls } from '../replay/controls';
 import { replayStrategyKey } from '../replay/strategy-state';
@@ -70,6 +71,7 @@ interface MarketChartPanelProps {
   hiddenStrategyIds?: ReadonlySet<string>;
   toolbarActions?: ReactNode | ((replay?: StrategyReplayView) => ReactNode);
   volumeProfileSource?: VolumeProfileSource;
+  basisSource?: BasisSource;
   latestLabel?: string;
   emptyHint?: string;
   chartClassName?: string;
@@ -89,6 +91,7 @@ function ChartWorkspace({
   hiddenStrategyIds,
   toolbarActions,
   volumeProfileSource,
+  basisSource,
   latestLabel = '最新行情',
   emptyHint = '首次订阅需要加载历史数据。请确认当前引擎具备此标的行情权限。',
   chartClassName,
@@ -183,6 +186,8 @@ function ChartWorkspace({
             </Select>
             <IndicatorControls
               intraday={intraday}
+              basisAvailable={!!basisSource}
+              basisMinute={duration === 60}
               preferences={indicators.preferences}
               onVisibleChange={indicators.setVisible}
               onParametersChange={indicators.setParameters}
@@ -228,6 +233,7 @@ function ChartWorkspace({
           strategyHints={replaying ? strategies.items : strategyHints}
           hiddenStrategyIds={hiddenStrategyIds}
           volumeProfileSource={volumeProfileSource}
+          basisSource={basisSource}
         />
         {!bars.length && (
           <div className="absolute inset-0 flex items-center justify-center px-8 text-center">

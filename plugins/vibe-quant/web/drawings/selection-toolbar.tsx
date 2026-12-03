@@ -11,10 +11,12 @@ const COLORS = [
 
 export function DrawingSelectionToolbar({
   color,
+  isNote,
   onColor,
   onDelete,
 }: {
   color?: string;
+  isNote: boolean;
   onColor: (color: string | undefined) => void;
   onDelete: () => void;
 }) {
@@ -77,8 +79,8 @@ export function DrawingSelectionToolbar({
       <Button
         variant="ghost"
         size="icon-sm"
-        aria-label="删除此划线"
-        title="删除此划线"
+        aria-label={isNote ? '删除此备注' : '删除此划线'}
+        title={isNote ? '删除此备注' : '删除此划线'}
         className="text-destructive hover:bg-destructive/10 hover:text-destructive"
         onClick={onDelete}
       >

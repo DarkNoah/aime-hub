@@ -1059,7 +1059,11 @@ test(
         ];
         return route.fulfill({
           json: {
-            status: { engine: 'tqsdk', state: 'syncing' },
+            status: {
+              engine: 'tqsdk',
+              state: 'syncing',
+              message: '实时订阅已连接',
+            },
             quotes: subscribed.map((symbol) => ({
               symbol,
               time: start,
@@ -1158,6 +1162,13 @@ test(
     }
 
     await page.goto(marketUrl);
+    const watchlist = page.getByRole('complementary', { name: '我的自选' });
+    await watchlist.getByRole('button', { name: '自动同步品种' }).click();
+    const productSearch = page.getByRole('textbox', { name: '搜索品种' });
+    await productSearch.waitFor();
+    await productSearch.press('Escape');
+    assert.equal(await page.getByText('量化行情', { exact: false }).count(), 0);
+    assert.equal(await page.getByText('实时订阅已连接').count(), 0);
     await page.getByRole('button', { name: '移除 IM2610 自选' }).click();
     await page
       .getByRole('button', { name: '移除 IM2610 自选' })
@@ -1304,6 +1315,115 @@ test(
         assert.deepEqual([...favorites], []);
       },
     );
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  'smart option preview requires a rule and follows main-contract rolls',
+  { timeout: 90000 },
+  async (t) => {
+    const { page, marketUrl, errors } = await marketBrowser(t);
+    const main = 'KQ.m@CFFEX.IM',
+      stock = 'SSE.600000',
+      future = 'SHFE.au2612';
+    let actual = 'CFFEX.IM2612';
+    let putStrike = 7000;
+    const picks = [];
+    const instruments = [
+      [main, 'IM主连', 'continuous'],
+      [stock, '浦发银行', 'stock'],
+      [future, '沪金2612', 'future'],
+    ].map(([symbol, name, kind]) => ({
+      symbol,
+      name,
+      kind,
+      enabled: true,
+      priceTick: 0.2,
+    }));
+    await page.route('**/api/plugins/vibe-quant/**', async (route) => {
+      const url = new URL(route.request().url());
+      const symbol = url.searchParams.get('symbol');
+      let json = [];
+      if (url.pathname.endsWith('/watchlist')) json = instruments;
+      if (url.pathname.endsWith('/snapshot'))
+        json = {
+          status: { engine: 'tqsdk' },
+          quotes: [{ symbol: main, underlying: actual }],
+          orderBooks: [],
+        };
+      if (url.pathname.endsWith('/product-sync'))
+        json = { options: [], matched: 2, ready: 2 };
+      if (url.pathname.endsWith('/monitors/positions'))
+        json = {
+          open: [],
+          history: [],
+          strategies: [],
+          monitors: [],
+          monthly: [],
+          next: null,
+        };
+      if (url.pathname.endsWith('/option-preview')) {
+        json = { available: symbol !== stock };
+        const mode = url.searchParams.get('mode');
+        if (mode) {
+          picks.push([symbol, mode]);
+          const series = symbol.replace('IM', 'MO');
+          json = {
+            ...json,
+            asOf: start + 60,
+            call: series + '-C-7000',
+            put: series + '-P-' + putStrike,
+          };
+        }
+      }
+      await route.fulfill({ json });
+    });
+    await page.goto(marketUrl, {
+      waitUntil: 'domcontentloaded',
+      timeout: 60000,
+    });
+    const select = page.getByRole('combobox', { name: '智能选约规则' });
+    await select.waitFor({ timeout: 60000 });
+    assert.deepEqual(picks, []);
+    await select.click();
+    await page.getByRole('option', { name: '三分之一时间价值' }).click();
+    await page.getByText('CFFEX.MO2612-C-7000', { exact: true }).waitFor();
+    await page.getByText('CFFEX.MO2612-P-7000', { exact: true }).waitFor();
+    putStrike = 7100;
+    await page
+      .getByText('CFFEX.MO2612-P-7100', { exact: true })
+      .waitFor({ timeout: 25000 });
+    actual = 'CFFEX.IM2701';
+    await page.getByText('CFFEX.MO2701-C-7000', { exact: true }).waitFor();
+    assert.equal(
+      await page.getByText('CFFEX.MO2612-P-7100', { exact: true }).count(),
+      0,
+    );
+    await select.click();
+    await page.getByRole('option', { name: '智能选约 · 关闭' }).click();
+    assert.equal(
+      await page.getByText('CFFEX.MO2701-C-7000', { exact: true }).count(),
+      0,
+    );
+    const stockCheck = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname.endsWith('/option-preview') &&
+        url.searchParams.get('symbol') === stock
+      );
+    });
+    await page.getByRole('button', { name: /浦发银行.*SSE.600000/ }).click();
+    await stockCheck;
+    await select.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: /沪金2612.*SHFE.au2612/ }).click();
+    await select.waitFor();
+    assert.match(await select.innerText(), /关闭/);
+    assert.deepEqual(
+      [...new Set(picks.map(([symbol]) => symbol))],
+      ['CFFEX.IM2612', 'CFFEX.IM2701'],
+    );
+    assert.ok(picks.every(([, mode]) => mode === 'time_value_third'));
     assert.deepEqual(errors, []);
   },
 );

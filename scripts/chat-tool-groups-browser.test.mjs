@@ -46,7 +46,7 @@ window.longToolName=longToolName;
 const tool=(id)=>({...(id==='step_07'?{type:'dynamic-tool',toolName:longToolName}:{type:'tool-'+id}),toolCallId:id,state:'output-available',input:{path:id+'.txt'},output:'Result '+id});
 const user={id:'turn',role:'user',parts:[{type:'text',text:'请分析并展示执行结果'}]};
 const image={type:'tool-image_gen',toolCallId:'image',forceRender:true,state:'output-available',input:{},output:{file_path:'generated.png',content:[{type:'image',mimeType:'image/png',url:'data:image/png;base64,${png}'}]}};
-const speech={type:'tool-speech',toolCallId:'speech',forceRender:true,state:'output-available',input:{},output:{file_path:'speech.wav',duration:1,sample_rate:24000}};
+const speech={type:'tool-speech',toolCallId:'speech',forceRender:true,state:'output-available',input:{input:'我们先回顾昨天讨论的内容，再确认本周的三个优先事项。会议结束前，请大家一起核对负责人和交付时间。'},output:{file_path:'speech.wav',duration:1,sample_rate:24000}};
 const ask={type:'tool-ask_user',toolCallId:'ask',forceRender:true,state:'output-available',input:{question:'你选择哪个方案？',options:[{label:'方案 A'},{label:'方案 B'}],selectionMode:'single_select'},output:'方案 A'};
 const panel={type:'tool-intelligent_ui',toolCallId:'panel',forceRender:true,state:'output-available',input:{html:'<p>交互面板内容</p>',title:'结果面板',waitForResponse:false},output:{ok:true}};
 window.snapshot={thread:{id:'thread',title:'Fixture',status:'running',projectId:null,queue:[],queueCount:0},activeMessageId:'assistant',activeTurnId:'turn',thinking:true,canContinue:false,turns:[{id:'turn',user,assistant:{id:'assistant',role:'assistant',parts:[{type:'text',text:'正在分析第一部分',state:'streaming'},group('first',22),{type:'text',text:'第一部分已完成'},image,group('second',2,{state:'failed',statusCounts:{success:0,failed:2,running:0}}),{type:'text',text:'分析结束'},speech,ask,panel,{type:'text',text:'继续核对'}]},toolCount:24,assetRevision:'media',revision:'initial'}],toolInteractions:[],history:{cursor:null,hasMore:false}};
@@ -84,7 +84,16 @@ createRoot(document.getElementById('root')).render(<SessionContext.Provider valu
           if (req.url?.startsWith('/api/threads/thread/files/raw?')) {
             const wav = Buffer.alloc(44 + 48000);
             wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVE',8);wav.write('fmt ',12);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(24000,24);wav.writeUInt32LE(48000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(48000,40);
-            res.setHeader('Content-Type', 'audio/wav');res.end(wav);return;
+            res.setHeader('Content-Type', 'audio/wav');
+            res.setHeader('Accept-Ranges', 'bytes');
+            const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+            if (range) {
+              const start = Number(range[1]);
+              const end = range[2] ? Number(range[2]) : wav.length - 1;
+              res.writeHead(206, {'Content-Range':`bytes ${start}-${end}/${wav.length}`, 'Content-Length':end-start+1});
+              res.end(wav.subarray(start, end+1));
+            } else res.end(wav);
+            return;
           }
           if (req.url?.split('?')[0] !== '/') return next();
           res.setHeader('Content-Type', 'text/html');
@@ -119,6 +128,24 @@ createRoot(document.getElementById('root')).render(<SessionContext.Provider valu
   await page.getByText('正在分析第一部分',{exact:true}).waitFor();
   await page.getByRole('img',{name:'generated.png',exact:true}).waitFor();
   await page.locator('audio').waitFor({state:'attached'});
+  const speechCard = page.getByRole('region', {name:'语音生成',exact:true});
+  const transcript = speechCard.getByText('我们先回顾昨天讨论的内容，再确认本周的三个优先事项。会议结束前，请大家一起核对负责人和交付时间。', {exact:true});
+  assert.ok(await transcript.isVisible());
+  assert.ok((await speechCard.boundingBox()).height <= 80);
+  await speechCard.getByRole('button', {name:'查看详情'}).click();
+  assert.ok(await transcript.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight > 32));
+  await speechCard.getByRole('button', {name:'收起详情'}).click();
+  await page.setViewportSize({width:320,height:740});
+  const controls = speechCard.locator('[data-slot="audio-player"]');
+  assert.ok(await controls.evaluate(el => el.scrollWidth <= el.clientWidth));
+  const seek = speechCard.getByRole('slider');
+  assert.ok((await seek.boundingBox()).width >= 32);
+  await page.waitForFunction(() => document.querySelector('audio')?.seekable.length > 0);
+  await seek.click();
+  await page.waitForFunction(() => document.querySelector('audio')?.currentTime > 0.2);
+  await page.setViewportSize({width:1100,height:1000});
+  await speechCard.locator('media-play-button').click();
+  await page.waitForFunction(() => document.querySelector('audio')?.paused === false);
   await page.getByText('你选择哪个方案？',{exact:true}).waitFor();
   await page.locator('iframe[title="结果面板"]').waitFor();
   assert.deepEqual(await page.evaluate(()=>window.calls),[]);
@@ -276,8 +303,23 @@ createRoot(document.getElementById('root')).render(<SessionContext.Provider valu
     window.source.dispatchEvent(new MessageEvent('update',{data:JSON.stringify({...window.snapshot,history:undefined})}));
   });
   await page.getByText('图片生成失败，请重试',{exact:true}).waitFor();
-  await page.getByText('speech',{exact:true}).waitFor();
+  await speechCard.getByText('正在生成语音…',{exact:true}).waitFor();
+  assert.ok(await transcript.isVisible());
   assert.equal(await page.locator('audio').count(),0);
+  await page.evaluate(() => {
+    const turn = window.snapshot.turns.find(turn => turn.id === 'turn');
+    const speech = turn.assistant.parts.find(part => part.toolCallId === 'speech');
+    Object.assign(speech, {
+      state: 'output-available',
+      input: {},
+      output: JSON.stringify({status:'queued', playback_id:'live', text:'这段语音已加入队列。'}),
+    });
+    turn.revision = 'queued-speech';
+    window.source.dispatchEvent(new MessageEvent('update',{data:JSON.stringify({...window.snapshot,history:undefined})}));
+  });
+  await speechCard.getByText('已加入播放队列', {exact:true}).waitFor();
+  assert.ok(await speechCard.getByText('这段语音已加入队列。', {exact:true}).isVisible());
+  assert.equal(await speechCard.locator('audio').count(),0);
   await page.setViewportSize({width:390,height:844});
   await resetViewportForScreenshot();
   await page.screenshot({path:'/tmp/chat-tool-groups-mobile.png',fullPage:true});

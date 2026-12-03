@@ -56,6 +56,16 @@ def convert_bar(row: dict, item: Instrument, calendar: TradingCalendar) -> Bar:
                row['open'], row['high'], row['low'], row['close'], row['volume'])
 
 
+def trading_day_volumes(prefix_rows, calendar):
+    totals = defaultdict(float)
+    for row in prefix_rows:
+        local = datetime.fromtimestamp(row['stamp'], calendar.timezone)
+        day = (calendar.trading_day(row['stamp'], futures=True) if local.hour >= 18 or local.hour < 6
+               else local.date().isoformat())
+        totals[row['symbol'], day] += row['lots']
+    return totals
+
+
 def option_bars(client, items, start, end, calendar):
     """Merge archived minutes with same-day volume observed strictly before the window."""
     def page(symbols):
@@ -63,11 +73,7 @@ def option_bars(client, items, start, end, calendar):
         prefix = defaultdict(float)
         totals = {}
         if options:
-            for row in client.option_volume_prefix(options, start):
-                local = datetime.fromtimestamp(row['stamp'], calendar.timezone)
-                day = (calendar.trading_day(row['stamp'], futures=True) if local.hour >= 18 or local.hour < 6
-                       else local.date().isoformat())
-                prefix[row['symbol'], day] += row['lots']
+            prefix = trading_day_volumes(client.option_volume_prefix(options, start), calendar)
         for row in client.option_minute_rows(symbols, start, end):
             item = items[row['symbol']]
             bar = convert_bar(row, item, calendar)

@@ -276,9 +276,9 @@ export function DrawingToolbar({
           <DialogHeader>
             <DialogTitle>清空划线</DialogTitle>
             <DialogDescription>
-              删除当前视图的 {state.count} 条划线。
+              删除当前视图的全部划线和备注，共 {state.count} 项。
               {state.sharedCount > 0 &&
-                `其中 ${state.sharedCount} 条跨周期线也会从该标的的其他周期删除。`}
+                `其中 ${state.sharedCount} 项跨周期标注也会从该标的的其他周期删除。`}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

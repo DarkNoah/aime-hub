@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import { parseBasisReferences } from '../rolling-basis.js';
 import type { PluginConfig } from '@app/plugin-sdk';
 
 const schema = z
   .object({
     engine: z.enum(['tqsdk', 'tushare', 'tdx']),
+    basisSpotReferences: z.string().optional(),
     clickhouseUrl: z.url().refine((value) => {
       const url = new URL(value);
       return (
@@ -43,6 +45,15 @@ const schema = z
     maxSubscriptions: z.number().int().min(1).max(500),
   })
   .superRefine((value, ctx) => {
+    try {
+      parseBasisReferences(value.basisSpotReferences ?? '');
+    } catch (error) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['basisSpotReferences'],
+        message: (error as Error).message,
+      });
+    }
     if (value.engine === 'tdx') {
       const lines = value.tdxServers
         .split(/\r?\n/)

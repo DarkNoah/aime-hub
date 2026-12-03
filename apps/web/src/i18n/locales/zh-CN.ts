@@ -1317,6 +1317,8 @@ export const zhCN = {
   'tools.invalidTranscriptionsModel': '请选择已启用供应商中的可用 ASR 模型。',
   'tools.speech': '语音生成',
   'chat.speech.playback': '语音播放',
+  'chat.speech.queuedLabel': '已加入播放队列',
+  'chat.speech.sampleRate': '采样率',
   'chat.speech.playing': '正在播放',
   'chat.speech.blocked': '待播放',
   'chat.speech.resume': '播放语音',

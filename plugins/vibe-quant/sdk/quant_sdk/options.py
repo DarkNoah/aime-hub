@@ -47,6 +47,47 @@ def catalog_option(meta, source, fees, calendar):
                       strike=strike, expiry_day=expiry)
 
 
+def choose_option(instruments, right, reference, minute, participation_rate, mode):
+    """Rank one side of a chain using only bars from the reference's completed minute."""
+    candidates = []
+    spots = {reference.symbol: reference}
+    for item in instruments:
+        symbol = item.symbol
+        if not item.tradable or item.option_right != right or (item.expiry_day and item.expiry_day < reference.trading_day):
+            continue
+        bar = minute(symbol)
+        if not bar or bar.close <= 0 or bar.day_volume is None or floor(bar.volume * participation_rate) < 1:
+            continue
+        underlying = item.option_underlying
+        if underlying not in spots:
+            spots[underlying] = minute(underlying)
+        spot = spots[underlying]
+        if not spot or spot.close <= 0:
+            continue
+        intrinsic = max(0., (spot.close - item.strike) * (1 if right == 'C' else -1))
+        if intrinsic > bar.close:
+            continue
+        share = (bar.close - intrinsic) / bar.close
+        expiry_week = bool(item.expiry_day and
+                           date.fromisoformat(item.expiry_day).isocalendar()[:2] ==
+                           date.fromisoformat(bar.trading_day).isocalendar()[:2])
+        # Round only floating-point noise when comparing economically identical shares.
+        rank = (round(abs(share - 1 / 3), 12), abs(bar.day_volume - 1000))
+        decision = dict(symbol=symbol, mode=mode, reference_symbol=underlying,
+                        reference_price=spot.close, intrinsic_value=intrinsic, time_value_ratio=share,
+                        premium=bar.close, volume=bar.volume, day_volume=bar.day_volume,
+                        expiry_day=item.expiry_day, expiry_week=expiry_week)
+        candidates.append((rank, decision))
+    if not candidates:
+        return None, '无同分钟有效标的价、权利金、当日累计量且可成交一手的期权'
+    best_rank = min(rank for rank, _ in candidates)
+    tied = [quote for rank, quote in candidates if rank == best_rank]
+    in_week = [quote for quote in tied if quote['expiry_week']]
+    if in_week:
+        return min(in_week, key=lambda q: (abs(q['premium'] - 200), q['symbol'])), ''
+    return min(tied, key=lambda q: q['symbol']), ''
+
+
 class OptionRouter:
     def __init__(self, context, settings):
         self.allow_unsettled_expiry = False
@@ -177,45 +218,14 @@ class OptionRouter:
             return None, '缺少信号标的当分钟参考价'
         chain = index_chain(source)
         symbols = self.by_month.get(chain, ()) if chain else self.by_underlying.get(source, ())
-        right = 'C' if direction > 0 else 'P'
-        candidates = []
-        spots = {source: reference}
-        for symbol in symbols:
-            item = self.ctx.data.instrument(symbol)
-            if not item.tradable or item.option_right != right or (item.expiry_day and item.expiry_day < reference.trading_day):
-                continue
-            bar = self._minute(symbol, reference.end_time)
-            if not bar or bar.close <= 0 or bar.day_volume is None or floor(bar.volume * self.broker.config.participation_rate) < 1:
-                continue
-            underlying = item.option_underlying
-            if underlying not in spots:
-                spots[underlying] = (self._minute(underlying, reference.end_time)
-                                     if underlying in self.ctx.data._instruments else None)
-            spot = spots[underlying]
-            if not spot or spot.close <= 0:
-                continue
-            intrinsic = max(0., (spot.close - item.strike) * (1 if right == 'C' else -1))
-            if intrinsic > bar.close:
-                continue
-            share = (bar.close - intrinsic) / bar.close
-            expiry_week = bool(item.expiry_day and
-                               date.fromisoformat(item.expiry_day).isocalendar()[:2] ==
-                               date.fromisoformat(bar.trading_day).isocalendar()[:2])
-            # Round only floating-point noise when comparing economically identical shares.
-            rank = (round(abs(share - 1 / 3), 12), abs(bar.day_volume - 1000))
-            decision = dict(symbol=symbol, mode=self.settings.mode, reference_symbol=underlying,
-                            reference_price=spot.close, intrinsic_value=intrinsic, time_value_ratio=share,
-                            premium=bar.close, volume=bar.volume, day_volume=bar.day_volume,
-                            expiry_day=item.expiry_day, expiry_week=expiry_week)
-            candidates.append((rank, decision))
-        if not candidates:
-            return None, '无同分钟有效标的价、权利金、当日累计量且可成交一手的期权'
-        best_rank = min(rank for rank, _ in candidates)
-        tied = [quote for rank, quote in candidates if rank == best_rank]
-        in_week = [quote for quote in tied if quote['expiry_week']]
-        if in_week:
-            return min(in_week, key=lambda q: (abs(q['premium'] - 200), q['symbol'])), ''
-        return min(tied, key=lambda q: q['symbol']), ''
+
+        def minute(symbol):
+            if symbol in self.ctx.data._instruments:
+                return self._minute(symbol, reference.end_time)
+            return None
+
+        return choose_option((self.ctx.data.instrument(s) for s in symbols), 'C' if direction > 0 else 'P',
+                             reference, minute, self.broker.config.participation_rate, self.settings.mode)
 
     def _chart_decision(self):
         reference = self._reference_at(self.signal, self.ctx.now)

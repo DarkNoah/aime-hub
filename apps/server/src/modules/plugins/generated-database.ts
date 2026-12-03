@@ -32,6 +32,17 @@ export const pluginDatabases: {
           default: 'tqsdk',
         },
         {
+          key: 'basisSpotReferences',
+          label: '期货品种与现货配对',
+          description:
+            '滚动升贴水率内置 IF、IH、IC、IM。其他品种每行填写 交易所.品种=现货行情代码，现货须有同币种、同报价单位的分钟行情。相同品种会覆盖默认配对。',
+          group: '行情指标',
+          required: false,
+          type: 'text',
+          placeholder: 'CFFEX.IM=SSE.000852',
+          multiline: true,
+        },
+        {
           key: 'tqUser',
           label: '天勤账号',
           description:

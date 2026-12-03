@@ -1,8 +1,10 @@
 import type { Bar } from '../../shared';
 import type { VolumeProfileData } from '../../volume-profile';
+import type { BasisMinute } from '../../rolling-basis';
 
 export interface IndicatorContext {
   volumeProfile?: VolumeProfileData;
+  basis?: ReadonlyMap<number, BasisMinute>;
 }
 
 export type IndicatorType = 'main' | 'sub';
@@ -50,6 +52,7 @@ export interface IndicatorPlot {
   lineWidth?: 1 | 2 | 3 | 4;
   data: IndicatorPoint[];
   zeroLine?: boolean;
+  dashed?: boolean;
   referenceLines?: { value: number; color: string }[];
   /** Decorations attached to this plot's pane and value scale. */
   overlay?: IndicatorPlotOverlay;
@@ -77,7 +80,9 @@ export interface IndicatorPlotOverlay {
 /** Series-pane drawings; coordinates are indices in the loaded bar window. */
 export interface IndicatorDrawing {
   id: string;
-  kind: 'line' | 'box' | 'label';
+  kind: 'line' | 'box' | 'label' | 'marker';
+  markerShape?: 'triangle' | 'outline' | 'chevron';
+  avoidOverlap?: boolean;
   from: number;
   to: number;
   top: number;
@@ -126,13 +131,27 @@ export interface IndicatorDefinition {
   parameters: readonly IndicatorParameter[];
   defaultVisible: boolean;
   requiresCandles?: boolean;
-  priceFormat?: 'price' | 'volume' | 'oscillator';
+  priceFormat?: 'price' | 'volume' | 'oscillator' | 'percent' | 'bp';
+  contextKey?: keyof IndicatorContext;
+  /** A second scale and pane controlled by the same indicator and settings. */
+  companionPane?: Pick<
+    IndicatorDefinition,
+    | 'id'
+    | 'type'
+    | 'render'
+    | 'renderOverlay'
+    | 'precision'
+    | 'priceFormat'
+    | 'contextKey'
+    | 'paneWeight'
+  >;
   precision?: number;
   paneWeight?: number;
   validate?: (parameters: IndicatorParameters) => string | undefined;
   render: (
     bars: readonly Bar[],
     parameters: IndicatorParameters,
+    context?: IndicatorContext,
   ) => IndicatorPlot[];
   renderOverlay?: (
     bars: readonly Bar[],

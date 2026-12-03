@@ -29,11 +29,15 @@ export function IndicatorControls({
   onVisibleChange,
   onParametersChange,
   intraday = false,
+  basisAvailable = false,
+  basisMinute = false,
 }: {
   preferences: IndicatorPreferences;
   onVisibleChange: (id: string, visible: boolean) => void;
   onParametersChange: (id: string, parameters: IndicatorParameters) => void;
   intraday?: boolean;
+  basisAvailable?: boolean;
+  basisMinute?: boolean;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const definition = INDICATORS.find((indicator) => indicator.id === editing);
@@ -42,12 +46,15 @@ export function IndicatorControls({
       <div className="flex shrink-0 items-center gap-2" aria-label="图表指标">
         {GROUPS.map((group) => {
           const indicators = INDICATORS.filter(
-            (indicator) => indicator.type === group.type,
+            (indicator) =>
+              indicator.type === group.type &&
+              (indicator.id !== 'rollingBasis' || basisAvailable),
           );
           const visible = indicators.filter(
             (indicator) =>
               preferences[indicator.id].visible &&
-              !(intraday && indicator.requiresCandles),
+              !(intraday && indicator.requiresCandles) &&
+              (indicator.id !== 'rollingBasis' || basisMinute),
           ).length;
           return (
             <DropdownMenu key={group.type}>
@@ -87,15 +94,24 @@ export function IndicatorControls({
                         className="min-w-0 flex-1"
                         checked={
                           preferences[indicator.id].visible &&
-                          !(intraday && indicator.requiresCandles)
+                          !(intraday && indicator.requiresCandles) &&
+                          (indicator.id !== 'rollingBasis' || basisMinute)
                         }
-                        disabled={intraday && indicator.requiresCandles}
+                        disabled={
+                          (intraday && indicator.requiresCandles) ||
+                          (indicator.id === 'rollingBasis' && !basisMinute)
+                        }
                         onCheckedChange={(checked) =>
                           onVisibleChange(indicator.id, checked)
                         }
                         onSelect={(event) => event.preventDefault()}
                       >
                         {indicator.name}
+                        {indicator.id === 'rollingBasis' && !basisMinute && (
+                          <span className="ml-auto text-[10px] text-muted-foreground">
+                            仅 1 分钟 / 分时
+                          </span>
+                        )}
                         {intraday && indicator.requiresCandles && (
                           <span className="ml-auto text-[10px] text-muted-foreground">
                             仅 K 线

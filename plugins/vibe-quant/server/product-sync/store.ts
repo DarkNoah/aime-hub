@@ -1,4 +1,5 @@
-import type { Engine } from '../../shared.js';
+import type { Engine, Instrument } from '../../shared.js';
+import { indexOptionSeries } from '../../option-families.js';
 import type {
   ProductSyncContract,
   ProductSyncContractPage,
@@ -73,7 +74,7 @@ export class ProductSyncStore extends ClickHouseClient {
           kind = 'option' AND match(underlyingSymbol, '^[A-Za-z]+[.][0-9]+$'),
             splitByChar('.', underlyingSymbol)[2],
           match(declaredProduct, '^[A-Za-z0-9_]+$'), declaredProduct, '') AS family
-      SELECT symbol, concat(exchangeId, '.', upper(family)) AS productKey,
+      SELECT symbol, metadata, underlyingSymbol, concat(exchangeId, '.', upper(family)) AS productKey,
         JSONExtractString(metadata, 'name') AS name, toBool(JSONExtractBool(metadata, 'expired')) AS expired,
         JSONExtractString(metadata, 'kind') AS kind
       FROM ${this.table('quant_instruments')} FINAL
@@ -82,6 +83,23 @@ export class ProductSyncStore extends ClickHouseClient {
 
   private selections() {
     return this.table('quant_product_sync_selections');
+  }
+
+  async syncedOptions(userId: string, source: string, onlyCheck: boolean) {
+    const series = indexOptionSeries(source);
+    const prefix = series?.month
+      ? `CFFEX.${series.option}${series.month}-`
+      : '';
+    const selected = `SELECT target FROM ${this.selections()} FINAL
+      WHERE engine = {engine:String} AND userId = {userId:String} AND selected`;
+    const rows = await this.rows<{ metadata: string }>(
+      `SELECT metadata FROM (${this.catalog()}) WHERE kind = 'option' AND NOT expired
+       AND ${prefix ? 'startsWith(symbol, {prefix:String})' : 'underlyingSymbol = {source:String}'}
+       AND (productKey IN (${selected} AND NOT isContract) OR symbol IN (${selected} AND isContract))
+       ${onlyCheck ? 'LIMIT 1' : ''}`,
+      { engine: 'tqsdk', userId, source, prefix },
+    );
+    return rows.map(({ metadata }) => JSON.parse(metadata) as Instrument);
   }
 
   async commodityProducts() {

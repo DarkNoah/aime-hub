@@ -23,7 +23,7 @@ type AudioClipProps = {
   downloadUrl?: string;
   onOpen?: () => void;
   className?: string;
-  compact?: boolean;
+  layout?: 'full' | 'compact' | 'speech';
   inline?: boolean;
 };
 
@@ -41,12 +41,14 @@ function AudioClipContent({
   downloadUrl = src,
   onOpen,
   className,
-  compact = false,
+  layout = 'full',
   inline = false,
 }: AudioClipProps) {
   const { t, i18n } = useTranslation();
   const audio = useRef<HTMLAudioElement>(null);
   const [failed, setFailed] = useState(false);
+  const compact = layout !== 'full';
+  const speech = layout === 'speech';
   const format = mediaType?.split(';', 1)[0].split('/')[1]?.replace(/^x-/, '');
   const metadata = [
     format && format !== '*' ? format.toUpperCase() : undefined,
@@ -57,6 +59,34 @@ function AudioClipContent({
     .filter(Boolean)
     .join(' · ');
   const Container = inline ? 'span' : 'section';
+  const download = downloadUrl && (
+    <Button
+      asChild
+      variant="ghost"
+      size="icon-sm"
+      className="shrink-0 text-muted-foreground"
+    >
+      <a
+        href={downloadUrl}
+        download={filename}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={`${t('files.download')}: ${filename}`}
+        title={t('files.download')}
+      >
+        <Download className="size-4" aria-hidden="true" />
+      </a>
+    </Button>
+  );
+  const playbackOptions = (
+    <span className="ml-auto flex shrink-0 items-center gap-1">
+      <MediaPlaybackRateButton
+        rates={[0.75, 1, 1.25, 1.5, 2]}
+        className="inline-flex h-8 min-w-8 items-center justify-center rounded-md px-1 text-xs text-muted-foreground"
+      />
+      <AudioPlayerMuteButton className="size-8 justify-center rounded-md border-0! px-0! text-muted-foreground shadow-none!" />
+    </span>
+  );
 
   return (
     <Container
@@ -99,25 +129,7 @@ function AudioClipContent({
               </span>
             )}
           </span>
-          {downloadUrl && (
-            <Button
-              asChild
-              variant="ghost"
-              size="icon-sm"
-              className="shrink-0 text-muted-foreground"
-            >
-              <a
-                href={downloadUrl}
-                download={filename}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`${t('files.download')}: ${filename}`}
-                title={t('files.download')}
-              >
-                <Download className="size-4" aria-hidden="true" />
-              </a>
-            </Button>
-          )}
+          {download}
         </span>
       )}
       {src && (
@@ -149,7 +161,7 @@ function AudioClipContent({
             ref={audio}
             src={src}
             aria-label={label}
-            preload={compact ? 'none' : 'metadata'}
+            preload={layout === 'compact' ? 'none' : 'metadata'}
             onError={() => setFailed(true)}
             onPlay={(event) => {
               // A clip can appear both in the message and in the preview pane.
@@ -165,9 +177,12 @@ function AudioClipContent({
               <AudioPlayerPlayButton className="size-8! shrink-0 rounded-full! border-0! bg-primary/10! text-primary shadow-none! [--media-icon-color:var(--color-primary)] [--media-control-hover-background:var(--color-accent)]" />
               <AudioPlayerTimeRange className="flex! h-8 min-w-0 flex-1 border-0! px-0! shadow-none!" />
               <AudioPlayerTimeDisplay
+                showDuration={speech}
                 noToggle
                 className="shrink-0 border-0! px-0! text-xs tabular-nums text-muted-foreground shadow-none!"
               />
+              {speech && playbackOptions}
+              {speech && download}
             </span>
           ) : (
             <>
@@ -179,13 +194,7 @@ function AudioClipContent({
                   noToggle
                   className="border-0! px-1! text-xs text-muted-foreground shadow-none!"
                 />
-                <span className="ml-auto flex shrink-0 items-center gap-1">
-                  <MediaPlaybackRateButton
-                    rates={[0.75, 1, 1.25, 1.5, 2]}
-                    className="inline-flex h-8 min-w-8 items-center justify-center rounded-md px-1 text-xs text-muted-foreground"
-                  />
-                  <AudioPlayerMuteButton className="size-8 justify-center rounded-md border-0! px-0! text-muted-foreground shadow-none!" />
-                </span>
+                {playbackOptions}
               </span>
             </>
           )}
@@ -218,6 +227,7 @@ function AudioClipContent({
               {t('files.retry')}
             </Button>
           )}
+          {speech && download}
         </span>
       )}
     </Container>

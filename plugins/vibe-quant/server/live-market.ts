@@ -2,6 +2,7 @@ import type { Bar, Engine, OrderBook, Quote } from '../shared.js';
 
 type LiveSymbol = {
   quote?: Quote;
+  contractChanges?: { time: number; underlying: string }[];
   orderBook?: OrderBook;
   bars: Map<number, Map<number, Bar>>;
 };
@@ -21,7 +22,17 @@ export class LiveMarket {
   update(engine: Engine, quotes: Quote[], bars: Bar[], books: OrderBook[]) {
     for (const quote of quotes) {
       const value = this.symbol(engine, quote.symbol);
-      if (!value.quote || quote.time >= value.quote.time) value.quote = quote;
+      if (!value.quote || quote.time >= value.quote.time) {
+        if (
+          quote.symbol.startsWith('KQ.m@') &&
+          value.quote?.underlying !== quote.underlying
+        ) {
+          const changes = (value.contractChanges ??= []);
+          changes.push({ time: quote.time, underlying: quote.underlying });
+          if (changes.length > 1000) changes.shift();
+        }
+        value.quote = quote;
+      }
     }
     for (const book of books) {
       const value = this.symbol(engine, book.symbol);
@@ -60,6 +71,10 @@ export class LiveMarket {
         merged.set(symbol, live);
     }
     return [...merged.values()];
+  }
+
+  contractChanges(engine: Engine, symbol: string) {
+    return this.engines.get(engine)?.get(symbol)?.contractChanges ?? [];
   }
 
   orderBooks(engine: Engine, symbols: string[], saved: OrderBook[]) {

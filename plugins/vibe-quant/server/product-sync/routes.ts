@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
 import type { QuantConfig } from '../config.js';
 import type { ProductSyncStore } from './store.js';
+import { optionMode, type OptionPreview } from '../../option-selection.js';
 
 // Exchange-qualified product keys and individual contracts both come from the catalog.
 const keySchema = z
@@ -15,6 +16,12 @@ export function productSyncRoutes(
     config: Pick<QuantConfig, 'engine' | 'clickhouseReadOnly'>;
     products: Pick<ProductSyncStore, 'overview' | 'contracts' | 'setSelected'>;
   },
+  preview: (
+    userId: string,
+    source: string,
+    mode: typeof optionMode | undefined,
+    signal: AbortSignal,
+  ) => Promise<OptionPreview>,
 ) {
   const api = new Hono<PluginHttpEnv>();
   api.use('*', async (c, next) => {
@@ -26,6 +33,20 @@ export function productSyncRoutes(
     const { config, products } = get();
     const overview = await products.overview(config.engine, c.get('userId'));
     return c.json({ ...overview, writable: !config.clickhouseReadOnly });
+  });
+  api.get('/option-preview', async (c) => {
+    const query = z
+      .object({ symbol: keySchema, mode: z.literal(optionMode).optional() })
+      .safeParse(c.req.query());
+    if (!query.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    return c.json(
+      await preview(
+        c.get('userId'),
+        query.data.symbol,
+        query.data.mode,
+        c.req.raw.signal,
+      ),
+    );
   });
   api.get('/contracts', async (c) => {
     const query = z

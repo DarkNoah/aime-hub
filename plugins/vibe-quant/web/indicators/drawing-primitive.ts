@@ -56,6 +56,8 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
       ctx.beginPath();
       ctx.rect(0, 0, mediaSize.width, mediaSize.height);
       ctx.clip();
+      let lastMarkerX = -Infinity;
+      let lastLabelRight = -Infinity;
       for (const drawing of this.drawings) {
         const x1 = drawing.extendLeft ? 0 : coordinate(drawing.from);
         const x2 = drawing.extendRight
@@ -79,6 +81,27 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
             ctx.setLineDash([]);
             ctx.lineWidth = 1;
             ctx.strokeRect(left, top, width, height);
+          }
+          continue;
+        }
+        if (drawing.kind === 'marker') {
+          if (x1 < 0 || x1 > mediaSize.width || x1 - lastMarkerX < 11) continue;
+          lastMarkerX = x1;
+          const direction = drawing.align === 'below' ? 1 : -1;
+          const tip = y1 + direction * 4;
+          ctx.beginPath();
+          ctx.moveTo(x1 - 4, tip + direction * 6);
+          ctx.lineTo(x1, tip);
+          ctx.lineTo(x1 + 4, tip + direction * 6);
+          if (drawing.markerShape !== 'chevron') ctx.closePath();
+          ctx.setLineDash([]);
+          ctx.lineWidth = 1.5;
+          if (drawing.markerShape === 'triangle') {
+            ctx.fillStyle = drawing.color;
+            ctx.fill();
+          } else {
+            ctx.strokeStyle = drawing.color;
+            ctx.stroke();
           }
           continue;
         }
@@ -123,6 +146,14 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
         const maxWidth = Math.max(1, mediaSize.width - 12);
         const halfWidth =
           Math.min(ctx.measureText(drawing.text).width, maxWidth) / 2;
+        if (drawing.avoidOverlap) {
+          if (
+            x - halfWidth < Math.max(0, lastLabelRight + 5) ||
+            x + halfWidth > mediaSize.width
+          )
+            continue;
+          lastLabelRight = x + halfWidth;
+        }
         const labelX = drawing.clampLabel
           ? Math.max(
               halfWidth + 6,

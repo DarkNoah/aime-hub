@@ -1,11 +1,11 @@
-import { useMemo } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { isToolUIPart } from 'ai';
-import { AudioLines, ChevronDown, Copy } from 'lucide-react';
+import { AudioLines, ChevronDown, Copy, ScanText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { getStatusBadge, ToolOutput } from '@/components/ai-elements/tool';
 import { AudioClip } from '@/components/audio/audio-clip';
-import { useWorkspaceFile } from '@/components/file-manager/context';
+import { Badge } from '@/components/ui/badge';
 import { WorkspaceFileLink } from '@/components/file-manager/workspace-file-link';
 import { Button } from '@/components/ui/button';
 import {
@@ -13,9 +13,10 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
-import { Skeleton } from '@/components/ui/skeleton';
+import { cn } from '@/lib/utils';
 import type { TranslationKey } from '@/i18n/config';
 import { parseSpeechOutput } from './speech-output';
+import { useMessagePreview } from './context';
 import type { PreviewPart } from './selection';
 
 const settings: [string, TranslationKey][] = [
@@ -30,12 +31,15 @@ const settings: [string, TranslationKey][] = [
 export function SpeechPreview({
   part,
   threadId,
+  inMessage = false,
 }: {
   part: PreviewPart;
   threadId?: string;
+  inMessage?: boolean;
 }) {
   const { t } = useTranslation();
-  const openFile = useWorkspaceFile();
+  const openPreview = useMessagePreview();
+  const [expanded, setExpanded] = useState(!inMessage);
   const output = isToolUIPart(part) ? part.output : undefined;
   const result = useMemo(
     () => parseSpeechOutput(output, threadId),
@@ -46,13 +50,9 @@ export function SpeechPreview({
     part.input && typeof part.input === 'object'
       ? (part.input as Record<string, unknown>)
       : {};
-  const speechInput = input.input ?? input.text;
-  const text = typeof speechInput === 'string' ? speechInput : '';
-  const queued =
-    !!output &&
-    typeof output === 'object' &&
-    'status' in output &&
-    output.status === 'queued';
+  const speechInput = input.input ?? input.text ?? result?.text;
+  const text = typeof speechInput === 'string' ? speechInput.trim() : '';
+  const queued = result?.queued;
   const path = queued
     ? undefined
     : (result?.path ??
@@ -80,114 +80,162 @@ export function SpeechPreview({
     part.errorText ||
     (result?.failed ? result.message || t('chat.speech.failed') : undefined);
 
+  const title = text || path?.split('/').at(-1) || t('tools.speech');
+  const hasDetails = !!(text || result?.model || parameters.length || path);
+
   return (
-    <div className="min-w-0 space-y-5">
-      <div className="flex flex-wrap items-center gap-2">
-        <AudioLines className="size-4 text-primary" aria-hidden="true" />
-        <h3 className="text-sm font-medium">{t('tools.speech')}</h3>
-        {getStatusBadge(result?.failed ? 'output-error' : part.state)}
+    <Collapsible
+      open={expanded}
+      onOpenChange={setExpanded}
+      role="region"
+      aria-label={t('tools.speech')}
+      className={cn(
+        'w-full min-w-0 rounded-xl border bg-card px-2.5 py-1.5 text-card-foreground',
+        inMessage && 'max-w-md',
+      )}
+    >
+      <div className="flex min-w-0 items-start gap-2 pl-1">
+        <AudioLines
+          className="mt-1.5 size-4 shrink-0 text-primary"
+          aria-hidden="true"
+        />
+        <p
+          className={cn(
+            'min-w-0 flex-1 py-1 text-sm leading-5',
+            expanded
+              ? 'whitespace-pre-wrap [overflow-wrap:anywhere]'
+              : 'truncate',
+          )}
+        >
+          {title}
+        </p>
+        {hasDetails && (
+          <CollapsibleTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t(
+                expanded ? 'chat.turns.collapse' : 'chat.turns.details',
+              )}
+              title={t(expanded ? 'chat.turns.collapse' : 'chat.turns.details')}
+              className="mt-0.5 text-muted-foreground"
+            >
+              <ChevronDown
+                className={cn('size-3.5', expanded && 'rotate-180')}
+                aria-hidden="true"
+              />
+            </Button>
+          </CollapsibleTrigger>
+        )}
       </div>
       {result?.audio.map(
         (clip, index) =>
           clip.type === 'media' && (
             <AudioClip
               key={index}
+              layout="speech"
               src={clip.source}
               filename={
                 clip.filename?.split('/').at(-1) ||
                 path?.split('/').at(-1) ||
-                t('chat.readFile.attachment')
+                t('tools.speech')
               }
-              mediaType={clip.mediaType}
-              sampleRate={result.sampleRate}
-              onOpen={openFile && path ? () => openFile(path) : undefined}
             />
           ),
       )}
-      {queued && (
-        <p className="text-sm text-muted-foreground">
-          {t('chat.speech.queued')}
-        </p>
-      )}
-      {pending && (
-        <div role="status" className="space-y-3 rounded-xl border p-4">
-          <p className="text-sm text-muted-foreground">
-            {t('chat.speech.generating')}
-          </p>
-          <Skeleton className="h-1.5 w-full motion-reduce:animate-none" />
-          <Skeleton className="h-8 w-8 rounded-full motion-reduce:animate-none" />
+      {(!result?.audio.length || error) && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 px-1 py-0.5"
+        >
+          {pending || queued ? (
+            <Badge
+              variant="secondary"
+              title={queued ? t('chat.speech.queued') : undefined}
+            >
+              {t(queued ? 'chat.speech.queuedLabel' : 'chat.speech.generating')}
+            </Badge>
+          ) : (
+            getStatusBadge(error ? 'output-error' : part.state, output)
+          )}
         </div>
       )}
       {error && <ToolOutput output={undefined} errorText={error} />}
-      {text && (
-        <section className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h4 className="text-xs font-medium text-muted-foreground">
-              {t('chat.speech.text')}
-            </h4>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('chat.speech.copyText')}
-              title={t('chat.speech.copyText')}
-              className="text-muted-foreground"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(text);
-                  toast.success(t('chat.speech.textCopied'));
-                } catch {
-                  toast.error(t('chat.preview.copyFailed'));
-                }
-              }}
-            >
-              <Copy className="size-3.5" aria-hidden="true" />
-            </Button>
-          </div>
-          <p className="whitespace-pre-wrap text-sm leading-7 [overflow-wrap:anywhere]">
-            {text}
-          </p>
-        </section>
-      )}
       {!result?.failed && result?.message && (
-        <p className="whitespace-pre-wrap text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
+        <p className="whitespace-pre-wrap px-1 py-1 text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">
           {result.message}
         </p>
       )}
-      {(result?.model || parameters.length > 0 || path) && (
-        <Collapsible className="border-t pt-3">
-          <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 rounded py-1 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            {t('chat.speech.settings')}
-            <ChevronDown
-              className="size-3.5 group-data-[state=open]:rotate-180"
-              aria-hidden="true"
-            />
-          </CollapsibleTrigger>
-          <CollapsibleContent className="space-y-4 pt-4">
-            <dl className="space-y-3 text-sm">
+      {output !== undefined && !result && (
+        <ToolOutput output={output} errorText={undefined} />
+      )}
+      {hasDetails && (
+        <CollapsibleContent className="mt-1 border-t px-1 pb-1 pt-2">
+          <div className="flex flex-wrap items-center gap-1">
+            {text && (
+              <Button
+                variant="ghost"
+                size="xs"
+                className="text-muted-foreground"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(text);
+                    toast.success(t('chat.speech.textCopied'));
+                  } catch {
+                    toast.error(t('chat.preview.copyFailed'));
+                  }
+                }}
+              >
+                <Copy aria-hidden="true" />
+                {t('chat.speech.copyText')}
+              </Button>
+            )}
+            {inMessage && openPreview && (
+              <Button
+                variant="ghost"
+                size="xs"
+                className="text-muted-foreground"
+                onClick={() => openPreview(part)}
+              >
+                <ScanText aria-hidden="true" />
+                {t('chat.preview.open')}
+              </Button>
+            )}
+          </div>
+          {(result?.model || parameters.length > 0 || result?.sampleRate) && (
+            <dl
+              aria-label={t('chat.speech.settings')}
+              className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 py-2 text-xs leading-5"
+            >
               {result?.model && (
-                <div className="space-y-1">
-                  <dt className="text-xs text-muted-foreground">
+                <>
+                  <dt className="text-muted-foreground">
                     {t('chat.speech.model')}
                   </dt>
                   <dd className="[overflow-wrap:anywhere]">{result.model}</dd>
-                </div>
+                </>
               )}
               {parameters.map(({ key, label, value }) => (
-                <div key={key} className="space-y-1">
-                  <dt className="text-xs text-muted-foreground">{t(label)}</dt>
-                  <dd className="whitespace-pre-wrap leading-6 [overflow-wrap:anywhere]">
+                <Fragment key={key}>
+                  <dt className="text-muted-foreground">{t(label)}</dt>
+                  <dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">
                     {value}
                   </dd>
-                </div>
+                </Fragment>
               ))}
+              {result?.sampleRate && (
+                <>
+                  <dt className="text-muted-foreground">
+                    {t('chat.speech.sampleRate')}
+                  </dt>
+                  <dd>{result.sampleRate / 1000} kHz</dd>
+                </>
+              )}
             </dl>
-            {path && <WorkspaceFileLink path={path} />}
-          </CollapsibleContent>
-        </Collapsible>
+          )}
+          {path && <WorkspaceFileLink path={path} />}
+        </CollapsibleContent>
       )}
-      {output !== undefined && !result && !queued && (
-        <ToolOutput output={output} errorText={undefined} />
-      )}
-    </div>
+    </Collapsible>
   );
 }

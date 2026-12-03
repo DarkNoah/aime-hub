@@ -9,6 +9,7 @@ import {
 } from '../shared.js';
 import type { QuantConfig } from './config.js';
 import { LiveMarket } from './live-market.js';
+import { readContractSpans } from './contract-spans.js';
 import { symbolsWithBars } from './symbols.js';
 import { ClickHouseClient, timeSql } from './clickhouse-client.js';
 import { tickColumns, validateTickVolumes } from './tick-validation.js';
@@ -127,6 +128,35 @@ export class MarketStore extends ClickHouseClient {
   }
   async storedSymbols(engine: Engine, symbols: string[]): Promise<Set<string>> {
     return symbolsWithBars(this, engine, symbols);
+  }
+  async contractChanges(
+    engine: Engine,
+    symbol: string,
+    from: number,
+    to: number,
+  ) {
+    if (engine !== 'tqsdk') return [];
+    const spans = await readContractSpans(this, symbol, from, to, {
+      asOf: true,
+      readOnly: this.config.clickhouseReadOnly,
+    });
+    const observations = new Map<number, string>();
+    for (const span of spans) {
+      observations.set(span.from, span.underlying);
+      observations.set(span.to, span.underlying);
+    }
+    for (const point of this.live.contractChanges(engine, symbol))
+      if (point.time <= to) observations.set(point.time, point.underlying);
+    const sorted = [...observations].sort(([a], [b]) => a - b);
+    const inRange = sorted.slice(
+      Math.max(
+        0,
+        sorted.findLastIndex(([time]) => time <= from),
+      ),
+    );
+    return inRange
+      .filter(([, s], i) => !i || inRange[i - 1][1] !== s)
+      .map(([time, underlying]) => ({ time, underlying }));
   }
   async storedDurations(engine: Engine, symbol: string): Promise<number[]> {
     const rows = await this.rows<{ duration: number }>(

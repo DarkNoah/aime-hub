@@ -51,6 +51,7 @@ import { ChatQuestionGroup } from './chat-question-group';
 import { getToolName, isSpecialTool } from './tool-renderers/registry';
 import { SubagentBadge } from './subagent-badge';
 import { useMessagePreview } from './message-preview/context';
+import { SpeechPreview } from './message-preview/speech';
 import {
   groupChatMessages,
   groupMessageParts,
@@ -220,9 +221,7 @@ export const ChatMessage = memo(function ChatMessage({
                     {item.tools
                       .filter(
                         (tool) =>
-                          ['image_gen', 'speech'].includes(
-                            getToolName(tool) ?? '',
-                          ) &&
+                          getToolName(tool) === 'image_gen' &&
                           getToolAttachments([tool], threadId).length === 0,
                       )
                       .map((tool) => (
@@ -357,6 +356,15 @@ export const ChatMessage = memo(function ChatMessage({
                 (item) => item.toolCallId === part.toolCallId,
               );
               const name = getToolName(part);
+              if (name === 'speech' && !interaction)
+                return (
+                  <SpeechPreview
+                    key={part.toolCallId}
+                    part={part}
+                    threadId={threadId}
+                    inMessage
+                  />
+                );
               if (isSubagentTool(name) && !interaction)
                 return (
                   <SubagentBadge

@@ -99,7 +99,13 @@ function ContractChoice({
   );
 }
 
-export function ProductSyncPicker({ pluginId }: { pluginId: string }) {
+export function ProductSyncPicker({
+  pluginId,
+  onCoverage,
+}: {
+  pluginId: string;
+  onCoverage: (revision: number | null) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [overview, setOverview] = useState<Overview>();
   const [failed, setFailed] = useState(false);
@@ -141,6 +147,7 @@ export function ProductSyncPicker({ pluginId }: { pluginId: string }) {
         ) {
           setOverview(data);
           setFailed(false);
+          onCoverage(data.matched > 0 ? before : null);
         }
       } catch {
         if (!controller.signal.aborted) setFailed(true);
@@ -153,7 +160,7 @@ export function ProductSyncPicker({ pluginId }: { pluginId: string }) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [pluginId, revision]);
+  }, [pluginId, revision, onCoverage]);
 
   async function save(key: string, selected: boolean) {
     if (mutations.current.has(key)) return;
@@ -225,25 +232,25 @@ export function ProductSyncPicker({ pluginId }: { pluginId: string }) {
         <Button
           variant="outline"
           size="sm"
-          className="gap-2"
+          className="grid h-auto w-full grid-cols-[auto_minmax(0,1fr)_auto] justify-items-start gap-x-2 gap-y-1 py-1.5"
           aria-label="自动同步品种"
         >
           <Database className="size-3.5 text-muted-foreground" />
-          自动同步品种
+          <span>自动同步品种</span>
+          <ChevronDown className="size-3.5 text-muted-foreground" />
           {status && (
             <Badge
               variant="secondary"
-              className="px-1.5 tabular-nums"
+              className="col-span-2 col-start-2 max-w-full px-1.5 tabular-nums"
               title="已就绪合约 / 匹配合约"
             >
               已就绪 {overview.ready}/{overview.matched}
             </Badge>
           )}
-          <ChevronDown className="size-3.5 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        align="end"
+        align="start"
         aria-label="自动同步品种"
         className="w-96 max-w-[calc(100vw-1.5rem)] space-y-2 p-3"
       >

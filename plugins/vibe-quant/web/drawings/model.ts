@@ -17,7 +17,13 @@ export type Drawing =
   | (DrawingBase & { kind: LineDrawingKind; start: Anchor; end: Anchor })
   | FibonacciDrawing
   | (DrawingBase & { kind: 'horizontal'; price: number })
+  | NoteDrawing
   | PositionDrawing;
+export interface NoteDrawing extends DrawingBase {
+  kind: 'note';
+  start: Anchor;
+  text: string;
+}
 export interface FibonacciOptions {
   reverse: boolean;
   extendLeft: boolean;
@@ -65,6 +71,7 @@ export interface DrawingState {
   sharedCount: number;
   selectedPosition: PositionDrawing['side'] | null;
   selectedFibonacci: FibonacciOptions | null;
+  noteTarget: { start: Anchor; text?: string } | null;
 }
 export const EMPTY_DRAWING_STATE: DrawingState = {
   tool: 'cursor',
@@ -75,6 +82,7 @@ export const EMPTY_DRAWING_STATE: DrawingState = {
   sharedCount: 0,
   selectedPosition: null,
   selectedFibonacci: null,
+  noteTarget: null,
 };
 
 export const drawingStorageKey = (scope: string) =>
@@ -198,6 +206,18 @@ export function parseDrawings(raw: string | null): Drawing[] {
         Number.isFinite(item.price)
       )
         drawing = { id: item.id, kind: item.kind, price: item.price };
+      else if (
+        item.kind === 'note' &&
+        anchor(item.start) &&
+        typeof item.text === 'string' &&
+        item.text.trim()
+      )
+        drawing = {
+          id: item.id,
+          kind: 'note',
+          start: { ...item.start },
+          text: item.text,
+        };
       else if (
         isTwoPointTool(item.kind) &&
         anchor(item.start) &&
@@ -339,7 +359,12 @@ export function moveDrawing(
     return { ...drawing, price: drawing.price + deltaPrice };
   const startTime =
     drawing.kind === 'position' ? drawing.start : drawing.start.time;
-  const endTime = drawing.kind === 'position' ? drawing.end : drawing.end.time;
+  const endTime =
+    drawing.kind === 'note'
+      ? startTime
+      : drawing.kind === 'position'
+        ? drawing.end
+        : drawing.end.time;
   const start = logicalAtTime(startTime, bars);
   const end = logicalAtTime(endTime, bars);
   if (start === null || end === null) return drawing;
@@ -371,12 +396,14 @@ export function moveDrawing(
       target: drawing.target + deltaPrice,
       stop: drawing.stop + deltaPrice,
     };
+  const movedStart = {
+    time: moveTime(startTime, start),
+    price: drawing.start.price + deltaPrice,
+  };
+  if (drawing.kind === 'note') return { ...drawing, start: movedStart };
   return {
     ...drawing,
-    start: {
-      time: moveTime(drawing.start.time, start),
-      price: drawing.start.price + deltaPrice,
-    },
+    start: movedStart,
     end: {
       time: moveTime(drawing.end.time, end),
       price: drawing.end.price + deltaPrice,

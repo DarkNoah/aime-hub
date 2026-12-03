@@ -1434,6 +1434,8 @@ export const en = {
     'Select an enabled ASR model from an enabled provider.',
   'tools.speech': 'Speech generation',
   'chat.speech.playback': 'Speech playback',
+  'chat.speech.queuedLabel': 'Queued for playback',
+  'chat.speech.sampleRate': 'Sample rate',
   'chat.speech.playing': 'Playing',
   'chat.speech.blocked': 'Ready to play',
   'chat.speech.resume': 'Play audio',

@@ -115,15 +115,47 @@ export class DrawingController {
     this.publish();
   }
 
+  selectCandle(time: number, y: number) {
+    if (!this.enabled || this.tool !== 'cursor' || this.primitive.selected)
+      return;
+    const price = this.series.coordinateToPrice(y);
+    this.primitive.selectedAnchor = price === null ? null : { time, price };
+    this.publish();
+  }
+
+  saveNote(value: string) {
+    const text = value.trim();
+    if (!this.enabled || !text) return;
+    const selected = this.primitive.drawings.find(
+      (item) => item.id === this.primitive.selected,
+    );
+    let saved: boolean;
+    if (selected?.kind === 'note') {
+      this.primitive.drawings = this.primitive.drawings.map((item) =>
+        item.id === selected.id ? { ...selected, text } : item,
+      );
+      saved = this.persist();
+      this.publish();
+    } else {
+      const start = this.primitive.selectedAnchor;
+      if (!start) return;
+      saved = this.add({ id: randomUUID(), kind: 'note', start, text });
+    }
+    if (saved) toast.success('已保存备注');
+  }
+
   deleteSelected() {
     if (!this.primitive.selected) return;
+    const isNote = this.primitive.drawings.some(
+      (item) => item.id === this.primitive.selected && item.kind === 'note',
+    );
     this.primitive.drawings = this.primitive.drawings.filter(
       (item) => item.id !== this.primitive.selected,
     );
     this.primitive.selected = null;
-    this.persist();
+    const saved = this.persist();
     this.publish();
-    toast.success('已删除划线');
+    if (saved) toast.success(isNote ? '已删除备注' : '已删除划线');
   }
 
   setSelectedColor(color: string | undefined) {
@@ -219,6 +251,12 @@ export class DrawingController {
       selectedPosition: selected?.kind === 'position' ? selected.side : null,
       selectedFibonacci:
         selected?.kind === 'fibonacci' ? fibonacciOptions(selected) : null,
+      noteTarget:
+        selected?.kind === 'note'
+          ? selected
+          : this.primitive.selectedAnchor
+            ? { start: this.primitive.selectedAnchor }
+            : null,
     });
   }
 
@@ -234,13 +272,15 @@ export class DrawingController {
     try {
       for (const key of [this.localKey, this.sharedKey])
         localStorage.setItem(key, JSON.stringify(this.cache.get(key)));
+      return true;
     } catch {
       this.storageError();
+      return false;
     }
   }
 
   private storageError() {
-    toast.error('浏览器未能保存划线，本次修改仅在当前页面生效', {
+    toast.error('浏览器未能保存图表标注，本次修改仅在当前页面生效', {
       id: 'chart-drawing-storage-error',
     });
   }
@@ -311,6 +351,10 @@ export class DrawingController {
     if (!this.enabled) return;
     if (event.button !== 0 || this.pointer !== null) return;
     const point = this.point(event);
+    if (this.primitive.selectedAnchor) {
+      this.primitive.selectedAnchor = null;
+      this.publish();
+    }
     if (!this.inPane(point) || !this.primitive.bars.length) return;
     if (this.tool !== 'cursor') {
       this.own(event);
@@ -397,6 +441,7 @@ export class DrawingController {
       else if (
         original.kind !== 'horizontal' &&
         original.kind !== 'position' &&
+        original.kind !== 'note' &&
         (part === 'start' || part === 'end')
       ) {
         const anchor = this.anchor(point, true);
@@ -487,14 +532,16 @@ export class DrawingController {
     drawing = { ...drawing, crossPeriod: this.defaultCrossPeriod };
     this.primitive.drawings = [...this.primitive.drawings, drawing];
     this.primitive.selected = drawing.id;
+    this.primitive.selectedAnchor = null;
     this.first = null;
     this.placementOrigin = null;
     this.placementDragged = false;
     this.primitive.preview = null;
     this.tool = 'cursor';
     this.interacting(false);
-    this.persist();
+    const saved = this.persist();
     this.publish();
+    return saved;
   }
 
   private release() {
@@ -511,6 +558,7 @@ export class DrawingController {
       );
     }
     this.drag = null;
+    this.primitive.selectedAnchor = null;
     this.first = null;
     this.placementOrigin = null;
     this.placementDragged = false;

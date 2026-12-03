@@ -2,6 +2,7 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  type AutoscaleInfoProvider,
   type IChartApi,
   type IPaneApi,
   type IPriceLine,
@@ -30,6 +31,29 @@ type PlotSeries = (
 ) & {
   primitive?: IndicatorPlotPrimitive;
   referenceLines?: Map<number, IPriceLine>;
+};
+
+const includeZero: AutoscaleInfoProvider = (base) => {
+  const info = base();
+  if (!info?.priceRange) return info;
+  return {
+    ...info,
+    priceRange: {
+      minValue: Math.min(0, info.priceRange.minValue),
+      maxValue: Math.max(0, info.priceRange.maxValue),
+    },
+  };
+};
+
+const symmetricRange: AutoscaleInfoProvider = (base) => {
+  const info = base();
+  if (!info?.priceRange) return info;
+  const extent = Math.max(
+    0.1,
+    Math.abs(info.priceRange.minValue),
+    Math.abs(info.priceRange.maxValue),
+  );
+  return { ...info, priceRange: { minValue: -extent, maxValue: extent } };
 };
 
 interface Instance {
@@ -69,16 +93,23 @@ export class IndicatorRenderer {
         preferences[definition.id]?.visible &&
         (!definition.requiresCandles ||
           this.prices.seriesType() === 'Candlestick'),
+    ).flatMap((definition) =>
+      (definition.companionPane
+        ? [definition, definition.companionPane]
+        : [definition]
+      ).map((pane) => ({
+        definition: pane,
+        preference: preferences[definition.id],
+      })),
     );
     for (const [id, instance] of this.instances) {
-      if (definitions.some((definition) => definition.id === id)) continue;
+      if (definitions.some(({ definition }) => definition.id === id)) continue;
       if (instance.primitive) this.prices.detachPrimitive(instance.primitive);
       for (const plot of instance.plots.values()) this.removePlot(plot);
       this.instances.delete(id);
     }
     let subIndex = 1;
-    for (const definition of definitions) {
-      const preference = preferences[definition.id];
+    for (const { definition, preference } of definitions) {
       if (!preference?.visible) continue;
       let instance = this.instances.get(definition.id);
       if (!instance) {
@@ -99,10 +130,12 @@ export class IndicatorRenderer {
       if (
         this.previousBars === bars &&
         instance.preference === preference &&
-        (definition.id !== 'volumeProfile' || instance.context === context)
+        (!definition.contextKey ||
+          instance.context?.[definition.contextKey] ===
+            context?.[definition.contextKey])
       )
         continue;
-      const plots = definition.render(bars, preference.parameters);
+      const plots = definition.render(bars, preference.parameters, context);
       if (definition.renderOverlay) {
         instance.overlay = definition.renderOverlay(
           bars,
@@ -116,17 +149,27 @@ export class IndicatorRenderer {
         }
         instance.primitive.setDrawings(instance.overlay.drawings);
       }
-      const format: PriceFormat =
-        definition.priceFormat === 'volume'
-          ? { type: 'volume', precision: 0, minMove: 1 }
-          : definition.type === 'main' &&
-              definition.priceFormat !== 'oscillator'
-            ? this.priceFormat
-            : {
-                type: 'price',
-                precision: definition.precision ?? 4,
-                minMove: 10 ** -(definition.precision ?? 4),
-              };
+      const precision = definition.precision ?? 4;
+      const minMove = 10 ** -precision;
+      let format: PriceFormat = { type: 'price', precision, minMove };
+      if (definition.priceFormat === 'volume')
+        format = { type: 'volume', precision: 0, minMove: 1 };
+      else if (
+        definition.priceFormat === 'percent' ||
+        definition.priceFormat === 'bp'
+      )
+        format = {
+          type: 'custom',
+          minMove,
+          formatter: (value) =>
+            value.toFixed(precision) +
+            (definition.priceFormat === 'bp' ? ' bp' : '%'),
+        };
+      else if (
+        definition.type === 'main' &&
+        definition.priceFormat !== 'oscillator'
+      )
+        format = this.priceFormat;
       // Keep the pane while reconciling a script whose set of plots changes.
       instance.pane.setPreserveEmptyPane(true);
       for (const [id, series] of instance.plots) {
@@ -144,12 +187,18 @@ export class IndicatorRenderer {
                   type: 'line',
                   api: instance.pane.addSeries(LineSeries, {
                     priceFormat: format,
+                    ...(definition.priceFormat === 'percent' && plot.zeroLine
+                      ? { autoscaleInfoProvider: includeZero }
+                      : {}),
                   }),
                 }
               : {
                   type: 'histogram',
                   api: instance.pane.addSeries(HistogramSeries, {
                     priceFormat: format,
+                    ...(definition.priceFormat === 'bp'
+                      ? { autoscaleInfoProvider: symmetricRange }
+                      : {}),
                   }),
                 };
           instance.plots.set(plot.id, series);
@@ -215,7 +264,10 @@ export class IndicatorRenderer {
       lastValueVisible: true,
     });
     if (series.type === 'line') {
-      series.api.applyOptions({ lineWidth: plot.lineWidth ?? 2 });
+      series.api.applyOptions({
+        lineWidth: plot.lineWidth ?? 2,
+        lineStyle: plot.dashed ? LineStyle.Dashed : LineStyle.Solid,
+      });
       if (plot.zeroLine && !series.zeroLine) {
         series.zeroLine = series.api.createPriceLine({
           price: 0,
