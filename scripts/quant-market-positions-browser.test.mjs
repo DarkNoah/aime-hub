@@ -1461,6 +1461,7 @@ test(
     let actual = 'CFFEX.IM2612';
     let putStrike = 7000;
     const picks = [];
+    const preferences = new Map();
     const instruments = [
       [main, 'IM主连', 'continuous'],
       [stock, '浦发银行', 'stock'],
@@ -1496,10 +1497,19 @@ test(
           monthly: [],
           next: null,
         };
+      if (
+        url.pathname.endsWith('/option-preference') &&
+        route.request().method() === 'PUT'
+      ) {
+        const { symbol: preference, mode } = route.request().postDataJSON();
+        preferences.set(preference, mode);
+        return route.fulfill({ json: { mode } });
+      }
       if (url.pathname.endsWith('/option-preview')) {
-        json = { available: symbol !== stock };
-        const mode = url.searchParams.get('mode');
-        if (mode) {
+        const mode =
+          preferences.get(url.searchParams.get('preference')) ?? 'off';
+        json = { available: symbol !== stock, mode };
+        if (mode !== 'off') {
           picks.push([symbol, mode]);
           const series = symbol.replace('IM', 'MO');
           json = {
