@@ -58,6 +58,12 @@ def pick_side(chain, right, series, source, participation_rate, mode):
     return item.symbol, dict(basis=basis, asOf=stamp)
 
 
+def minute_bar(row, trading_day, day_volume=None):
+    return Bar(row['symbol'], row['time'], row['time'] + 60, trading_day, 60,
+               row['open'], row['high'], row['low'], row['close'], row['volume'],
+               day_volume=day_volume)
+
+
 def preview(snapshot, calendar):
     source = snapshot['source']
     futures = not source['symbol'].startswith(('SSE.', 'SZSE.', 'BSE.'))
@@ -71,13 +77,13 @@ def preview(snapshot, calendar):
         bar_day = calendar.trading_day(stamp, futures=True)
         key = row['symbol'], bar_day
         totals[key] += row['volume']
-        minutes[stamp][row['symbol']] = Bar(**row, end_time=stamp + 60, trading_day=bar_day, day_volume=totals[key])
+        minutes[stamp][row['symbol']] = minute_bar(row, bar_day, totals[key])
 
     series = []
     for row in sorted(snapshot['spots'], key=lambda row: row['time'], reverse=True):
         stamp = row['time']
         if stamp <= source['time'] and row['close'] > 0 and calendar.trading_day(stamp, futures=futures) == day:
-            spot = Bar(**row, end_time=stamp + 60, trading_day=day)
+            spot = minute_bar(row, day)
             series.append((spot, minutes[stamp]))
 
     sides = defaultdict(list)
@@ -85,6 +91,19 @@ def preview(snapshot, calendar):
         item = preview_terms(meta, source['symbol'], calendar)
         if item and not meta.get('expired') and (not item.expiry_day or item.expiry_day >= day):
             sides[item.option_right].append(item)
+    if quantity := snapshot.get('executionQuantity'):
+        # Executable orders use SDK eligibility on the exact completed minute.
+        # The chart may display indicative alternatives on older or thinner data.
+        picks = dict(call=None, put=None)
+        for spot, quotes in series:
+            if spot.time != source['time']:
+                continue
+            for right, key in [('C', 'call'), ('P', 'put')]:
+                choice, _ = choose_option(sides[right], right, spot, quotes.get,
+                                          snapshot['participationRate'], snapshot['mode'], quantity=quantity)
+                picks[key] = choice['symbol'] if choice else None
+            break
+        return picks
     picks, fallback, waiting = {}, {}, []
     for right, key in [('C', 'call'), ('P', 'put')]:
         traded = [item for item in sides[right] if totals[item.symbol, day] > 0]

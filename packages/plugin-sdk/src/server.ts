@@ -64,8 +64,15 @@ export interface PluginContext {
   ) => Promise<MastraModelConfig | null>;
   /** Host delivery scoped to this plugin; recipients still require an active account/session. */
   readonly notifications?: PluginNotifications;
+  /** Submit a deduplicated user turn to an existing, accessible chat. */
+  readonly triggerThread?: (
+    userId: string,
+    threadId: string,
+    messageId: string,
+    prompt: string,
+  ) => Promise<void>;
   /** Checks persisted state and local readiness. Not available until onEnable completes. */
-  assertEnabled(): Promise<void>;
+  assertEnabled(userId?: string): Promise<void>;
 }
 export interface PluginServer {
   /** Mounted at /api/plugins/{id}; session, origin and enabled guards belong to the host. */

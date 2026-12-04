@@ -14,7 +14,10 @@ import type { MarketStore } from '../../server/clickhouse.js';
 import type { ChartExtrasRequest } from '../../server/chart-image/context.js';
 import type { ChartImageExtras } from '../../chart-image.js';
 
+import type { PaperStrategyStore } from '../../server/paper-strategies/store.js';
+
 export interface QuantDependencies {
+  paper?: PaperStrategyStore;
   chartExtras: (request: ChartExtrasRequest) => Promise<ChartImageExtras>;
   market: Pick<MarketStore, 'bars'>;
   factors?: FactorStore;

@@ -1,4 +1,4 @@
-import type { GexSnapshot } from '../../gex.js';
+import type { GexSnapshot, GexStrike } from '../../gex.js';
 
 export interface OptionMark {
   symbol: string;
@@ -172,12 +172,21 @@ export function calculateGex(
   future: number,
 ): GexSnapshot {
   const legs: Leg[] = [];
+  const byStrike = new Map<number, GexStrike>();
   for (const expiry of expiries) {
     const years = (expiryClose(expiry) - asOf) / (365 * 86400);
     const chain = options.filter((o) => o.expiry === expiry);
     const forward = parityForward(chain, spot);
-    if (!forward || !(years > 0)) continue;
     for (const mark of chain) {
+      const row = byStrike.get(mark.strike) ?? {
+        strike: mark.strike,
+        net: null,
+        contracts: 0,
+        covered: 0,
+      };
+      row.contracts++;
+      byStrike.set(mark.strike, row);
+      if (!forward || !(years > 0)) continue;
       const width = impliedWidth(forward, mark, years);
       if (width === null) continue;
       const d1 = Math.log(forward / mark.strike) / width + width / 2;
@@ -189,6 +198,10 @@ export function calculateGex(
         mark.multiplier > 0
           ? gamma * spot * spot * 0.01 * mark.oi * mark.multiplier
           : null;
+      if (exposure !== null) {
+        row.net = (row.net ?? 0) + (mark.right === 'C' ? exposure : -exposure);
+        row.covered++;
+      }
       legs.push({
         mark,
         forward,
@@ -242,6 +255,7 @@ export function calculateGex(
     spot,
     future,
     expiries,
+    strikes: [...byStrike.values()].sort((a, b) => b.strike - a.strike),
     contracts: options.length,
     covered: covered.length,
     call: call.sum,

@@ -855,6 +855,7 @@ export function createChatRunner(
             );
           };
           setAuthor(createdBy ?? userId);
+          requestContext.set('chatThreadId', thread.id);
           requestContext.set('projectId', projectId);
           requestContext.set('automationSourceRoomId', roomBinding?.roomId);
           requestContext.set('issueId', thread.metadata?.issueId);

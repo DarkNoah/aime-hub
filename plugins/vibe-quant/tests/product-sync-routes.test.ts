@@ -132,7 +132,7 @@ test(
       resolve(import.meta.dirname, '..'),
       async () => previewPython,
     );
-    const read = () =>
+    const read = (execution?: { time: number; quantity: number }) =>
       readOptionPreview(
         {
           async syncedOptions(user, contract, onlyCheck) {
@@ -177,6 +177,7 @@ test(
         source,
         'time_value_third',
         new AbortController().signal,
+        execution,
       );
     assert.deepEqual(await read(), {
       available: true,
@@ -187,6 +188,24 @@ test(
         call: { basis: 'low_volume', asOf: time + 60 },
         put: { basis: 'recent', asOf: time },
       },
+    });
+    const signal = { time: time + 75, quantity: 1 };
+    assert.deepEqual(await read(signal), {
+      available: true,
+      asOf: time + 60,
+      call: null,
+      put: null,
+    });
+    optionBars = [bar(call, 75, time, 100), bar(put, 75, time, 100)];
+    assert.deepEqual(await read(signal), {
+      available: true,
+      asOf: time + 60,
+      call,
+      put,
+    });
+    assert.deepEqual(await read({ ...signal, time: time + 120 }), {
+      available: true,
+      waitingFor: source,
     });
     optionBars = [];
     assert.deepEqual((await read()).fallback?.put, {

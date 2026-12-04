@@ -85,6 +85,7 @@ plugins/vibe-quant/**/__pycache__/
 !plugins/vibe-quant/tests/orb.test.ts
 !plugins/vibe-quant/tests/gex.test.ts
 !plugins/vibe-quant/tests/indicator-renderer.test.ts
+!plugins/vibe-quant/tests/footprint.test.ts
 !plugins/vibe-quant/tests/rolling-basis.test.ts
 !plugins/vibe-quant/tests/chart-notes.test.ts
 
@@ -157,6 +158,7 @@ plugins/vibe-quant/**/__pycache__/
 !apps/server/src/modules/threads/semantic-recall-fallback.test.ts
 !scripts/interrupted-thread-messages.test.ts
 !apps/server/src/modules/knowledge/embedding-lifecycle.test.ts
+!plugins/vibe-quant/tests/paper-strategies.test.ts
 !plugins/vibe-quant/tests/product-sync-store.test.ts
 !plugins/vibe-quant/tests/product-sync-routes.test.ts
 !plugins/vibe-quant/tests/shared-market-worker.test.ts

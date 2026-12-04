@@ -26,6 +26,15 @@ export interface GexSnapshot {
   skew: number | null;
   atmGamma: number | null;
   atmContract: string | null;
+  strikes: GexStrike[];
+}
+
+export interface GexStrike {
+  strike: number;
+  /** Sum of the signed contributions of covered legs, in yuan per 1% move. */
+  net: number | null;
+  covered: number;
+  contracts: number;
 }
 
 export type GexResult = { snapshot: GexSnapshot } | { message: string };

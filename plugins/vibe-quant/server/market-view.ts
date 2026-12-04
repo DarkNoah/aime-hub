@@ -11,6 +11,7 @@ import type { MonitorStore } from './signals/store.js';
 import type { TradeReader } from './trades/service.js';
 import { supports, symbolSchema } from './symbols.js';
 import { marketBarsQuery, readMarketBars } from './market-bars.js';
+import { footprintQuery, readFootprint } from './footprint.js';
 import { readVolumeProfile, volumeProfileQuery } from './volume-profile.js';
 import { readMonitorMarketBars } from './signals/market.js';
 import { StrategyError } from './strategies/schema.js';
@@ -208,6 +209,27 @@ export function marketViewRoutes(
       return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
     return c.json(
       await readMarketBars(store, config.engine, symbol.data, query.data),
+    );
+  });
+  api.post('/footprint', async (c) => {
+    const symbol = symbolSchema.safeParse(c.req.query('symbol'));
+    const query = footprintQuery.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!symbol.success || !query.success)
+      return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    const { config, state, store, trades } = get();
+    if (!(await state.viewInstrument(config.engine, symbol.data)))
+      return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
+    return c.json(
+      await readFootprint(
+        store,
+        symbol.data,
+        query.data.starts,
+        query.data.duration,
+        trades,
+        AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(55_000)]),
+      ),
     );
   });
   api.get('/volume-profile', async (c) => {

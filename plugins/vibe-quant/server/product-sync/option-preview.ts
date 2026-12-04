@@ -23,6 +23,7 @@ interface PreviewInput {
   prefix: Awaited<ReturnType<typeof optionVolumePrefix>>;
   participationRate: number;
   mode: typeof optionMode;
+  executionQuantity?: number;
 }
 
 export function createPreviewCalculator(
@@ -78,11 +79,12 @@ export async function readOptionPreview(
   symbol: string,
   mode: typeof optionMode | undefined,
   signal: AbortSignal,
+  execution?: { time: number; quantity: number },
 ): Promise<OptionPreview> {
   const contracts = await products.syncedOptions(userId, symbol, !mode);
   if (!contracts.length || !mode) return { available: !!contracts.length };
   const underlying = indexOptionSeries(symbol)?.underlying ?? symbol;
-  const before = Math.floor(Date.now() / 60000) * 60;
+  const before = Math.floor((execution?.time ?? Date.now() / 1000) / 60) * 60;
   const readMinutes = async (ticker: string, end: number, limit: number) =>
     (
       await market.bars('tqsdk', ticker, 60, {
@@ -97,6 +99,8 @@ export async function readOptionPreview(
     underlying === symbol ? previewMinutes : 1,
   );
   const latest = futures.at(-1);
+  if (execution && latest?.time !== before - 60)
+    return { available: true, waitingFor: symbol };
   const spotBars =
     underlying === symbol
       ? futures
@@ -143,6 +147,7 @@ export async function readOptionPreview(
         prefix,
         participationRate: participation_rate,
         mode,
+        executionQuantity: execution?.quantity,
       },
       signal,
     )),

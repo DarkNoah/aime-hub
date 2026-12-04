@@ -158,3 +158,31 @@ test('native webhook notifications wake the bound thread and reach an active con
     ['webhook01', 'webhook02'],
   );
 });
+
+test('a plugin submits one normal user turn to the original accessible thread', async (t) => {
+  const prompts: string[] = [];
+  const { service, thread } = await createThreadFixture(
+    t,
+    async ({ prompt }) => {
+      prompts.push(JSON.stringify(prompt));
+      return reply('checked');
+    },
+  );
+  const message = '策略请求复核实时行情';
+  await assert.rejects(
+    service.runPluginMessage('bob', thread.id, 'paper-event-1', message),
+  );
+  await service.runPluginMessage('alice', thread.id, 'paper-event-1', message);
+  await service.runPluginMessage('alice', thread.id, 'paper-event-1', message);
+  await until(
+    async () =>
+      (await service.getThread('alice', thread.id)).thread.status === 'success',
+  );
+  const { messages } = await service.getThread('alice', thread.id);
+  assert.deepEqual(
+    messages.filter((m) => m.role === 'user').map((m) => m.id),
+    ['paper-event-1'],
+  );
+  assert.equal(prompts.length, 1);
+  assert.ok(prompts[0].includes(message));
+});

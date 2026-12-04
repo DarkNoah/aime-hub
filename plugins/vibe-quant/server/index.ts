@@ -27,6 +27,9 @@ import { StrategyStore } from './strategies/store.js';
 import { migrateStrategies } from './strategies/migrate.js';
 import { strategyRoutes } from './strategies/routes.js';
 import { BacktestWorker } from './strategies/runner.js';
+import { PaperStrategyStore } from './paper-strategies/store.js';
+import { PaperStrategyWorker } from './paper-strategies/worker.js';
+import { optionMode } from '../option-selection.js';
 import { paperTradingRoutes } from './paper-trading/routes.js';
 import { marketViewRoutes } from './market-view.js';
 import { createQuantMastra } from '../mastra/index.js';
@@ -54,6 +57,13 @@ export default function createServer(context: PluginContext): PluginServer {
   let products: ProductSyncStore;
   let worker: SyncWorker | undefined;
   let feed: StrategyFeed;
+  let paperFeed: StrategyFeed;
+  let paperWorker: PaperStrategyWorker | undefined;
+  const paper = new PaperStrategyStore(context.database, () => ({
+    config,
+    state,
+    store,
+  }));
   let subscriptions: StrategySubscriptions;
   let records: StrategyStore;
   let backtests: BacktestWorker | undefined;
@@ -75,7 +85,11 @@ export default function createServer(context: PluginContext): PluginServer {
   const api = new Hono<PluginHttpEnv>();
   api.route(
     '/paper-trading',
-    paperTradingRoutes(context.database, () => ({ config, state, store })),
+    paperTradingRoutes(
+      context.database,
+      () => ({ config, state, store }),
+      paper,
+    ),
   );
   api.route(
     '/factors',
@@ -190,6 +204,8 @@ export default function createServer(context: PluginContext): PluginServer {
     });
   });
   const stop = async () => {
+    await paperWorker?.shutdown();
+    paperWorker = undefined;
     await factorService?.stop();
     await replays.stop();
     await signals?.stop();
@@ -208,6 +224,7 @@ export default function createServer(context: PluginContext): PluginServer {
     api,
     ...createQuantMastra(context, () => ({
       market: store,
+      paper,
       chartExtras: (request) => readChartExtras(store, config, trades, request),
       factors,
       factorService,
@@ -251,6 +268,7 @@ export default function createServer(context: PluginContext): PluginServer {
       if (config.newsEnabled && !context.web)
         throw new Error('资讯采集需要宿主 web_fetch 服务，请升级宿主后重试');
       feed = new StrategyFeed();
+      paperFeed = new StrategyFeed(100_000, true);
       subscriptions = new StrategySubscriptions(config);
       worker = new SyncWorker(
         context,
@@ -258,10 +276,57 @@ export default function createServer(context: PluginContext): PluginServer {
         store,
         state,
         undefined,
-        (batch) => feed.publish(batch),
+        (batch) => {
+          feed.publish(batch);
+          paperFeed.publish(batch);
+        },
         products,
       );
       worker.start();
+      if (context.triggerThread) {
+        paperWorker = new PaperStrategyWorker(
+          context.database,
+          {
+            config,
+            state,
+            store,
+            assertAccess: (owner) => context.assertEnabled(owner),
+            feed: paperFeed,
+            subscriptions,
+            status: () => worker!.getStatus(),
+            select: async (
+              owner,
+              signalSymbol,
+              direction,
+              quantity,
+              time,
+              signal,
+            ) => {
+              if (config.engine !== 'tqsdk') return null;
+              let source = signalSymbol;
+              if (source.startsWith('KQ.m@')) {
+                const [main] = await store.quotes(config.engine, [source]);
+                if (!main?.underlying || Math.abs(main.time - time) > 90)
+                  return null;
+                source = main.underlying;
+              }
+              const picked = await readOptionPreview(
+                products,
+                store,
+                calculatePreview,
+                owner,
+                source,
+                optionMode,
+                signal,
+                { time, quantity },
+              );
+              return (direction === 'long' ? picked.call : picked.put) ?? null;
+            },
+          },
+          context.triggerThread,
+        );
+        paperWorker.start();
+      }
       signals = new SignalWorker(
         context,
         monitors,

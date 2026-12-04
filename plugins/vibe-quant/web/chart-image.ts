@@ -112,6 +112,7 @@ export async function render(data: ChartImageData) {
     ),
     {
       volumeProfile: data.volumeProfile,
+      footprint: data.footprint,
       gex: data.gex,
       basis: new Map(data.basis?.map((row) => [row.time, row])),
     },

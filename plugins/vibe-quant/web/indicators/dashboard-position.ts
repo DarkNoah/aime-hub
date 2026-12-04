@@ -1,6 +1,21 @@
 export interface PanelPosition {
   x: number;
   y: number;
+  size?: { width: number; height: number };
+}
+export function resizedPanel(
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  bounds: Pick<DOMRect, 'width' | 'height'>,
+): PanelPosition {
+  width = Math.min(bounds.width, Math.max(220, width));
+  height = Math.min(bounds.height, Math.max(180, height));
+  return {
+    ...panelPosition(left, top, bounds.width - width, bounds.height - height),
+    size: { width, height },
+  };
 }
 export type PanelPositions = Record<string, PanelPosition>;
 export const panelPositionKey = 'vibe-quant:indicator-panel-positions:v1';
@@ -27,6 +42,11 @@ export function loadPanelPositions(): PanelPositions {
             !!value &&
             typeof value.x === 'number' &&
             typeof value.y === 'number' &&
+            (value.size === undefined ||
+              (value.size !== null &&
+                [value.size.width, value.size.height].every(
+                  (n) => Number.isFinite(n) && n > 0,
+                ))) &&
             [value.x, value.y].every(
               (n) => Number.isFinite(n) && n >= 0 && n <= 1,
             )

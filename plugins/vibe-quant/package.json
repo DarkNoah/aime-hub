@@ -19,6 +19,7 @@
     "lucide-react": "^1.49.0",
     "node-tdx-market": "0.2.1",
     "playwright-core": "1.64.0",
+    "quickjs-emscripten": "0.31.0",
     "sonner": "^2.0.7",
     "stock-sdk": "2.4.1",
     "typeorm": "0.3.31",

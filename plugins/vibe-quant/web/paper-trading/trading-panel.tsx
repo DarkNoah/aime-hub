@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { pluginRequest } from '@app/plugin-sdk/web';
 import { Button } from '@app/plugin-ui';
 import type { Engine } from '../../shared';
 import { paperLedger, type PaperFill } from '../../paper-trading';
 import { PositionSubscription, usePaperMarks } from './quotes';
 import { OrderTicket, type PaperOrderTarget } from './order-ticket';
+import { RegisteredStrategies } from './registered-strategies';
 import { PaperRecords } from './records';
 const emptyFills: PaperFill[] = [];
 
@@ -68,7 +69,7 @@ export function TradingPanel({
   ];
   const snapshot = usePaperMarks(pluginId, engine, [activeSymbol, ...held]);
 
-  const reload = () => setRevision((r) => r + 1);
+  const reload = useCallback(() => setRevision((r) => r + 1), []);
   function recordFill(fill: PaperFill) {
     setFills((previous) => {
       if (!previous || previous.some((f) => f.id === fill.id)) return previous;
@@ -90,6 +91,11 @@ export function TradingPanel({
           : 'min-w-0'
       }
     >
+      <RegisteredStrategies
+        pluginId={pluginId}
+        path={path}
+        onFillsChanged={reload}
+      />
       {engine &&
         held
           .filter((s) => s !== activeSymbol)

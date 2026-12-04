@@ -15,6 +15,8 @@ import { readRollingBasis } from '../rolling-basis.js';
 import { readGex } from '../gex/snapshot.js';
 import { replayBarEnd } from '../../replay-types.js';
 import type { TradeReader } from '../trades/service.js';
+import { footprintWindows, type FootprintData } from '../../footprint.js';
+import { readFootprint } from '../footprint.js';
 import { readVolumeProfile } from '../volume-profile.js';
 
 export interface ChartExtrasRequest {
@@ -34,6 +36,29 @@ export async function readChartExtras(
   const extras: ChartImageExtras = { warnings: [] };
   const { time: first, symbol, duration } = bars[0];
   const last = bars.at(-1)!.time;
+  if (indicators.includes('footprint')) {
+    const result: FootprintData = { bars: [], warnings: [] };
+    for (const starts of footprintWindows(
+      bars.map((b) => b.time),
+      duration,
+    )) {
+      const batch = await readFootprint(
+        store,
+        symbol,
+        starts,
+        duration,
+        trades,
+        signal,
+        asOf,
+      );
+      result.bars.push(...batch.bars);
+      result.warnings.push(...batch.warnings);
+    }
+    extras.footprint = {
+      bars: result.bars,
+      warnings: [...new Set(result.warnings)],
+    };
+  }
   if (indicators.includes('gex')) {
     extras.gex =
       config.engine === 'tqsdk'

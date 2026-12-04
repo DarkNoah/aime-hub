@@ -66,7 +66,7 @@ def catalog_option(meta, source, fees, calendar):
     return Instrument(kind='option', price_tick=meta['priceTick'], multiplier=multiple, fees=fees, **asdict(terms))
 
 
-def choose_option(instruments, right, reference, minute, participation_rate, mode, *, indicative=False):
+def choose_option(instruments, right, reference, minute, participation_rate, mode, *, indicative=False, quantity=1):
     """Rank one side of a chain using only bars from the reference's completed minute."""
     candidates = []
     spots = {reference.symbol: reference}
@@ -77,7 +77,7 @@ def choose_option(instruments, right, reference, minute, participation_rate, mod
         bar = minute(symbol)
         if not bar or bar.close <= 0 or bar.volume <= 0 or bar.day_volume is None:
             continue
-        low_volume = floor(bar.volume * participation_rate) < 1
+        low_volume = floor(bar.volume * participation_rate) < quantity
         if low_volume and not indicative:
             continue
         underlying = item.option_underlying

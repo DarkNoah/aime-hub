@@ -1,22 +1,30 @@
 import { useImperativeHandle, useMemo, useState, type Ref } from 'react';
 import { Badge } from '@app/plugin-ui';
+import { footprintStep, type FootprintData } from '../footprint';
 import type { Bar } from '../shared';
 import { pricePrecision, readoutQuantity, readoutTime } from './readout-format';
 import { barLabelTime } from './chart-time';
 
 export interface ChartReadoutHandle {
-  update: (time: number | null, inside: boolean) => void;
+  update: (
+    time: number | null,
+    inside: boolean,
+    price?: number | null,
+    footprintTime?: number,
+  ) => void;
 }
 
 /** Mouse movement only renders this small readout, not the chart or indicators. */
 export function ChartReadout({
   bars,
   priceTick,
+  footprint,
   replay = false,
   ref,
 }: {
   bars: Bar[];
   priceTick: number;
+  footprint?: { data?: FootprintData; message: string };
   replay?: boolean;
   ref: Ref<ChartReadoutHandle>;
 }) {
@@ -27,13 +35,30 @@ export function ChartReadout({
     () => new Map(bars.map((bar) => [bar.time, bar])),
     [bars],
   );
+  const [bubbleTime, setBubbleTime] = useState<number>();
+  const [pointerPrice, setPointerPrice] = useState<number | null>(null);
+  const trackPrice = !!footprint;
+  const tick = priceTick > 0 ? priceTick : 0.01;
+  const levelsByTime = useMemo(
+    () =>
+      new Map(
+        footprint?.data?.bars.map((b) => [
+          b.time,
+          { levels: b.levels, step: footprintStep(b.levels, tick) },
+        ]),
+      ),
+    [footprint?.data, tick],
+  );
   useImperativeHandle(
     ref,
     () => ({
-      update: (time, inside) =>
-        setSelection(!inside ? 'latest' : (time ?? 'empty')),
+      update: (time, inside, price, footprintTime) => {
+        setSelection(!inside ? 'latest' : (time ?? 'empty'));
+        if (trackPrice) setBubbleTime(footprintTime);
+        if (trackPrice) setPointerPrice(inside ? (price ?? null) : null);
+      },
     }),
-    [],
+    [trackPrice],
   );
   const bar =
     selection === 'latest'
@@ -42,6 +67,17 @@ export function ChartReadout({
         ? byTime.get(selection)
         : undefined;
   const time = bar ? barLabelTime(bar.time, bar.duration) : undefined;
+  const selectedTime = bubbleTime ?? selection;
+  const column =
+    typeof selectedTime === 'number'
+      ? levelsByTime.get(selectedTime)
+      : undefined;
+  const level =
+    column && pointerPrice !== null
+      ? column.levels.find(
+          (row) => Math.abs(row.price - pointerPrice) <= column.step / 2,
+        )
+      : undefined;
   const precision = pricePrecision(priceTick);
   const format = useMemo(
     () =>
@@ -128,6 +164,38 @@ export function ChartReadout({
             <dd>{readoutQuantity(bar?.amount, true)}</dd>
           </div>
         </dl>
+        {footprint && (
+          <div
+            aria-label="足迹分笔"
+            className="flex flex-wrap items-baseline gap-x-2"
+          >
+            <span className="font-medium">Footprint</span>
+            {level && bubbleTime !== undefined && bubbleTime !== selection && (
+              <time>
+                {readoutTime(barLabelTime(bubbleTime, bars[0].duration))}
+              </time>
+            )}
+            {level && (
+              <span>
+                {level.price.toLocaleString('zh-CN', {
+                  maximumFractionDigits: 8,
+                })}
+              </span>
+            )}
+            <span className="text-[#197350] dark:text-emerald-400">
+              主动卖 {level?.sell ?? '—'}
+            </span>
+            <span className="text-[#b23045] dark:text-rose-400">
+              主动买 {level?.buy ?? '—'}
+            </span>
+            {level && level.unknown > 0 && <span>未知 {level.unknown}</span>}
+            {footprint.message && (
+              <span className="text-muted-foreground" role="status">
+                {footprint.message}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </section>
   );

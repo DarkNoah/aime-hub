@@ -680,6 +680,12 @@ export function MarketPage({
                       }
                     : undefined
                 }
+                footprintAvailable={
+                  !chartTarget?.monitor &&
+                  item.kind !== 'option' &&
+                  item.assetClass !== 'index' &&
+                  (!selected.startsWith('KQ.') || selected.startsWith('KQ.m@'))
+                }
                 volumeProfileSource={
                   chartTarget?.monitor
                     ? undefined

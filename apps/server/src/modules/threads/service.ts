@@ -2504,6 +2504,30 @@ export class ThreadService {
     });
   }
 
+  async runPluginMessage(
+    userId: string,
+    threadId: string,
+    messageId: string,
+    prompt: string,
+  ) {
+    const thread = await this.accessible(userId, threadId);
+    const settings = this.summary(thread, this.runtimes.get(threadId));
+    await this.runInput(
+      userId,
+      threadId,
+      {
+        id: messageId,
+        agentId: settings.agentId,
+        model: settings.model,
+        reasoningEffort: settings.reasoningEffort,
+        createdBy: userId,
+        isImmediate: false,
+        parts: [{ type: 'text', text: prompt }],
+      },
+      !!groupChatThreadBinding(thread.metadata),
+    );
+  }
+
   run(
     userId: string,
     id: string,

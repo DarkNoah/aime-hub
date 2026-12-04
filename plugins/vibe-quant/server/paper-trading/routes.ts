@@ -3,50 +3,27 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { DataSource } from 'typeorm';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
-import {
-  executionPrice,
-  paperCloseLots,
-  paperLedger,
-  paperTradable,
-  shanghaiDay,
-  type PaperFill,
-} from '../../paper-trading.js';
-import type { Engine } from '../../shared.js';
-import type { StateStore } from '../state-store.js';
-import type { MarketStore } from '../clickhouse.js';
-import { supports, symbolSchema } from '../symbols.js';
+import type { PaperFill } from '../../paper-trading.js';
+import { symbolSchema } from '../symbols.js';
 import { paperMarks } from './marks.js';
+import {
+  engineSchema,
+  groups,
+  fills,
+  fillColumns,
+  orderSchema,
+  recordPaperOrder,
+  TradeError,
+  type PaperMarket,
+} from './orders.js';
 import { ReadCache } from '../read-cache.js';
+import type { PaperStrategyStore } from '../paper-strategies/store.js';
 import { paperInstruments } from './instruments.js';
-
-const groups = 'plugin_vibe_quant_paper_groups';
-const fills = 'plugin_vibe_quant_paper_fills';
-const fillColumns = `details || jsonb_build_object('id', id, 'entryId', entry_id, 'quantity', quantity) AS fill`;
-const engineSchema = z.enum(['tqsdk', 'tushare', 'tdx']);
-const orderSchema = z.strictObject({
-  id: z.uuid(),
-  symbol: symbolSchema,
-  engine: engineSchema,
-  side: z.enum(['long', 'short']),
-  quantity: z.number().int().positive().max(2147483647),
-  entryId: z.uuid().optional(),
-});
-class TradeError extends Error {
-  constructor(
-    message: string,
-    readonly status: 404 | 409 = 409,
-  ) {
-    super(message);
-  }
-}
 
 export function paperTradingRoutes(
   database: DataSource,
-  get: () => {
-    config: { engine: Engine };
-    state: Pick<StateStore, 'instrument'>;
-    store: Pick<MarketStore, 'quotes' | 'orderBooks' | 'rows' | 'table'>;
-  },
+  get: () => PaperMarket,
+  strategies?: PaperStrategyStore,
 ) {
   const api = new Hono<PluginHttpEnv>();
   type InstrumentPage = Awaited<ReturnType<typeof paperInstruments>>;
@@ -106,6 +83,21 @@ export function paperTradingRoutes(
     if (!group) throw new TradeError('PAPER_GROUP_NAME_EXISTS');
     return c.json(group, 201);
   });
+  api.get('/groups/:id/activity', async (c) => {
+    const group = z.uuid().safeParse(c.req.param('id'));
+    if (!group.success || !strategies)
+      return c.json({ code: 'PAPER_GROUP_MISSING' }, 404);
+    const owner = c.get('userId');
+    const [snapshot, registered] = await Promise.all([
+      database.query(
+        `SELECT (SELECT id FROM ${fills} WHERE group_id=g.id ORDER BY sequence DESC LIMIT 1) AS latest FROM ${groups} g WHERE g.id=$1 AND g.user_id=$2`,
+        [group.data, owner],
+      ),
+      strategies.list(owner, group.data, true),
+    ]);
+    if (!snapshot.length) return c.json({ code: 'PAPER_GROUP_MISSING' }, 404);
+    return c.json({ latest: snapshot[0].latest, strategies: registered });
+  });
   api.get('/groups/:id', async (c) => {
     const id = z.uuid().safeParse(c.req.param('id'));
     if (!id.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
@@ -140,106 +132,9 @@ export function paperTradingRoutes(
     const input = orderSchema.safeParse(await c.req.json().catch(() => null));
     if (!group.success || !input.success)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    const { engine, id, entryId, symbol, side, quantity } = input.data;
-    const owner = c.get('userId');
-    const { config, state, store } = get();
-    const fill = await database.transaction(async (tx) => {
-      const [owned] = await tx.query(
-        `SELECT id FROM ${groups} WHERE id=$1 AND user_id=$2 FOR UPDATE`,
-        [group.data, owner],
-      );
-      if (!owned) throw new TradeError('PAPER_GROUP_MISSING', 404);
-      const [prior] = await tx.query<{ fill: PaperFill }[]>(
-        `SELECT ${fillColumns} FROM ${fills} WHERE group_id=$1 AND id=$2`,
-        [group.data, id],
-      );
-      if (prior) {
-        const old = prior.fill;
-        if (
-          old.engine !== engine ||
-          old.symbol !== symbol ||
-          old.side !== side ||
-          old.quantity !== quantity ||
-          old.entryId !== (entryId ?? null)
-        )
-          throw new TradeError('PAPER_ORDER_CONFLICT');
-        return old;
-      }
-      if (engine !== config.engine)
-        throw new TradeError('PAPER_ENGINE_CHANGED');
-      let closing: ReturnType<typeof paperCloseLots>;
-      if (entryId) {
-        const rows = await tx.query<{ fill: PaperFill }[]>(
-          `SELECT ${fillColumns} FROM ${fills} WHERE group_id=$1
-           AND details->>'engine'=$2 AND details->>'symbol'=$3 AND details->>'side'=$4
-           ORDER BY sequence`,
-          [group.data, engine, symbol, side],
-        );
-        const ledger = paperLedger(rows.map((row) => row.fill));
-        const position = ledger.positions.find((p) => p.entry.id === entryId);
-        closing = position && paperCloseLots(position, quantity);
-        if (!closing) throw new TradeError('PAPER_POSITION_CHANGED');
-      }
-      const [instrument, marks] = await Promise.all([
-        state.instrument(engine, symbol),
-        paperMarks(store, engine, [symbol]),
-      ]);
-      if (
-        !instrument ||
-        !supports(engine, instrument) ||
-        !paperTradable(instrument)
-      )
-        throw new TradeError('PAPER_UNTRADEABLE');
-      const stock = instrument.kind === 'stock';
-      if (
-        (side === 'short' && instrument.kind !== 'future') ||
-        (stock && quantity % 100 !== 0)
-      )
-        throw new TradeError('PAPER_INVALID_ORDER');
-      const now = Date.now() / 1000;
-      if (
-        stock &&
-        closing &&
-        shanghaiDay(now) <= shanghaiDay(closing.lots[0].entry.time)
-      )
-        throw new TradeError('PAPER_STOCK_T1');
-      const mark = marks.find((row) => row.symbol === symbol);
-      const price = executionPrice(mark, side, !!entryId, now);
-      if (
-        !mark ||
-        price === null ||
-        closing?.lots.some(({ entry }) => mark.executionTime < entry.quoteTime)
-      )
-        throw new TradeError('PAPER_QUOTE_UNAVAILABLE');
-      const multiplier =
-        closing?.cost.multiplier ?? (stock ? 1 : instrument.volumeMultiple);
-      if (!multiplier || !Number.isFinite(multiplier) || multiplier <= 0)
-        throw new TradeError('PAPER_MULTIPLIER_MISSING');
-      const details = {
-        symbol,
-        engine,
-        kind: instrument.kind,
-        name: instrument.name,
-        side,
-        price,
-        multiplier,
-        entryPrice: closing?.cost.entryPrice ?? price,
-        ...(closing &&
-          closing.lots.length > 1 && {
-            allocations: closing.lots.map(({ entry, remaining }) => ({
-              entryId: entry.id,
-              quantity: remaining,
-            })),
-          }),
-        time: now,
-        quoteTime: mark.executionTime,
-      };
-      await tx.query(
-        `INSERT INTO ${fills}(group_id,id,entry_id,quantity,details) VALUES($1,$2,$3,$4,$5)`,
-        [group.data, id, entryId ?? null, quantity, details],
-      );
-      return { ...details, id, entryId: entryId ?? null, quantity };
-    });
+    const fill = await database.transaction((tx) =>
+      recordPaperOrder(tx, get(), c.get('userId'), group.data, input.data),
+    );
     return c.json(fill);
   });
   return api;

@@ -7,6 +7,11 @@ import type {
   Logical,
   SeriesAttachedParameter,
 } from 'lightweight-charts';
+import {
+  drawFootprintBubbles,
+  type FootprintBubble,
+  type FootprintLayer,
+} from './main/footprint/draw';
 import type { IndicatorDrawing } from './types';
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0];
@@ -14,6 +19,8 @@ type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0];
 /** Draw on the attached series pane without introducing timestamps or price bounds. */
 export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
   private attachedTo?: SeriesAttachedParameter;
+  private footprint?: FootprintLayer;
+  private bubbles: FootprintBubble[] = [];
   private drawings: IndicatorDrawing[] = [];
   private snapshotLevels: IndicatorDrawing[] = [];
   private readonly views: IPrimitivePaneView[] = [
@@ -35,7 +42,22 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
   paneViews() {
     return this.views;
   }
-  setDrawings(drawings: IndicatorDrawing[]) {
+  hitTest(x: number, y: number) {
+    const b = this.bubbles.findLast(
+      (b) => (x - b.x) ** 2 + (y - b.y) ** 2 <= b.radius ** 2,
+    );
+    return b
+      ? {
+          externalId: 'footprint:' + b.time + ':' + b.price,
+          zOrder: 'normal' as const,
+          hitTestPriority: 2,
+          distance: 0,
+        }
+      : null;
+  }
+  setDrawings(drawings: IndicatorDrawing[], footprint?: FootprintLayer) {
+    this.footprint = footprint;
+    this.bubbles = [];
     this.drawings = drawings;
     this.snapshotLevels = drawings.filter((d) => d.rightEdgeLabel);
     this.attachedTo?.requestUpdate();
@@ -71,11 +93,20 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
       ctx.beginPath();
       ctx.rect(0, 0, mediaSize.width, mediaSize.height);
       ctx.clip();
+      if (this.footprint && !background)
+        this.bubbles = drawFootprintBubbles(
+          ctx,
+          attached,
+          this.footprint,
+          mediaSize.width,
+          mediaSize.height,
+        );
       let lastMarkerX = -Infinity;
       let lastLabelRight = -Infinity;
       const rightLabels: number[] = [];
       const arrowRight = { above: -Infinity, below: -Infinity };
       for (const drawing of this.drawings) {
+        if (background && drawing.kind !== 'box') continue;
         const x1 = drawing.extendLeft ? 0 : coordinate(drawing.from);
         const x2 = drawing.extendRight
           ? mediaSize.width
@@ -87,7 +118,6 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
         if (Math.max(x1, x2) < -200 || Math.min(x1, x2) > mediaSize.width + 200)
           continue;
         if (background) {
-          if (drawing.kind !== 'box') continue;
           ctx.fillStyle = drawing.color;
           const left = Math.min(x1, x2),
             top = Math.min(y1, y2);

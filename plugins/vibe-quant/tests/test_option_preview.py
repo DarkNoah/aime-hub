@@ -19,10 +19,10 @@ def bar(symbol, price, volume=20, time=TIME):
     return dict(symbol=symbol, duration=60, time=time, open=price, high=price, low=price, close=price, volume=volume)
 
 
-def pick(symbols, bars, spots=None, prefix=(), source=None):
+def pick(symbols, bars, spots=None, prefix=(), source=None, quantity=None):
     return preview(dict(source=source or bar(SOURCE, 5200), spots=[bar(INDEX, 5050)] if spots is None else spots,
                         contracts=[dict(symbol=s) if isinstance(s, str) else s for s in symbols],
-                        bars=bars, prefix=prefix, participationRate=.1, mode='time_value_third'),
+                        bars=bars, prefix=prefix, executionQuantity=quantity, participationRate=.1, mode='time_value_third'),
                    ExchangeCalendar({'2026-11-20': True}))
 
 
@@ -31,6 +31,13 @@ class OptionPreviewTest(unittest.TestCase):
         other = CALL.replace('5000', '5025')
         result = pick([CALL, other, PUT], [bar(CALL, 75, 3), bar(other, 75), bar(PUT, 75, 1)])
         self.assertEqual(result, dict(call=other, put=PUT, fallback={'put': dict(basis='low_volume', asOf=TIME+60)}))
+
+    def test_execution_uses_sdk_eligibility_for_requested_lots_without_indicative_fallbacks(self):
+        bars = [bar(CALL, 75, 20), bar(PUT, 75, 1)]
+        self.assertEqual(pick([CALL, PUT], bars, quantity=2), dict(call=CALL, put=None))
+        self.assertEqual(pick([CALL, PUT], bars, quantity=3), dict(call=None, put=None))
+        self.assertIsNone(pick([CALL], bars, spots=[bar(INDEX, 5050, time=TIME-60)], quantity=1)['call'])
+        self.assertIsNone(pick([CALL], [bar(CALL, 10)], quantity=1)['call'])
 
     def test_low_volume_ranks_by_ratio_then_cumulative_volume_including_unpaired_minutes(self):
         other = CALL.replace('5000', '4950')

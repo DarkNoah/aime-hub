@@ -163,6 +163,9 @@ export function PaperRecords({
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <strong className="break-all">{entry.symbol}</strong>
+                    {entry.strategyName && (
+                      <Badge variant="secondary">{entry.strategyName}</Badge>
+                    )}
                     <Badge variant="outline">
                       {entry.side === 'long' ? '多头' : '空头'}
                     </Badge>
@@ -224,6 +227,9 @@ export function PaperRecords({
                           {direction(f)}
                         </Badge>
                         <strong className="break-all">{f.symbol}</strong>
+                        {f.strategyName && (
+                          <Badge variant="secondary">{f.strategyName}</Badge>
+                        )}
                       </div>
                       <p className="text-muted-foreground">
                         {dateTime(f.time)} · {f.quantity} {unit(f.kind)} ×{' '}

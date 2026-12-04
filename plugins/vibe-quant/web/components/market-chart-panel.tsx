@@ -74,6 +74,7 @@ interface MarketChartPanelProps {
   hiddenStrategyIds?: ReadonlySet<string>;
   replayLeadingAction?: ReactNode;
   toolbarActions?: ReactNode | ((replay?: StrategyReplayView) => ReactNode);
+  footprintAvailable?: boolean;
   volumeProfileSource?: VolumeProfileSource;
   basisSource?: BasisSource;
   gexSource?: GexSource;
@@ -97,6 +98,7 @@ function ChartWorkspace({
   hiddenStrategyIds,
   toolbarActions,
   replayLeadingAction,
+  footprintAvailable,
   volumeProfileSource,
   basisSource,
   gexSource,
@@ -195,6 +197,7 @@ function ChartWorkspace({
             <IndicatorControls
               intraday={intraday}
               basisAvailable={!!basisSource}
+              footprintAvailable={footprintAvailable}
               gexAvailable={!!gexSource}
               basisMinute={duration === 60}
               preferences={indicators.preferences}
@@ -242,6 +245,9 @@ function ChartWorkspace({
           strategyHints={replaying ? strategies.items : strategyHints}
           paperFills={intraday ? undefined : paperFills}
           hiddenStrategyIds={hiddenStrategyIds}
+          footprintPluginId={
+            footprintAvailable ? view.replaySource.pluginId : undefined
+          }
           volumeProfileSource={volumeProfileSource}
           basisSource={basisSource}
           gexSource={gexSource}

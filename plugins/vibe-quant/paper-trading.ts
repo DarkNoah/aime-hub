@@ -26,6 +26,9 @@ export interface PaperGroup {
   name: string;
 }
 export interface PaperFill {
+  strategyId?: string;
+  strategyName?: string;
+  signalDirection?: PaperSide;
   id: string;
   entryId: string | null;
   /** FIFO matches when one sale consumes multiple opening fills. */
@@ -150,7 +153,12 @@ export function paperLedger(fills: PaperFill[]) {
     const { entry } = lot;
     const key =
       entry.kind === 'option'
-        ? JSON.stringify([entry.engine, entry.symbol, entry.side])
+        ? JSON.stringify([
+            entry.engine,
+            entry.symbol,
+            entry.side,
+            entry.strategyName,
+          ])
         : entry.id;
     const group = groups.get(key);
     if (group) group.push(lot);
@@ -182,4 +190,19 @@ export function executionPrice(
 ) {
   if (!mark || now >= mark.validUntil) return null;
   return (side === 'long') !== closing ? mark.buy : mark.sell;
+}
+
+export interface PaperStrategySummary {
+  id: string;
+  groupId: string;
+  name: string;
+  description: string;
+  threadId: string;
+  signalSymbol: string;
+  symbols: string[];
+  startsAt: string;
+  endsAt: string | null;
+  status: 'scheduled' | 'waiting' | 'active' | 'error' | 'stopped' | 'expired';
+  note: string | null;
+  lastEventAt: string | null;
 }

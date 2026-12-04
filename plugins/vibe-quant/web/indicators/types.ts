@@ -1,9 +1,10 @@
 import type { Bar } from '../../shared.js';
 import type { VolumeProfileData } from '../../volume-profile.js';
 import type { BasisMinute } from '../../rolling-basis.js';
-import type { GexResult } from '../../gex.js';
+import type { GexResult, GexSnapshot } from '../../gex.js';
 
 export interface IndicatorContext {
+  footprint?: import('../../footprint.js').FootprintData;
   gex?: GexResult;
   volumeProfile?: VolumeProfileData;
   basis?: ReadonlyMap<number, BasisMinute>;
@@ -115,6 +116,7 @@ export interface IndicatorDrawing {
 }
 
 export interface IndicatorOverlay {
+  footprint?: import('./main/footprint/draw.js').FootprintLayer;
   drawings: IndicatorDrawing[];
   candleColors?: (string | undefined)[];
   warnings?: string[];
@@ -127,6 +129,13 @@ export interface IndicatorDashboard {
   position: 'top-right' | 'right-center' | 'top-center';
   rows: { label: string; value: string; status?: boolean }[];
   note?: string;
+  resizable?: boolean;
+  gexProfile?: {
+    snapshot: GexSnapshot;
+    time: string;
+    tenor: string;
+    net: number | null;
+  };
 }
 
 export interface IndicatorDefinition {

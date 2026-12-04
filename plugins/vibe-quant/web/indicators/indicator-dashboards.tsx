@@ -1,11 +1,13 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Badge, ScrollArea } from '@app/plugin-ui';
-import { GripVertical, RotateCcw } from 'lucide-react';
+import { GripVertical, MoveDiagonal2, RotateCcw } from 'lucide-react';
 import type { IndicatorDashboard } from './types';
+import { GexProfile } from './main/gex/profile';
 import {
   loadPanelPositions,
   panelPosition,
   panelPositionKey,
+  resizedPanel,
   type PanelPosition,
 } from './dashboard-position';
 
@@ -17,6 +19,7 @@ const placement = {
   'right-center': 'top-1/2 right-16 -translate-y-1/2',
 };
 const panelWidth = 'w-44 max-w-[calc(50%-2.5rem)]';
+const profileWidth = 'w-[21rem] max-w-[calc(100%-4.5rem)]';
 const keyOf = (p: IndicatorDashboard) => p.id + ':' + p.position;
 
 export function IndicatorDashboards({
@@ -26,6 +29,7 @@ export function IndicatorDashboards({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [saved, setSaved] = useState(loadPanelPositions);
+  const [gexTab, setGexTab] = useState('profile');
   const [moving, setMoving] = useState<{
     key: string;
     position: PanelPosition;
@@ -39,6 +43,7 @@ export function IndicatorDashboards({
     startY: number;
     width: number;
     height: number;
+    resize: boolean;
     position?: PanelPosition;
   } | null>(null);
   function remember(key: string, position?: PanelPosition) {
@@ -53,7 +58,11 @@ export function IndicatorDashboards({
       /* Retain in this chart. */
     }
   }
-  function start(e: PointerEvent<HTMLButtonElement>, key: string) {
+  function start(
+    e: PointerEvent<HTMLButtonElement>,
+    key: string,
+    resize = false,
+  ) {
     if (!e.isPrimary || e.button !== 0 || !host.current) return;
     const box = e.currentTarget.closest('section')!.getBoundingClientRect();
     drag.current = {
@@ -65,6 +74,7 @@ export function IndicatorDashboards({
       startY: e.clientY,
       width: box.width,
       height: box.height,
+      resize,
     };
     host.current.setPointerCapture(e.pointerId);
   }
@@ -77,12 +87,23 @@ export function IndicatorDashboards({
     )
       return;
     const box = host.current.getBoundingClientRect();
-    d.position = panelPosition(
-      e.clientX - box.left - d.dx,
-      e.clientY - box.top - d.dy,
-      box.width - d.width,
-      box.height - d.height,
-    );
+    d.position = d.resize
+      ? resizedPanel(
+          d.startX - d.dx - box.left,
+          d.startY - d.dy - box.top,
+          d.width + e.clientX - d.startX,
+          d.height + e.clientY - d.startY,
+          box,
+        )
+      : {
+          ...saved[d.key],
+          ...panelPosition(
+            e.clientX - box.left - d.dx,
+            e.clientY - box.top - d.dy,
+            box.width - d.width,
+            box.height - d.height,
+          ),
+        };
     setMoving({ key: d.key, position: d.position });
   }
   function end(e: PointerEvent<HTMLDivElement>, commit: boolean) {
@@ -94,7 +115,11 @@ export function IndicatorDashboards({
     if (host.current?.hasPointerCapture(e.pointerId))
       host.current.releasePointerCapture(e.pointerId);
   }
-  function keyboard(e: KeyboardEvent<HTMLButtonElement>, key: string) {
+  function keyboard(
+    e: KeyboardEvent<HTMLButtonElement>,
+    key: string,
+    resize = false,
+  ) {
     const shifts: Record<string, readonly [number, number]> = {
       ArrowLeft: [-1, 0],
       ArrowRight: [1, 0],
@@ -110,27 +135,87 @@ export function IndicatorDashboards({
       step = e.shiftKey ? 32 : 8;
     remember(
       key,
-      panelPosition(
-        box.left - bounds.left + shift[0] * step,
-        box.top - bounds.top + shift[1] * step,
-        bounds.width - box.width,
-        bounds.height - box.height,
-      ),
+      resize
+        ? resizedPanel(
+            box.left - bounds.left,
+            box.top - bounds.top,
+            box.width + shift[0] * step,
+            box.height + shift[1] * step,
+            bounds,
+          )
+        : {
+            ...saved[key],
+            ...panelPosition(
+              box.left - bounds.left + shift[0] * step,
+              box.top - bounds.top + shift[1] * step,
+              bounds.width - box.width,
+              bounds.height - box.height,
+            ),
+          },
     );
-    requestAnimationFrame(() =>
+    const handle = e.currentTarget;
+    requestAnimationFrame(() => {
+      // Undocking replaces the handle. Restore focus only if it was lost.
+      if (handle.isConnected || document.activeElement !== document.body)
+        return;
       host.current
-        ?.querySelector<HTMLButtonElement>('[data-move="' + key + '"]')
-        ?.focus(),
-    );
+        ?.querySelector<HTMLButtonElement>(
+          '[' + (resize ? 'data-resize' : 'data-move') + '="' + key + '"]',
+        )
+        ?.focus();
+    });
   }
   const placed = moving ? { ...saved, [moving.key]: moving.position } : saved;
   function content(panel: IndicatorDashboard) {
     const key = keyOf(panel);
+    const sized = !!placed[key]?.size;
+    const summary = (
+      <ScrollArea
+        className={sized ? 'min-h-0 flex-1' : 'min-h-0'}
+        viewportProps={{
+          className: sized
+            ? 'h-full [&>div]:!block'
+            : 'max-h-48 [&>div]:!block',
+        }}
+      >
+        <dl className="space-y-1 pr-1">
+          {panel.rows.map((row) => (
+            <div
+              key={row.label}
+              className="flex flex-wrap items-center justify-between gap-x-2"
+            >
+              <dt className="text-muted-foreground">{row.label}</dt>
+              <dd className="break-all tabular-nums">
+                {row.status ? (
+                  <Badge variant="secondary" className="px-1 py-0 text-[10px]">
+                    {row.value}
+                  </Badge>
+                ) : (
+                  row.value
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {panel.note && (
+          <p className="mt-2 border-t pt-1.5 text-[10px] text-muted-foreground">
+            {panel.note}
+          </p>
+        )}
+      </ScrollArea>
+    );
     return (
       <section
         key={key}
         aria-label={panel.title}
-        className="pointer-events-auto flex max-h-full w-full min-w-0 flex-col rounded-md border bg-card/95 px-2.5 py-2 text-[11px] text-foreground"
+        className={
+          'pointer-events-auto relative flex max-h-full min-w-0 flex-col rounded-md border px-2.5 py-2 text-[11px] text-foreground ' +
+          (panel.gexProfile || sized
+            ? 'w-full bg-card'
+            : 'w-44 max-w-full bg-card/95') +
+          (sized ? ' h-full' : '') +
+          (panel.resizable ? ' pb-4' : '')
+        }
       >
         <div className="mb-1 flex shrink-0 items-center gap-1">
           <button
@@ -158,38 +243,31 @@ export function IndicatorDashboards({
             </button>
           )}
         </div>
-        <ScrollArea
-          className="min-h-0"
-          viewportProps={{ className: 'max-h-48 [&>div]:!block' }}
-        >
-          <dl className="space-y-1 pr-1">
-            {panel.rows.map((row) => (
-              <div
-                key={row.label}
-                className="flex flex-wrap items-center justify-between gap-x-2"
-              >
-                <dt className="text-muted-foreground">{row.label}</dt>
-                <dd className="break-all tabular-nums">
-                  {row.status ? (
-                    <Badge
-                      variant="secondary"
-                      className="px-1 py-0 text-[10px]"
-                    >
-                      {row.value}
-                    </Badge>
-                  ) : (
-                    row.value
-                  )}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          {panel.note && (
-            <p className="mt-2 border-t pt-1.5 text-[10px] text-muted-foreground">
-              {panel.note}
-            </p>
-          )}
-        </ScrollArea>
+        {panel.gexProfile ? (
+          <GexProfile
+            profile={panel.gexProfile}
+            tab={gexTab}
+            sized={sized}
+            onTabChange={setGexTab}
+          >
+            {summary}
+          </GexProfile>
+        ) : (
+          summary
+        )}
+        {panel.resizable && (
+          <button
+            type="button"
+            aria-label={'调整' + panel.title + '面板大小，方向键微调'}
+            title="拖动调整大小，方向键微调"
+            data-resize={key}
+            className="absolute bottom-0 right-0 grid size-5 touch-none cursor-nwse-resize place-items-center rounded text-muted-foreground hover:bg-muted"
+            onPointerDown={(e) => start(e, key, true)}
+            onKeyDown={(e) => keyboard(e, key, true)}
+          >
+            <MoveDiagonal2 aria-hidden className="size-3" />
+          </button>
+        )}
       </section>
     );
   }
@@ -198,6 +276,7 @@ export function IndicatorDashboards({
     <div
       ref={host}
       className="pointer-events-none absolute inset-0 z-10 @container/indicator-panels"
+      style={{ containerType: 'size' }}
       onPointerMove={move}
       onPointerUp={(e) => end(e, true)}
       onPointerCancel={(e) => end(e, false)}
@@ -207,16 +286,28 @@ export function IndicatorDashboards({
         const docked = dashboards.filter(
           (p) => p.position === position && !placed[keyOf(p)],
         );
+        const wide = docked.some((p) => p.gexProfile);
         return docked.length ? (
           <div
             key={position}
-            className={'absolute ' + panelWidth + ' ' + placement[position]}
+            className={
+              'absolute ' +
+              (wide ? profileWidth : panelWidth) +
+              ' ' +
+              placement[position]
+            }
           >
             <ScrollArea
               className="pointer-events-auto"
-              viewportProps={{ className: 'max-h-64 [&>div]:!block' }}
+              viewportProps={{
+                className: wide
+                  ? 'max-h-[calc(100cqh-1rem)] [&>div]:!block'
+                  : 'max-h-64 [&>div]:!block',
+              }}
             >
-              <div className="space-y-2 pr-2">{docked.map(content)}</div>
+              <div className="flex flex-col items-end gap-2 pr-2">
+                {docked.map(content)}
+              </div>
             </ScrollArea>
           </div>
         ) : null;
@@ -230,11 +321,21 @@ export function IndicatorDashboards({
         return (
           <div
             key={key}
-            className={'absolute max-h-full ' + panelWidth}
+            className={
+              'absolute max-h-full ' +
+              (panel.gexProfile ? profileWidth : panelWidth)
+            }
             style={{
               left: x,
               top: y,
               transform: 'translate(-' + x + ', -' + y + ')',
+              ...(p.size
+                ? {
+                    width: 'min(' + p.size.width + 'px, 100cqw)',
+                    maxWidth: '100%',
+                    height: 'min(' + p.size.height + 'px, 100cqh)',
+                  }
+                : {}),
               zIndex: moving?.key === key ? 1 : undefined,
             }}
           >

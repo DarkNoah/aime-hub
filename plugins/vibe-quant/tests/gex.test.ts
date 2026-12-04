@@ -44,6 +44,16 @@ const params = defaultParameters(gexIndicator);
 test('GEX inverts reference marks, aggregates each side, reprices Flip, and projects index levels into IM', () => {
   const s = calculateGex(chain, [expiry], asOf, 6400, 6384);
   assert.equal(s.covered, 10);
+  assert.deepEqual(
+    s.strikes.map((row) => row.strike),
+    [6800, 6600, 6400, 6200, 6000],
+  );
+  assert.ok(s.strikes.every((row) => row.covered === 2 && row.contracts === 2));
+  assert.ok(
+    Math.abs(
+      s.strikes.reduce((sum, row) => sum + row.net!, 0) - (s.call! + s.put!),
+    ) < 1e-8,
+  );
   assert.ok(Math.abs(s.atmIv! - 22) < 0.001);
   assert.ok(Math.abs(s.atmGamma! - 0.001435754) < 1e-8);
   assert.ok(Math.abs(s.skew!) < 0.001);
@@ -102,6 +112,9 @@ test('missing OI or prices stay unavailable, balanced books have no flip, sparse
   assert.equal(missing.call, null);
   assert.equal(missing.flip, null);
   assert.equal(missing.covered, 0);
+  assert.ok(
+    missing.strikes.every((row) => row.covered === 0 && row.net === null),
+  );
   assert.ok(missing.atmIv);
   const equal = calculateGex(
     chain.map((o) => ({ ...o, oi: 0 })),
@@ -111,6 +124,7 @@ test('missing OI or prices stay unavailable, balanced books have no flip, sparse
     6384,
   );
   assert.equal(equal.call, 0);
+  assert.ok(equal.strikes.every((row) => row.net === 0));
   assert.equal(equal.callWall, null);
   assert.equal(equal.flip, null);
   const atmOnly = calculateGex(
@@ -203,6 +217,13 @@ test('snapshot bounds all history reads, uses archived OI or contemporaneous quo
     assert.ok('snapshot' in result);
     assert.deepEqual(result.snapshot.expiries, expiries);
     assert.equal(result.snapshot.covered, 10 * expiries.length);
+    assert.equal(result.snapshot.strikes.length, 5);
+    assert.ok(
+      result.snapshot.strikes.every(
+        (row) =>
+          row.covered === 2 * expiries.length && row.contracts === row.covered,
+      ),
+    );
   }
 });
 test('15:00 replay recovers only contracts with same-minute ticks and preserves authoritative zero OI', async () => {

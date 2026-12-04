@@ -152,7 +152,10 @@ export class IndicatorRenderer {
           instance.primitive = new IndicatorDrawingPrimitive();
           this.prices.attachPrimitive(instance.primitive);
         }
-        instance.primitive.setDrawings(instance.overlay.drawings);
+        instance.primitive.setDrawings(
+          instance.overlay.drawings,
+          instance.overlay.footprint,
+        );
       }
       const precision = definition.precision ?? 4;
       const minMove = 10 ** -precision;

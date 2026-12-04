@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import type { Bar, Quote } from '../../shared.js';
+import type { Bar, Quote, Tick, OrderBook } from '../../shared.js';
 
 export interface MarketBatch {
+  ticks?: Tick[];
+  orderBooks?: OrderBook[];
   quotes: Quote[];
   bars: Bar[];
 }
@@ -16,17 +18,26 @@ export class StrategyFeed {
   private sequence = 0;
   private rows = 0;
   private batches: { sequence: number; rows: number; value: FeedBatch }[] = [];
-  constructor(private readonly maxRows = 50_000) {}
+  constructor(
+    private readonly maxRows = 50_000,
+    private readonly depth = false,
+  ) {}
 
   get cursor() {
     return `${this.epoch}:${this.sequence}`;
   }
 
   publish(batch: MarketBatch) {
-    const rows = batch.quotes.length + batch.bars.length;
+    const rows =
+      batch.quotes.length +
+      batch.bars.length +
+      (this.depth
+        ? (batch.ticks?.length ?? 0) + (batch.orderBooks?.length ?? 0)
+        : 0);
     if (!rows) return;
     this.sequence++;
     const value = {
+      ...(this.depth && { ticks: batch.ticks, orderBooks: batch.orderBooks }),
       quotes: batch.quotes,
       bars: batch.bars,
       cursor: this.cursor,
@@ -63,6 +74,10 @@ export class StrategyFeed {
         )
           symbols.add(quote.underlying);
     const batches = selected.map(({ value: batch }) => ({
+      ...(this.depth && {
+        ticks: batch.ticks?.filter((row) => symbols.has(row.symbol)),
+        orderBooks: batch.orderBooks?.filter((row) => symbols.has(row.symbol)),
+      }),
       cursor: batch.cursor,
       receivedAt: batch.receivedAt,
       quotes: batch.quotes.filter((row) => symbols.has(row.symbol)),

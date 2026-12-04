@@ -5,6 +5,7 @@ import {
   strategyHintDrawings,
 } from './signals/chart-overlays';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFootprint } from './indicators/main/footprint/use-footprint';
 import { basisLines } from './indicators/sub/rolling-basis/settings';
 import { BasisReadout } from './indicators/sub/rolling-basis/readout';
 import { useGex, type GexSource } from './indicators/main/gex/use-gex';
@@ -76,6 +77,7 @@ export function MarketChart({
   paperFills,
   hiddenStrategyIds,
   showDrawingTools = true,
+  footprintPluginId,
   volumeProfileSource,
   basisSource,
   gexSource,
@@ -101,6 +103,7 @@ export function MarketChart({
   paperFills?: readonly PaperFill[];
   hiddenStrategyIds?: ReadonlySet<string>;
   showDrawingTools?: boolean;
+  footprintPluginId?: string;
   volumeProfileSource?: VolumeProfileSource;
   basisSource?: BasisSource;
   gexSource?: GexSource;
@@ -131,8 +134,13 @@ export function MarketChart({
   const container = useRef<HTMLDivElement>(null);
   const readout = useRef<ChartReadoutHandle | null>(null);
   const basisReadout = useRef<ChartReadoutHandle | null>(null);
-  function updateReadouts(time: number | null, inside: boolean) {
-    readout.current?.update(time, inside);
+  function updateReadouts(
+    time: number | null,
+    inside: boolean,
+    price?: number | null,
+    footprintTime?: number,
+  ) {
+    readout.current?.update(time, inside, price, footprintTime);
     basisReadout.current?.update(time, inside);
   }
   const chart = useRef<IChartApi | null>(null);
@@ -170,6 +178,16 @@ export function MarketChart({
     profileViewport.identity === identity
       ? profileViewport
       : { from: Math.max(0, bars.length - 200), to: bars.length - 1 };
+  const footprintEnabled =
+    !!footprintPluginId && !!indicators.footprint?.visible && !intraday;
+  const footprint = useFootprint(
+    footprintEnabled ? footprintPluginId : undefined,
+    bars[0]?.symbol ?? '',
+    duration,
+    bars,
+    viewport,
+    historical,
+  );
   const firstVisible =
     bars[Math.max(0, Math.min(bars.length - 1, viewport.from))]?.time;
   const lastVisible =
@@ -228,11 +246,22 @@ export function MarketChart({
     });
     chart.current = api;
     const onCrosshairMove = (event: MouseEventParams) => {
+      const id = event.hoveredInfo?.objectId;
+      const hit =
+        typeof id === 'string' && id.startsWith('footprint:')
+          ? id.split(':')
+          : null;
       updateReadouts(
         typeof event.time === 'number'
           ? barStartTime(event.time, duration)
           : null,
         event.point !== undefined,
+        hit
+          ? Number(hit[2])
+          : event.paneIndex === 0 && event.point
+            ? prices.current?.coordinateToPrice(event.point.y)
+            : null,
+        hit ? Number(hit[1]) : undefined,
       );
     };
     api.subscribeCrosshairMove(onCrosshairMove);
@@ -504,6 +533,7 @@ export function MarketChart({
   useEffect(() => {
     indicatorRenderer.current?.update(bars, effectiveIndicators, {
       ...profile.context,
+      footprint: footprint.data,
       gex,
       basis: basis.points,
     });
@@ -531,6 +561,7 @@ export function MarketChart({
     gex,
     basis.points,
     profile.context,
+    footprint.data,
     identity,
     priceTick,
     intraday,
@@ -662,6 +693,7 @@ export function MarketChart({
     <div className={`relative flex min-w-0 flex-1 ${className}`}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ChartReadout
+          footprint={footprintEnabled ? footprint : undefined}
           key={identity}
           ref={readout}
           bars={bars}
@@ -696,6 +728,9 @@ export function MarketChart({
               updateReadouts(
                 typeof time === 'number' ? barStartTime(time, duration) : null,
                 inside,
+                inside && api && y < api.panes()[0].getHeight()
+                  ? prices.current?.coordinateToPrice(y)
+                  : null,
               );
             }}
             onPointerLeave={() => updateReadouts(null, false)}

@@ -47,6 +47,12 @@ export const gexIndicator: IndicatorDefinition = {
       default: true,
     },
     {
+      key: 'showProfile',
+      label: '显示行权价敞口分布',
+      type: 'boolean',
+      default: true,
+    },
+    {
       key: 'showLevels',
       label: '显示关键价位',
       type: 'boolean',
@@ -65,6 +71,7 @@ export const gexIndicator: IndicatorDefinition = {
     if (!data || !bars.length) return { drawings: [] };
     const panel: IndicatorDashboard = {
       id: 'gex-summary',
+      resizable: true,
       title: 'GEX · MO 期权',
       position: 'top-right',
       rows: [],
@@ -85,8 +92,12 @@ export const gexIndicator: IndicatorDefinition = {
     const money = (v: number | null) =>
       fmt(v === null ? null : v / 1e8, 2, ' 亿');
     const month = (e: string) => 'MO' + e.slice(2, 4) + e.slice(5, 7);
+    const tenor = s.expiries.map(month).join(' / ');
+    const time = clock.format(s.asOf * 1000);
+    if (params.showProfile && Array.isArray(s.strikes))
+      panel.gexProfile = { snapshot: s, time, tenor, net };
     panel.rows = [
-      { label: '到期', value: s.expiries.map(month).join(' / ') },
+      { label: '到期', value: tenor },
       { label: '净 GEX', value: money(net), status: true },
       { label: '总绝对 GEX', value: money(gross) },
       { label: '平值隐波', value: fmt(s.atmIv, 2, '%') },
@@ -137,7 +148,7 @@ export const gexIndicator: IndicatorDefinition = {
         });
     }
     panel.note = [
-      clock.format(s.asOf * 1000),
+      time,
       '有效合约 ' + s.covered + '/' + s.contracts,
       '按持仓估算 · 亿元 / 指数变动 1%',
       ...(s.expiries.length > 1

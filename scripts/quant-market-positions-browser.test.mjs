@@ -1494,12 +1494,14 @@ test(
   'GEX main indicator reads on demand and its draggable ORB-style panel persists and resets',
   { timeout: 90000 },
   async (t) => {
-    const { page, marketUrl, errors } = await marketBrowser(t);
+    const { page, marketUrl, errors, artifacts } = await marketBrowser(t);
     const symbol = watchlist[0].symbol;
     const seen = [];
     await page.route('**/api/plugins/vibe-quant/**', async (route) => {
       const url = new URL(route.request().url());
       let json = [];
+      if (url.pathname.endsWith('/activity'))
+        json = { latest: null, strategies: [] };
       if (url.pathname.endsWith('/watchlist')) json = watchlist;
       if (url.pathname.endsWith('/paper-trading/groups')) json = paperGroups;
       if (url.pathname.endsWith('/snapshot'))
@@ -1540,10 +1542,22 @@ test(
             expiries: ['2026-11-20'],
             spot: 6400,
             future: 6384,
-            covered: 60,
-            contracts: 80,
-            call: 195000000,
-            put: -28000000,
+            covered: 9,
+            contracts: 10,
+            call: 128000000,
+            put: -295000000,
+            strikes: [
+              [6600, 12000000, 2],
+              [6500, 66000000, 2],
+              [6400, -56000000, 2],
+              [6300, -169000000, 2],
+              [6200, -20000000, 1],
+            ].map(([strike, net, covered]) => ({
+              strike,
+              net,
+              covered,
+              contracts: 2,
+            })),
             callWall: 6500,
             putWall: 6300,
             flip: 6350,
@@ -1570,7 +1584,23 @@ test(
         exact: true,
       }),
       handle = panel.getByRole('button', { name: /移动/ });
+    await panel.getByText('负 Gamma', { exact: true }).waitFor();
+    const table = panel.getByRole('table');
+    await table
+      .getByRole('row')
+      .filter({ hasText: '6,350' })
+      .getByText('Gamma Flip')
+      .waitFor();
+    await table
+      .getByRole('row')
+      .filter({ hasText: '6,400' })
+      .getByText('现货')
+      .waitFor();
+    await table.getByText('-2,000万*', { exact: true }).waitFor();
+    await panel.screenshot({ path: path.join(artifacts, 'gex-profile.png') });
+    await panel.getByRole('tab', { name: '指标明细' }).click();
     await panel.getByText('6,484.0', { exact: true }).waitFor();
+    await panel.getByRole('tab', { name: '行权价分布' }).click();
     assert.equal(seen.at(-1).get('scope'), 'near');
     const initial = await panel.boundingBox(),
       grip = await handle.boundingBox();
@@ -1580,19 +1610,41 @@ test(
     await page.mouse.up();
     const moved = await panel.boundingBox();
     assert.ok(moved.x < initial.x - 90 && moved.y > initial.y + 60);
+    const resize = panel.getByRole('button', { name: /调整.*面板大小/ });
+    const corner = await resize.boundingBox();
+    await page.mouse.move(corner.x + 8, corner.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(corner.x + 85, corner.y + 52, { steps: 7 });
+    await page.mouse.up();
+    const enlarged = await panel.boundingBox();
+    assert.ok(
+      enlarged.width > moved.width + 65 && enlarged.height > moved.height + 35,
+    );
+    await resize.focus();
+    await page.keyboard.press('ArrowLeft');
+    const sized = await panel.boundingBox();
+    assert.ok(sized.width < enlarged.width - 5);
     await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 });
     await panel
-      .getByText('6,484.0', { exact: true })
+      .getByText('负 Gamma', { exact: true })
       .waitFor({ timeout: 30000 });
     const restored = await panel.boundingBox();
     assert.ok(
-      Math.abs(restored.x - moved.x) < 5 && Math.abs(restored.y - moved.y) < 5,
+      Math.abs(restored.width - sized.width) < 2 &&
+        Math.abs(restored.height - sized.height) < 2,
+    );
+    assert.ok(
+      Math.abs(restored.x - sized.x) < 5 && Math.abs(restored.y - sized.y) < 5,
     );
     await handle.focus();
     await page.keyboard.press('ArrowRight');
     assert.ok((await panel.boundingBox()).x > restored.x + 4);
     await panel.getByRole('button', { name: /复位/ }).click();
     const reset = await panel.boundingBox();
+    assert.ok(
+      Math.abs(reset.width - initial.width) < 2 &&
+        Math.abs(reset.height - initial.height) < 2,
+    );
     assert.ok(Math.abs(reset.x - initial.x) < 5);
     await menu.click();
     await page.getByRole('menuitemcheckbox', { name: 'GEX · MO 期权' }).click();

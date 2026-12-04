@@ -153,9 +153,13 @@ export class MarketChartImageTool extends PluginTool {
               state.instrument(config.engine, code),
               ids.some(
                 (id) =>
-                  !['volume', 'volumeProfile', 'rollingBasis', 'gex'].includes(
-                    id,
-                  ),
+                  ![
+                    'volume',
+                    'volumeProfile',
+                    'footprint',
+                    'rollingBasis',
+                    'gex',
+                  ].includes(id),
               )
                 ? market.bars(config.engine, code, duration, {
                     before: rows[0].time,

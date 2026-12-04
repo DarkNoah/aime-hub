@@ -29,6 +29,7 @@ export function IndicatorControls({
   onVisibleChange,
   onParametersChange,
   intraday = false,
+  footprintAvailable = false,
   basisAvailable = false,
   basisMinute = false,
   gexAvailable = false,
@@ -37,6 +38,7 @@ export function IndicatorControls({
   onVisibleChange: (id: string, visible: boolean) => void;
   onParametersChange: (id: string, parameters: IndicatorParameters) => void;
   intraday?: boolean;
+  footprintAvailable?: boolean;
   basisAvailable?: boolean;
   basisMinute?: boolean;
   gexAvailable?: boolean;
@@ -50,6 +52,7 @@ export function IndicatorControls({
           const indicators = INDICATORS.filter(
             (indicator) =>
               indicator.type === group.type &&
+              (indicator.id !== 'footprint' || footprintAvailable) &&
               (indicator.id !== 'gex' || gexAvailable) &&
               (indicator.id !== 'rollingBasis' || basisAvailable),
           );

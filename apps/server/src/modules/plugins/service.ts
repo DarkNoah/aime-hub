@@ -78,6 +78,7 @@ export class PluginService {
     web?: PluginWebServices,
     notifications?: (pluginId: string) => PluginNotifications,
     resolveTextModel?: PluginContext['resolveTextModel'],
+    triggerThread?: PluginContext['triggerThread'],
   ) {
     this.access = new PluginAccessService(database);
     const ids = new Set<string>();
@@ -93,8 +94,15 @@ export class PluginService {
         web,
         resolveTextModel,
         notifications: notifications?.(id),
+        triggerThread:
+          triggerThread &&
+          (async (userId, threadId, messageId, prompt) => {
+            await this.assertAccessible(id, userId);
+            await triggerThread(userId, threadId, messageId, prompt);
+          }),
         runtime,
-        assertEnabled: () => this.assertEnabled(id),
+        assertEnabled: (userId) =>
+          userId ? this.assertAccessible(id, userId) : this.assertEnabled(id),
       });
       const agents = new Set<string>();
       for (const agent of server.agents ?? []) {

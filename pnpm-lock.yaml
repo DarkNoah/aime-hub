@@ -637,6 +637,9 @@ importers:
       playwright-core:
         specifier: 1.64.0
         version: 1.64.0
+      quickjs-emscripten:
+        specifier: 0.31.0
+        version: 0.31.0
       react:
         specifier: ^19.2.0
         version: 19.3.0

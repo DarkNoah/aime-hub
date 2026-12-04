@@ -4,6 +4,7 @@ import type { Bar, Engine } from './shared.js';
 import type { VolumeProfileData } from './volume-profile.js';
 
 export interface ChartImageExtras {
+  footprint?: import('./footprint.js').FootprintData;
   gex?: GexResult;
   volumeProfile?: VolumeProfileData;
   basis?: BasisMinute[];

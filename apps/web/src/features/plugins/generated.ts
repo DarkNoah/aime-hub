@@ -4,9 +4,9 @@ import type { PluginWeb } from '@app/plugin-sdk/web';
 export const pluginManifests: PluginManifest[] = [
   {
     id: 'vibe-quant',
-    name: 'Vibe Quant',
+    name: '量化交易',
     description: '多引擎实时行情、自选自动同步与 ClickHouse 时序存储。',
-    version: '0.1.0',
+    version: '0.1.1',
     apiVersion: 2,
     enabled: true,
     dependencies: [],

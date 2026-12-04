@@ -149,6 +149,14 @@ const plugins = new PluginService(
     publish: (input) => notifications.publishPlugin(pluginId, input),
   }),
   (reference) => providers.resolveTextModel(reference),
+  async (userId, threadId, messageId, prompt): Promise<void> => {
+    const { rowCount } = await pool.query(
+      'SELECT id FROM users WHERE id=$1 AND banned IS NOT TRUE',
+      [userId],
+    );
+    if (!rowCount) throw new Error('USER_UNAVAILABLE');
+    await threads.runPluginMessage(userId, threadId, messageId, prompt);
+  },
 );
 await syncPluginSkills(workspaceRoot);
 const disposePluginSkills = registerPluginSkillAccess(
