@@ -176,6 +176,32 @@ test('continuous candles stay with the observed contract and skip unmapped trade
   assert.ok(data.warnings.length);
 });
 
+test('fetching only a missing candle retains the next chart candle boundary', async () => {
+  const trades = reader([
+    print(t + 15, 20, 3, 'buy'),
+    print(t + 45, 20, 7, 'sell'),
+  ]);
+  const result = await readFootprint(
+    store,
+    'CFFEX.IM2612',
+    [t],
+    60,
+    trades,
+    signal,
+    t + 60,
+    undefined,
+    [t + 30],
+  );
+  assert.deepEqual(result.bars, [
+    { time: t, levels: [{ price: 20, buy: 3, sell: 0, unknown: 0 }] },
+  ]);
+  for (const ends of [[], [t], [t + 61]])
+    assert.equal(
+      footprintQuery.safeParse({ duration: 60, starts: [t], ends }).success,
+      false,
+    );
+});
+
 test('unsupported instruments, aborted requests and invalid windows avoid trade reads', async () => {
   const trades: TradeReader = {
     readDay: async () => {

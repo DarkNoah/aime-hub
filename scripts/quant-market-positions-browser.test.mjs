@@ -1586,16 +1586,20 @@ test(
       handle = panel.getByRole('button', { name: /移动/ });
     await panel.getByText('负 Gamma', { exact: true }).waitFor();
     const table = panel.getByRole('table');
-    await table
-      .getByRole('row')
-      .filter({ hasText: '6,350' })
-      .getByText('Gamma Flip')
-      .waitFor();
-    await table
-      .getByRole('row')
-      .filter({ hasText: '6,400' })
-      .getByText('现货')
-      .waitFor();
+    for (const [im, strike, marker] of [
+      ['6,384.0', '6,400', 'IM 现价'],
+      ['6,334.0', '—', 'Gamma Flip'],
+      ['6,484.0', '6,500', 'Call Wall'],
+      ['6,284.0', '6,300', 'Put Wall'],
+    ]) {
+      const row = table
+        .getByRole('row')
+        .filter({
+          has: page.getByRole('rowheader', { name: im, exact: true }),
+        });
+      await row.getByRole('cell', { name: strike, exact: true }).waitFor();
+      await row.getByText(marker, { exact: true }).waitFor();
+    }
     await table.getByText('-2,000万*', { exact: true }).waitFor();
     await panel.screenshot({ path: path.join(artifacts, 'gex-profile.png') });
     await panel.getByRole('tab', { name: '指标明细' }).click();

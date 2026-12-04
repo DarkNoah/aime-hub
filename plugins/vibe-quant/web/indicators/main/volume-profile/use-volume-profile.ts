@@ -6,20 +6,20 @@ import {
   PROFILE_SOURCE,
   profileWindow,
   type ProfileRange,
+  type ProfileSegment,
   type VolumeProfileData,
 } from '../../../../volume-profile';
+import {
+  TradeViewportCache,
+  type TradeInterval,
+} from '../../trade-viewport-cache';
+import { useTradeViewport } from '../../use-trade-viewport';
 import type { IndicatorPreference } from '../../types';
 
 export interface VolumeProfileSource {
   pluginId: string;
   path: string;
 }
-const EMPTY: VolumeProfileData = {
-  segments: [],
-  source: PROFILE_SOURCE,
-  warnings: [],
-};
-
 export function useVolumeProfile(
   source: VolumeProfileSource | undefined,
   preference: IndicatorPreference | undefined,
@@ -62,60 +62,57 @@ export function useVolumeProfile(
   const clipped = !!window?.clipped;
   const pluginId = source?.pluginId ?? '',
     path = source?.path ?? '';
-  const query = new URLSearchParams({
-    from: String(from),
-    to: String(to),
-    range,
-    rowSize: String(rowSize),
-    valueAreaVolume: String(valueAreaVolume),
-  }).toString();
-  const key =
-    enabled && supported && path && to > from
-      ? `${identity}:${pluginId}:${path}:${query}`
-      : '';
-  const [loaded, setLoaded] = useState<{
-    key: string;
-    data: VolumeProfileData;
-  }>({ key: '', data: EMPTY });
-  useEffect(() => {
-    if (!key) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      void pluginRequest<VolumeProfileData>(
-        pluginId,
-        `${path}${path.includes('?') ? '&' : '?'}${query}`,
-        { signal: controller.signal },
-      )
-        .then((data) => {
-          if (!controller.signal.aborted) setLoaded({ key, data });
-        })
-        .catch(() => {
-          if (!controller.signal.aborted)
-            setLoaded({
-              key,
-              data: {
-                ...EMPTY,
-                warnings: [
-                  '成交量分布读取失败，请稍后重试或检查通达信分笔数据源。',
-                ],
-              },
-            });
-        });
-    }, 200);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-    // Refresh persisted current-day snapshots, including completed minute ranges.
-  }, [key, pluginId, path, query, clock]);
-  const data = key && loaded.key === key ? loaded.data : EMPTY;
+  const cache = useMemo(
+    () =>
+      new TradeViewportCache<ProfileSegment>(
+        720,
+        (missing) => {
+          // One server request per contiguous gap. Never bridge cached segments.
+          let i = missing.length - 1;
+          while (i > 0 && missing[i - 1].end === missing[i].start) i--;
+          return missing.slice(i);
+        },
+        async (batch, signal) => {
+          const query = new URLSearchParams({
+            from: String(batch[0].start),
+            to: String(batch.at(-1)!.end),
+            range,
+            rowSize: String(rowSize),
+            valueAreaVolume: String(valueAreaVolume),
+          });
+          const data = await pluginRequest<VolumeProfileData>(
+            pluginId,
+            path + (path.includes('?') ? '&' : '?') + query,
+            { signal },
+          );
+          return {
+            values: new Map(
+              data.segments.map((segment) => [segment.start, segment]),
+            ),
+            warnings: data.warnings,
+          };
+        },
+        '成交量分布读取失败，请稍后重试或检查通达信分笔数据源。',
+      ),
+    [identity, pluginId, path, duration, range, rowSize, valueAreaVolume],
+  );
+  const available = enabled && supported && !!path;
+  const intervals = useMemo(() => {
+    const result: TradeInterval[] = [];
+    if (available)
+      for (let start = from; start < to; start += span)
+        result.push({ start, end: Math.min(to, start + span) });
+    return result;
+  }, [available, from, to, span]);
+  const view = useTradeViewport(cache, intervals, historical);
   const context = useMemo(
     () => ({
       volumeProfile: enabled
         ? {
-            ...data,
+            source: PROFILE_SOURCE,
+            segments: view.values,
             warnings: [
-              ...data.warnings,
+              ...view.warnings,
               ...(clipped
                 ? [
                     '成交量分布仅计算可见范围右侧最多 60 天 / 240 段，请缩小范围查看。',
@@ -126,12 +123,12 @@ export function useVolumeProfile(
           }
         : undefined,
     }),
-    [data, enabled, clipped, path],
+    [view, enabled, clipped, path],
   );
   return {
     context,
     enabled,
-    pending: !!key && loaded.key !== key,
-    count: data.segments.length,
+    pending: view.pending,
+    count: view.values.length,
   };
 }

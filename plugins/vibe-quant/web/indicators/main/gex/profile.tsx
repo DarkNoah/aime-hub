@@ -18,6 +18,10 @@ const signed = new Intl.NumberFormat('zh-CN', {
   signDisplay: 'exceptZero',
 });
 const points = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
+const imPoints = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
 
 function amount(n: number | null) {
   if (n === null) return '—';
@@ -28,16 +32,18 @@ function amount(n: number | null) {
 
 function StrikeTable({
   snapshot: s,
+  basis,
   tenor,
   sized,
 }: Profile & { sized: boolean }) {
   const viewport = useRef<HTMLDivElement>(null);
-  const spotRow = useRef<HTMLTableRowElement>(null);
+  const imRow = useRef<HTMLTableRowElement>(null);
   const rows = new Map<number, { exposure?: GexStrike; labels: string[] }>(
     s.strikes.map((row) => [row.strike, { exposure: row, labels: [] }]),
   );
   for (const [price, label] of [
-    [s.spot, '现货'],
+    // Group markers in the chain's native index coordinates before projecting into IM.
+    [s.spot, 'IM 现价'],
     [s.flip, 'Gamma Flip'],
     [s.callWall, 'Call Wall'],
     [s.putWall, 'Put Wall'],
@@ -48,15 +54,15 @@ function StrikeTable({
     rows.set(price, row);
   }
   const max = Math.max(0, ...s.strikes.map((row) => Math.abs(row.net ?? 0)));
-  // Open around the index. A live refresh should preserve a manually scrolled view.
+  // Open around the charted IM close, preserving manual scroll on refresh.
   useLayoutEffect(() => {
     const el = viewport.current,
-      spot = spotRow.current;
-    if (el && spot)
+      current = imRow.current;
+    if (el && current)
       el.scrollTop +=
-        spot.getBoundingClientRect().top -
+        current.getBoundingClientRect().top -
         el.getBoundingClientRect().top -
-        (el.clientHeight - spot.clientHeight) / 2;
+        (el.clientHeight - current.clientHeight) / 2;
   }, [tenor]);
   return (
     <ScrollArea
@@ -76,8 +82,9 @@ function StrikeTable({
         </caption>
         <thead className="sticky top-0 z-10 bg-card text-muted-foreground">
           <tr className="text-right">
-            <th className="w-[19%] py-1 text-left font-normal">指数点位</th>
-            <th className="w-[31%] font-normal">
+            <th className="w-[18%] py-1 text-left font-normal">IM 点位</th>
+            <th className="w-[18%] text-left font-normal">MO 行权价</th>
+            <th className="w-[22%] font-normal">
               <span className="flex justify-between px-1">
                 <span>负</span>
                 <span>0</span>
@@ -91,7 +98,8 @@ function StrikeTable({
         <tbody>
           {[...rows]
             .sort(([a], [b]) => b - a)
-            .map(([price, { exposure, labels }]) => {
+            .map(([indexLevel, { exposure, labels }]) => {
+              const isCurrent = indexLevel === s.spot;
               const net = exposure?.net ?? null;
               const partial =
                 exposure &&
@@ -99,17 +107,20 @@ function StrikeTable({
                 exposure.covered < exposure.contracts;
               return (
                 <tr
-                  key={price}
-                  ref={price === s.spot ? spotRow : undefined}
+                  key={indexLevel}
+                  ref={isCurrent ? imRow : undefined}
                   className={
-                    price === s.spot
+                    isCurrent
                       ? 'border-y bg-muted/60'
                       : 'border-t border-border/50'
                   }
                 >
                   <th scope="row" className="py-1 text-left font-medium">
-                    {points.format(price)}
+                    {imPoints.format(isCurrent ? s.future : indexLevel + basis)}
                   </th>
+                  <td className="text-left text-muted-foreground">
+                    {exposure ? points.format(exposure.strike) : '—'}
+                  </td>
                   <td className="relative">
                     <span
                       aria-hidden

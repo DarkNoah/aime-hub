@@ -86,6 +86,7 @@ plugins/vibe-quant/**/__pycache__/
 !plugins/vibe-quant/tests/gex.test.ts
 !plugins/vibe-quant/tests/indicator-renderer.test.ts
 !plugins/vibe-quant/tests/footprint.test.ts
+!plugins/vibe-quant/tests/trade-viewport-cache.test.ts
 !plugins/vibe-quant/tests/rolling-basis.test.ts
 !plugins/vibe-quant/tests/chart-notes.test.ts
 

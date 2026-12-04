@@ -95,7 +95,7 @@ export const gexIndicator: IndicatorDefinition = {
     const tenor = s.expiries.map(month).join(' / ');
     const time = clock.format(s.asOf * 1000);
     if (params.showProfile && Array.isArray(s.strikes))
-      panel.gexProfile = { snapshot: s, time, tenor, net };
+      panel.gexProfile = { snapshot: s, time, tenor, net, basis };
     panel.rows = [
       { label: '到期', value: tenor },
       { label: '净 GEX', value: money(net), status: true },

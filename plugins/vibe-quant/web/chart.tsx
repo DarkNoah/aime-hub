@@ -187,6 +187,7 @@ export function MarketChart({
     bars,
     viewport,
     historical,
+    identity,
   );
   const firstVisible =
     bars[Math.max(0, Math.min(bars.length - 1, viewport.from))]?.time;
@@ -199,6 +200,9 @@ export function MarketChart({
     String(indicators.gex?.parameters.scope ?? 'near'),
     historical || gexSource?.live === false,
   );
+  const trackTradeViewport = useRef(false);
+  trackTradeViewport.current =
+    footprintEnabled || (!!indicators.volumeProfile?.visible && !intraday);
   const profile = useVolumeProfile(
     volumeProfileSource,
     indicators.volumeProfile,
@@ -279,20 +283,33 @@ export function MarketChart({
     api.subscribeClick(onClick);
     let previousRange: LogicalRange | null = null;
     let edgeTimer: ReturnType<typeof setTimeout>;
-    let profileTimer: ReturnType<typeof setTimeout>;
+    let profileTimer: ReturnType<typeof setTimeout> | undefined;
+    let latestRange: LogicalRange | null = null;
     const pendingEdges = new Set<PageDirection>();
     const onRangeChange = (range: LogicalRange | null) => {
-      clearTimeout(profileTimer);
-      if (range)
-        profileTimer = setTimeout(() => {
-          const from = Math.floor(range.from),
-            to = Math.ceil(range.to);
-          setProfileViewport((old) =>
-            old.identity === identity && old.from === from && old.to === to
-              ? old
-              : { identity, from, to },
-          );
-        }, 150);
+      latestRange = range;
+      // Show cached intervals during a continuous drag. The data loaders
+      // independently debounce network reads until the range settles.
+      if (!range || !trackTradeViewport.current) {
+        clearTimeout(profileTimer);
+        profileTimer = undefined;
+      }
+      if (range && profileTimer === undefined) {
+        profileTimer = setTimeout(
+          () => {
+            profileTimer = undefined;
+            if (!latestRange) return;
+            const from = Math.floor(latestRange.from),
+              to = Math.ceil(latestRange.to);
+            setProfileViewport((old) =>
+              old.identity === identity && old.from === from && old.to === to
+                ? old
+                : { identity, from, to },
+            );
+          },
+          trackTradeViewport.current ? 60 : 150,
+        );
+      }
       const oldRange = previousRange;
       previousRange = range;
       const requestedByUser = userInput.current;

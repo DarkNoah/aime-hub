@@ -229,6 +229,9 @@ export function marketViewRoutes(
         query.data.duration,
         trades,
         AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(55_000)]),
+        undefined,
+        undefined,
+        query.data.ends,
       ),
     );
   });

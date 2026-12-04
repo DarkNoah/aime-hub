@@ -20,13 +20,23 @@ import { DAY, dateAt, midnight, TradeDataError } from './trades/types.js';
 export const footprintQuery = z
   .object({
     duration: z.number().refine((d) => CHART_DURATIONS.some((v) => v === d)),
+    ends: z
+      .array(z.number().int().positive().max(4102444800))
+      .max(FOOTPRINT_MAX_BARS)
+      .optional(),
     starts: z
       .array(z.number().int().positive().max(4102444800))
       .min(1)
       .max(FOOTPRINT_MAX_BARS),
   })
   .refine(
-    ({ starts, duration }) =>
+    ({ starts, duration, ends }) =>
+      (!ends ||
+        (duration < DAY &&
+          ends.length === starts.length &&
+          ends.every(
+            (end, i) => end > starts[i] && end <= starts[i] + duration,
+          ))) &&
       starts.at(-1)! - starts[0] <= FOOTPRINT_WINDOW &&
       (duration !== MONTH_DURATION || starts.length === 1) &&
       starts.every((t, i) => !i || t > starts[i - 1]),
@@ -82,6 +92,7 @@ export async function readFootprint(
   signal: AbortSignal,
   asOf = Date.now() / 1000,
   calendarLoader = loadCalendar,
+  ends?: readonly number[],
 ): Promise<FootprintData> {
   const empty = (warning: string): FootprintData => ({
     bars: [],
@@ -130,6 +141,7 @@ export async function readFootprint(
           start: w.start,
           end: Math.min(
             w.end,
+            ends?.[index] ?? Infinity,
             asOf,
             duration < DAY ? (starts[index + 1] ?? Infinity) : Infinity,
           ),
