@@ -1,0 +1,267 @@
+import type { GexSnapshot } from '../../gex.js';
+
+export interface OptionMark {
+  symbol: string;
+  strike: number;
+  right: 'C' | 'P';
+  expiry: string;
+  multiplier: number;
+  price: number | null;
+  oi: number | null;
+}
+
+const density = (x: number) => Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
+
+// Standard normal CDF (absolute approximation error below 8e-8).
+function cdf(x: number) {
+  const t = 1 / (1 + 0.2316419 * Math.abs(x));
+  const tail =
+    density(x) *
+    t *
+    (0.31938153 +
+      t *
+        (-0.356563782 +
+          t * (1.781477937 + t * (-1.821255978 + 1.330274429 * t))));
+  return x >= 0 ? 1 - tail : tail;
+}
+
+export function expiryClose(day: string) {
+  return Date.parse(day + 'T15:00:00+08:00') / 1000;
+}
+
+function quoteAt(
+  forward: number,
+  strike: number,
+  width: number,
+  right: 'C' | 'P',
+) {
+  const d1 = Math.log(forward / strike) / width + width / 2;
+  return right === 'C'
+    ? forward * cdf(d1) - strike * cdf(d1 - width)
+    : strike * cdf(width - d1) - forward * cdf(-d1);
+}
+
+function impliedWidth(forward: number, option: OptionMark, years: number) {
+  const { price, strike, right } = option;
+  const intrinsic = Math.max(
+    0,
+    right === 'C' ? forward - strike : strike - forward,
+  );
+  if (
+    price === null ||
+    !Number.isFinite(price) ||
+    price <= intrinsic ||
+    price >= (right === 'C' ? forward : strike)
+  )
+    return null;
+  let low = 0,
+    high = 5 * Math.sqrt(years);
+  if (quoteAt(forward, strike, high, right) < price) return null;
+  for (let i = 0; i < 42; i++) {
+    const mid = (low + high) / 2;
+    if (quoteAt(forward, strike, mid, right) < price) low = mid;
+    else high = mid;
+  }
+  return (low + high) / 2;
+}
+
+// Zero discount rate. Infer each expiry's forward from up to three near-ATM
+// call/put pairs. Carry is held fixed when shifting spot for Gamma and Flip.
+function parityForward(options: OptionMark[], spot: number) {
+  const pairs = new Map<number, Partial<Record<'C' | 'P', number>>>();
+  for (const { price, strike, right } of options) {
+    if (price === null || !(price > 0)) continue;
+    const pair = pairs.get(strike) ?? {};
+    pair[right] = price;
+    pairs.set(strike, pair);
+  }
+  const forwards = [...pairs]
+    .flatMap(([k, pair]) =>
+      pair.C !== undefined && pair.P !== undefined && k + pair.C - pair.P > 0
+        ? [{ distance: Math.abs(k - spot), value: k + pair.C - pair.P }]
+        : [],
+    )
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, 3)
+    .map((p) => p.value)
+    .sort((a, b) => a - b);
+  if (!forwards.length) return null;
+  return (
+    (forwards[Math.floor((forwards.length - 1) / 2)] +
+      forwards[Math.floor(forwards.length / 2)]) /
+    2
+  );
+}
+
+interface Leg {
+  mark: OptionMark;
+  forward: number;
+  width: number;
+  iv: number;
+  delta: number;
+  gamma: number;
+  exposure: number | null;
+}
+
+function wingIv(legs: Leg[], right: 'C' | 'P') {
+  const wing = legs
+    .filter((l) => l.mark.right === right)
+    .sort((a, b) => a.delta - b.delta);
+  const i = wing.findIndex((l) => l.delta >= 0.25);
+  if (i < 0) return null;
+  const hi = wing[i],
+    lo = wing[i - 1];
+  if (Math.abs(hi.delta - 0.25) < 1e-8) return hi.iv;
+  return lo
+    ? lo.iv + ((hi.iv - lo.iv) * (0.25 - lo.delta)) / (hi.delta - lo.delta)
+    : null;
+}
+
+function nearestFlip(legs: Leg[], spot: number, min: number, max: number) {
+  // Divide by the sum of absolute exposures, so a tail underflow or balanced
+  // book cannot turn a flat zero region into a reported crossing.
+  function net(ratio: number) {
+    let sum = 0,
+      gross = 0;
+    for (const { mark, forward, width } of legs) {
+      const f = forward * ratio;
+      const d1 = Math.log(f / mark.strike) / width + width / 2;
+      const size = ((density(d1) * f) / width) * mark.oi! * mark.multiplier;
+      sum += mark.right === 'C' ? size : -size;
+      gross += size;
+    }
+    return gross > 0 ? sum / gross : 0;
+  }
+  const points = [
+    ...new Set([
+      spot,
+      ...legs.map((l) => l.mark.strike),
+      ...Array.from({ length: 101 }, (_, i) => min + ((max - min) * i) / 100),
+    ]),
+  ].sort((a, b) => a - b);
+  let prev = 0,
+    prevSign = 0,
+    nearest: number | null = null;
+  for (const p of points) {
+    const value = net(p / spot);
+    if (Math.abs(value) < 1e-12) continue;
+    const sign = Math.sign(value);
+    if (prevSign && sign !== prevSign) {
+      let lo = prev,
+        hi = p;
+      for (let i = 0; i < 24; i++) {
+        const mid = (lo + hi) / 2;
+        if (Math.sign(net(mid / spot)) === prevSign) lo = mid;
+        else hi = mid;
+      }
+      const root = (lo + hi) / 2;
+      if (nearest === null || Math.abs(root - spot) < Math.abs(nearest - spot))
+        nearest = root;
+    }
+    prev = p;
+    prevSign = sign;
+  }
+  return nearest;
+}
+
+export function calculateGex(
+  options: OptionMark[],
+  expiries: string[],
+  asOf: number,
+  spot: number,
+  future: number,
+): GexSnapshot {
+  const legs: Leg[] = [];
+  for (const expiry of expiries) {
+    const years = (expiryClose(expiry) - asOf) / (365 * 86400);
+    const chain = options.filter((o) => o.expiry === expiry);
+    const forward = parityForward(chain, spot);
+    if (!forward || !(years > 0)) continue;
+    for (const mark of chain) {
+      const width = impliedWidth(forward, mark, years);
+      if (width === null) continue;
+      const d1 = Math.log(forward / mark.strike) / width + width / 2;
+      const gamma = (density(d1) * forward) / (width * spot * spot);
+      const exposure =
+        mark.oi !== null &&
+        Number.isFinite(mark.oi) &&
+        mark.oi >= 0 &&
+        mark.multiplier > 0
+          ? gamma * spot * spot * 0.01 * mark.oi * mark.multiplier
+          : null;
+      legs.push({
+        mark,
+        forward,
+        width,
+        iv: width / Math.sqrt(years),
+        delta: cdf(mark.right === 'C' ? d1 : -d1),
+        gamma,
+        exposure,
+      });
+    }
+  }
+  function side(right: 'C' | 'P') {
+    const strikes = new Map<number, number>();
+    for (const { mark, exposure } of legs)
+      if (mark.right === right && exposure !== null)
+        strikes.set(mark.strike, (strikes.get(mark.strike) ?? 0) + exposure);
+    const ranked = [...strikes].sort(
+      (a, b) =>
+        b[1] - a[1] ||
+        Math.abs(a[0] - spot) - Math.abs(b[0] - spot) ||
+        a[0] - b[0],
+    );
+    return {
+      sum: ranked.length
+        ? ranked.reduce((total, [, size]) => total + size, 0)
+        : null,
+      wall: ranked[0]?.[1] > 0 ? ranked[0][0] : null,
+    };
+  }
+  const call = side('C'),
+    put = side('P');
+  const tenor = legs.filter((l) => l.mark.expiry === expiries[0]);
+  const atm = tenor
+    .slice()
+    .sort(
+      (a, b) =>
+        Math.abs(a.mark.strike - a.forward) -
+          Math.abs(b.mark.strike - b.forward) ||
+        a.mark.right.localeCompare(b.mark.right),
+    )[0];
+  const pair = atm
+    ? tenor.filter((l) => l.mark.strike === atm.mark.strike)
+    : [];
+  const p = wingIv(tenor, 'P'),
+    c = wingIv(tenor, 'C');
+  const covered = legs.filter((l) => l.exposure !== null);
+  const positive = covered.filter((l) => l.exposure! > 0);
+  const strikes = positive.map((l) => l.mark.strike);
+  return {
+    asOf,
+    spot,
+    future,
+    expiries,
+    contracts: options.length,
+    covered: covered.length,
+    call: call.sum,
+    put: put.sum === null ? null : -put.sum,
+    callWall: call.wall,
+    putWall: put.wall,
+    flip:
+      call.wall && put.wall
+        ? nearestFlip(
+            positive,
+            spot,
+            Math.min(...strikes),
+            Math.max(...strikes),
+          )
+        : null,
+    atmIv: pair.length
+      ? (pair.reduce((s, l) => s + l.iv, 0) / pair.length) * 100
+      : null,
+    skew: p !== null && c !== null ? (p - c) * 100 : null,
+    atmGamma: atm?.gamma ?? null,
+    atmContract: atm?.mark.symbol ?? null,
+  };
+}

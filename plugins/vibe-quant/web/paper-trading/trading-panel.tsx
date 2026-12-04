@@ -17,6 +17,8 @@ export function TradingPanel({
   onTargetChange,
   marketSymbol,
   onBusy,
+  showMarkers,
+  onChartFillsChange,
 }: {
   pluginId: string;
   groupId: string;
@@ -26,10 +28,17 @@ export function TradingPanel({
   onTargetChange: (target: PaperOrderTarget | null) => void;
   marketSymbol: string;
   onBusy: (value: boolean) => void;
+  showMarkers: boolean;
+  onChartFillsChange: (fills: PaperFill[] | undefined) => void;
 }) {
   const [fills, setFills] = useState<PaperFill[]>();
   const [readFailed, setReadFailed] = useState(false);
   const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!showMarkers || readFailed || !fills) return;
+    onChartFillsChange(fills);
+    return () => onChartFillsChange(undefined);
+  }, [showMarkers, readFailed, fills, onChartFillsChange]);
   const path = '/paper-trading/groups/' + groupId;
   useEffect(() => {
     const abort = new AbortController();
@@ -61,11 +70,16 @@ export function TradingPanel({
 
   const reload = () => setRevision((r) => r + 1);
   function recordFill(fill: PaperFill) {
-    setFills((previous) =>
-      previous?.some((f) => f.id === fill.id)
-        ? previous
-        : [...(previous ?? []), fill],
-    );
+    setFills((previous) => {
+      if (!previous || previous.some((f) => f.id === fill.id)) return previous;
+      if (fill.allocations) {
+        const known = new Set(previous.map((f) => f.id));
+        // A FIFO sale can include an opening fill from another window.
+        if (fill.allocations.some((match) => !known.has(match.entryId)))
+          return previous;
+      }
+      return [...previous, fill];
+    });
     reload();
   }
   return (

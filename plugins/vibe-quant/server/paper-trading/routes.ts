@@ -5,6 +5,8 @@ import type { DataSource } from 'typeorm';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
 import {
   executionPrice,
+  paperCloseLots,
+  paperLedger,
   paperTradable,
   shanghaiDay,
   type PaperFill,
@@ -165,23 +167,18 @@ export function paperTradingRoutes(
       }
       if (engine !== config.engine)
         throw new TradeError('PAPER_ENGINE_CHANGED');
-      let entry: PaperFill | undefined;
+      let closing: ReturnType<typeof paperCloseLots>;
       if (entryId) {
-        const [row] = await tx.query<{ fill: PaperFill; remaining: number }[]>(
-          `SELECT ${fillColumns}, quantity - COALESCE((
-          SELECT sum(part.quantity) FROM ${fills} part WHERE part.group_id=opening.group_id AND part.entry_id=opening.id
-        ),0)::int AS remaining FROM ${fills} opening WHERE group_id=$1 AND id=$2 AND entry_id IS NULL`,
-          [group.data, entryId],
+        const rows = await tx.query<{ fill: PaperFill }[]>(
+          `SELECT ${fillColumns} FROM ${fills} WHERE group_id=$1
+           AND details->>'engine'=$2 AND details->>'symbol'=$3 AND details->>'side'=$4
+           ORDER BY sequence`,
+          [group.data, engine, symbol, side],
         );
-        if (
-          !row ||
-          row.remaining < quantity ||
-          row.fill.engine !== engine ||
-          row.fill.symbol !== symbol ||
-          row.fill.side !== side
-        )
-          throw new TradeError('PAPER_POSITION_CHANGED');
-        entry = row.fill;
+        const ledger = paperLedger(rows.map((row) => row.fill));
+        const position = ledger.positions.find((p) => p.entry.id === entryId);
+        closing = position && paperCloseLots(position, quantity);
+        if (!closing) throw new TradeError('PAPER_POSITION_CHANGED');
       }
       const [instrument, marks] = await Promise.all([
         state.instrument(engine, symbol),
@@ -200,18 +197,22 @@ export function paperTradingRoutes(
       )
         throw new TradeError('PAPER_INVALID_ORDER');
       const now = Date.now() / 1000;
-      if (stock && entry && shanghaiDay(now) <= shanghaiDay(entry.time))
+      if (
+        stock &&
+        closing &&
+        shanghaiDay(now) <= shanghaiDay(closing.lots[0].entry.time)
+      )
         throw new TradeError('PAPER_STOCK_T1');
       const mark = marks.find((row) => row.symbol === symbol);
       const price = executionPrice(mark, side, !!entryId, now);
       if (
         !mark ||
         price === null ||
-        (entry && mark.executionTime < entry.quoteTime)
+        closing?.lots.some(({ entry }) => mark.executionTime < entry.quoteTime)
       )
         throw new TradeError('PAPER_QUOTE_UNAVAILABLE');
       const multiplier =
-        entry?.multiplier ?? (stock ? 1 : instrument.volumeMultiple);
+        closing?.cost.multiplier ?? (stock ? 1 : instrument.volumeMultiple);
       if (!multiplier || !Number.isFinite(multiplier) || multiplier <= 0)
         throw new TradeError('PAPER_MULTIPLIER_MISSING');
       const details = {
@@ -222,7 +223,14 @@ export function paperTradingRoutes(
         side,
         price,
         multiplier,
-        entryPrice: entry?.price ?? price,
+        entryPrice: closing?.cost.entryPrice ?? price,
+        ...(closing &&
+          closing.lots.length > 1 && {
+            allocations: closing.lots.map(({ entry, remaining }) => ({
+              entryId: entry.id,
+              quantity: remaining,
+            })),
+          }),
         time: now,
         quoteTime: mark.executionTime,
       };

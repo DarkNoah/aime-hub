@@ -32,8 +32,10 @@ import {
 } from '../shared';
 import { MarketChartPanel } from './components/market-chart-panel';
 import { basisProduct, defaultBasisReferences } from '../rolling-basis';
+import { supportsGex } from '../gex';
 import { ProductSyncPicker } from './components/product-sync-picker';
 import { PaperTradingSection } from './paper-trading/section';
+import type { PaperFill } from '../paper-trading';
 import type { PaperOrderTarget } from './paper-trading/order-ticket';
 import { MarketOptionPreview } from './components/market-option-preview';
 import { useMarketSearch } from './use-market-search';
@@ -95,6 +97,7 @@ export function MarketPage({
   const [parameterMonitor, setParameterMonitor] = useState<NamedMonitor>();
   const [paperTicket, setPaperTicket] = useState<PaperOrderTarget | null>(null);
   const [paperBusy, setPaperBusy] = useState(false);
+  const [paperFills, setPaperFills] = useState<PaperFill[]>();
   const [positionsRevision, setPositionsRevision] = useState(0);
   const [browserSearch, setBrowserSearch] = useState(
     () => window.location.search,
@@ -211,6 +214,20 @@ export function MarketPage({
     marketBars.bars.length
       ? marketBars.bars.at(-1)!.time + duration
       : undefined,
+  );
+  const chartEngine = chartTarget?.monitor
+    ? hints.items.find(
+        (hint) =>
+          hint.id === chartTarget.monitor ||
+          hint.attachment_id === chartTarget.monitor,
+      )?.engine
+    : status?.engine;
+  const chartFills = useMemo(
+    () =>
+      paperFills?.filter(
+        (fill) => fill.engine === chartEngine && fill.symbol === selected,
+      ),
+    [paperFills, chartEngine, selected],
   );
   async function removeMonitor(monitor: NamedMonitor) {
     if (!(await hints.change(monitor, { deleted: true, enabled: false })))
@@ -610,6 +627,7 @@ export function MarketPage({
                   />
                 )}
                 strategyHints={hints.items}
+                paperFills={chartFills}
                 hiddenStrategyIds={strategyVisibility.hiddenStrategyIds}
                 view={marketBars}
                 identity={identity}
@@ -624,6 +642,20 @@ export function MarketPage({
                       : undefined
                 }
                 priceTick={item.priceTick}
+                gexSource={
+                  !chartTarget?.monitor &&
+                  status?.engine === 'tqsdk' &&
+                  supportsGex(selected)
+                    ? {
+                        pluginId,
+                        symbol: selected,
+                        live:
+                          !item.expired &&
+                          !item.historyOnly &&
+                          view?.mode !== 'history',
+                      }
+                    : undefined
+                }
                 basisSource={
                   !chartTarget?.monitor &&
                   basisSpot &&
@@ -746,6 +778,7 @@ export function MarketPage({
         ticket={paperTicket}
         marketSymbol={marketSymbol || selected}
         onTicketChange={setPaperTicket}
+        onChartFillsChange={setPaperFills}
         busy={paperBusy}
         onBusy={setPaperBusy}
       />

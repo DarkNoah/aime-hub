@@ -82,6 +82,7 @@ plugins/vibe-quant/**/__pycache__/
 !plugins/vibe-quant/tests/factor-groups.test.ts
 
 !plugins/vibe-quant/tests/orb.test.ts
+!plugins/vibe-quant/tests/gex.test.ts
 !plugins/vibe-quant/tests/indicator-renderer.test.ts
 !plugins/vibe-quant/tests/rolling-basis.test.ts
 !plugins/vibe-quant/tests/chart-notes.test.ts
@@ -151,6 +152,8 @@ plugins/vibe-quant/**/__pycache__/
 !apps/server/src/mastra/skills/skill-installer/scripts/project.py
 !apps/server/src/modules/threads/runner-abort-reply.test.ts
 !apps/server/src/modules/threads/session-stream-error.test.ts
+!apps/server/src/modules/threads/restart-recovery.test.ts
+!apps/server/src/modules/threads/semantic-recall-fallback.test.ts
 !scripts/interrupted-thread-messages.test.ts
 !apps/server/src/modules/knowledge/embedding-lifecycle.test.ts
 !plugins/vibe-quant/tests/product-sync-store.test.ts

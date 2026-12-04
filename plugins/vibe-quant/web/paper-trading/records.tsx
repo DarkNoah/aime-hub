@@ -9,6 +9,7 @@ import {
   TabsTrigger,
 } from '@app/plugin-ui';
 import {
+  type paperLedger,
   paperPnl,
   shanghaiDay,
   type PaperFill,
@@ -45,6 +46,28 @@ function signedValue(v: number | null, format = number) {
   );
 }
 
+function fillReturn(
+  fill: PaperPosition['cost'],
+  quantity: number,
+  pnl: number | null,
+) {
+  const cost = fill.entryPrice * quantity * fill.multiplier;
+  return pnl !== null && cost > 0 ? pnl / cost : null;
+}
+
+function ReturnMetric({ live, rate }: { live: boolean; rate: number | null }) {
+  return (
+    <dl className="ml-auto text-right">
+      <dt className="text-muted-foreground">
+        {live ? '实时收益率' : '已实现收益率'}
+      </dt>
+      <dd className="text-sm font-semibold tabular-nums">
+        {signedValue(rate, percent)}
+      </dd>
+    </dl>
+  );
+}
+
 export function PaperRecords({
   fills,
   ledger,
@@ -54,7 +77,7 @@ export function PaperRecords({
   busy,
 }: {
   fills: PaperFill[];
-  ledger: { positions: PaperPosition[]; realized: number; basis: number };
+  ledger: ReturnType<typeof paperLedger>;
   engine?: Engine;
   marks?: Map<string, PaperMark>;
   onClosePosition: (p: PaperPosition) => void;
@@ -62,20 +85,31 @@ export function PaperRecords({
 }) {
   const [page, setPage] = useState(0);
   const { positions, realized, basis } = ledger;
+  const liveRates = new Map<string, number | null>();
   const valued = positions.map((position) => {
-    const { entry, remaining } = position;
+    const { entry } = position;
     const mark = entry.engine === engine ? marks?.get(entry.symbol) : undefined;
-    const current =
-      mark &&
-      (engine === 'tdx'
-        ? shanghaiDay(mark.time) >= shanghaiDay(entry.quoteTime)
-        : mark.time >= entry.quoteTime)
-        ? mark
-        : undefined;
-    const pnl = current ? paperPnl(entry, remaining, current.price) : null;
-    const cost = entry.entryPrice * remaining * entry.multiplier;
-    const returnRate = pnl !== null && cost > 0 ? pnl / cost : null;
-    return { position, entry, mark: current, pnl, returnRate };
+    let pnl: number | null = 0;
+    for (const lot of position.lots) {
+      const current =
+        mark &&
+        (engine === 'tdx'
+          ? shanghaiDay(mark.time) >= shanghaiDay(lot.entry.quoteTime)
+          : mark.time >= lot.entry.quoteTime);
+      const lotPnl = current
+        ? paperPnl(lot.entry, lot.remaining, mark.price)
+        : null;
+      liveRates.set(lot.entry.id, fillReturn(lot.entry, lot.remaining, lotPnl));
+      pnl = pnl === null || lotPnl === null ? null : pnl + lotPnl;
+    }
+    const returnRate = fillReturn(position.cost, position.remaining, pnl);
+    return {
+      position,
+      entry,
+      mark: pnl === null ? undefined : mark,
+      pnl,
+      returnRate,
+    };
   });
   const floating = valued.every((row) => row.pnl !== null)
     ? valued.reduce((sum, row) => sum + row.pnl!, 0)
@@ -135,7 +169,8 @@ export function PaperRecords({
                     {position.remaining} {unit(entry.kind)}
                   </div>
                   <p>
-                    开仓 {priceText(entry.price)} · 最新{' '}
+                    {entry.kind === 'option' ? '持仓均价' : '开仓'}{' '}
+                    {priceText(position.cost.entryPrice)} · 最新{' '}
                     {priceText(mark?.price)} · 浮盈 {signedValue(pnl)} 元
                   </p>
                   <p className="text-muted-foreground">
@@ -145,12 +180,7 @@ export function PaperRecords({
                       : ' · 暂无该数据源报价'}
                   </p>
                 </div>
-                <dl className="ml-auto text-right">
-                  <dt className="text-muted-foreground">实时收益率</dt>
-                  <dd className="text-sm font-semibold tabular-nums">
-                    {signedValue(returnRate, percent)}
-                  </dd>
-                </dl>
+                <ReturnMetric live rate={returnRate} />
                 <Button
                   size="sm"
                   variant="outline"
@@ -178,35 +208,47 @@ export function PaperRecords({
             {fills
               .slice(Math.max(0, start - 20), start)
               .reverse()
-              .map((f) => (
-                <div
-                  className="flex flex-wrap items-center justify-between gap-2 border-b py-3 text-xs"
-                  key={f.id}
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant={f.entryId ? 'outline' : 'secondary'}>
-                        {direction(f)}
-                      </Badge>
-                      <strong className="break-all">{f.symbol}</strong>
-                    </div>
-                    <p className="text-muted-foreground">
-                      {dateTime(f.time)} · {f.quantity} {unit(f.kind)} ×{' '}
-                      {priceText(f.price)}
-                    </p>
-                  </div>
-                  {f.entryId && (
-                    <p>
-                      已实现 {signedValue(paperPnl(f, f.quantity, f.price))} 元
-                      ·{' '}
-                      {percent(
-                        (f.price / f.entryPrice - 1) *
-                          (f.side === 'long' ? 1 : -1),
+              .map((f) => {
+                const liveRate = liveRates.get(f.id);
+                const realizedPnl = f.entryId
+                  ? paperPnl(f, f.quantity, f.price)
+                  : (ledger.realizedByEntry.get(f.id) ?? null);
+                return (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 border-b py-3 text-xs"
+                    key={f.id}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant={f.entryId ? 'outline' : 'secondary'}>
+                          {direction(f)}
+                        </Badge>
+                        <strong className="break-all">{f.symbol}</strong>
+                      </div>
+                      <p className="text-muted-foreground">
+                        {dateTime(f.time)} · {f.quantity} {unit(f.kind)} ×{' '}
+                        {priceText(f.price)}
+                      </p>
+                      {f.entryId && (
+                        <p>
+                          {f.kind === 'option' && (
+                            <>平仓成本均价 {priceText(f.entryPrice)} · </>
+                          )}
+                          已实现盈亏 {signedValue(realizedPnl)} 元
+                        </p>
                       )}
-                    </p>
-                  )}
-                </div>
-              ))}
+                    </div>
+                    <ReturnMetric
+                      live={liveRate !== undefined}
+                      rate={
+                        liveRate === undefined
+                          ? fillReturn(f, f.quantity, realizedPnl)
+                          : liveRate
+                      }
+                    />
+                  </div>
+                );
+              })}
           </ScrollArea>
           {fills.length > 20 && (
             <div className="mt-2 flex items-center justify-end gap-3 text-xs">

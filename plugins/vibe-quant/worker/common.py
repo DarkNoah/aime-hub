@@ -92,5 +92,8 @@ def bar(symbol, duration, when, row, volume='volume', amount_scale=1):
         return None
     amount = number(row.get('amount'))
     amount = amount * amount_scale if amount is not None and amount >= 0 else None
-    return dict(symbol=symbol, duration=duration, time=int(when), **values,
-                volume=number(row.get(volume)) or 0, amount=number(amount))
+    result = dict(symbol=symbol, duration=duration, time=int(when), **values,
+                  volume=number(row.get(volume)) or 0, amount=number(amount))
+    if duration == 60 and 'close_oi' in row:
+        result['openInterest'] = number(row['close_oi'])
+    return result

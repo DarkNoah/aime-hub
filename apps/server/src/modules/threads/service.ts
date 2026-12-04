@@ -1,3 +1,18 @@
+import { drainChatBackgroundTasks } from '../../mastra/background-task-storage.js';
+import type { BackgroundTask } from '@mastra/core/background-tasks';
+import {
+  restartThreadTasks,
+  saveRecoveredTaskResult,
+} from './recovered-task.js';
+import {
+  ThreadRestartRecovery,
+  restartCandidates,
+  recoverOtherTasks,
+  recoverableThread,
+  unfinishedTurn,
+  type ThreadOwnership,
+  type RecoveryManager,
+} from './restart-recovery.js';
 import type { SpeechEvent } from '@aime/shared/audio';
 import type { ChannelWebhookEvent } from '../../mastra/channels/webhook.js';
 import {
@@ -116,6 +131,14 @@ type Subscription = {
 
 type StoredInteraction = ToolInteraction & { settings: ChatSettings };
 type ThreadData = {
+  runOrigin: { userId: string; settings: ChatSettings } | null;
+  restartInput: {
+    userId: string;
+    input: RunInput;
+    webhook?: ChannelWebhookEvent;
+  } | null;
+  recoveringTasks: boolean;
+  recoveringTaskIds: string[];
   status: ThreadStatus;
   activeId: string | null;
   acceptedIds: string[];
@@ -127,6 +150,7 @@ type ThreadData = {
   questionBatch: QuestionBatch | null;
 };
 type Runtime = {
+  localRun?: boolean;
   issueStatus?: string;
   issueExecution?: Pick<
     IssueThreadObservation,
@@ -228,6 +252,10 @@ const isChatThread = (thread: StorageThreadType) =>
 const isArchived = (thread: StorageThreadType) =>
   typeof thread.metadata?.archivedAt === 'string';
 const initialData = (): ThreadData => ({
+  runOrigin: null,
+  restartInput: null,
+  recoveringTasks: false,
+  recoveringTaskIds: [],
   status: 'idle',
   activeId: null,
   acceptedIds: [],
@@ -281,6 +309,7 @@ export class ThreadService {
   private runtimes = new Map<string, Runtime>();
   private locks = new Map<string, Promise<unknown>>();
   private closing = false;
+  private recoveryWorker?: ThreadRestartRecovery;
   private issueObserver?: (
     id: number,
     status: ThreadStatus,
@@ -303,6 +332,11 @@ export class ThreadService {
     private backgroundTaskManager?: ThreadBackgroundTaskManager,
     private isSystemAdmin: (userId: string) => Promise<boolean> = async () =>
       false,
+    private recovery?: {
+      ownership: ThreadOwnership;
+      manager?: RecoveryManager;
+      userEnabled: (id: string) => Promise<boolean>;
+    },
   ) {}
 
   setGroupChatObserver(observer: NonNullable<ThreadService['roomObserver']>) {
@@ -336,6 +370,7 @@ export class ThreadService {
         const runtime = this.runtimes.get(input.threadId);
         const data = runtime?.data ?? dataOf(existing);
         if (
+          !this.recovery &&
           !runtime &&
           (data.activeId ||
             data.status === 'running' ||
@@ -432,6 +467,7 @@ export class ThreadService {
           subscription.revoked?.('THREAD_NOT_FOUND');
         }
         this.runtimes.delete(threadId);
+        await this.recovery?.ownership.release(threadId);
       }
       if (remove) {
         await this.runner.browsers?.remove(threadId);
@@ -656,8 +692,12 @@ export class ThreadService {
       archivedAt: isArchived(thread)
         ? String(thread.metadata!.archivedAt)
         : null,
-      status: data.activeId && !runtime ? 'failed' : data.status,
-      error: data.activeId && !runtime ? 'RUN_INTERRUPTED' : data.error,
+      status:
+        data.activeId && !runtime && !this.recovery ? 'failed' : data.status,
+      error:
+        data.activeId && !runtime && !this.recovery
+          ? 'RUN_INTERRUPTED'
+          : data.error,
       queueCount: runtime?.queueCount ?? 0,
       queue: runtime?.queuedMessages ?? [],
     };
@@ -851,16 +891,21 @@ export class ThreadService {
     )
       return;
     runtime.expiry = setTimeout(() => {
-      if (
-        !this.busy(runtime) &&
-        !this.hasRunningCommands(runtime) &&
-        !runtime.session?.speech?.active &&
-        !runtime.listeners.size
-      ) {
-        void runtime.backgroundObserver?.stop();
-        void runtime.session?.close();
+      void this.locked(runtime.thread.id, async () => {
+        if (
+          this.runtimes.get(runtime.thread.id) !== runtime ||
+          this.busy(runtime) ||
+          runtime.listeners.size ||
+          this.hasRunningCommands(runtime) ||
+          runtime.session?.speech?.active ||
+          runtime.backgroundTasks.some(isBackgroundTaskActive)
+        )
+          return;
+        await runtime.backgroundObserver?.stop();
+        await runtime.session?.close();
         this.runtimes.delete(runtime.thread.id);
-      }
+        await this.recovery?.ownership.release(runtime.thread.id);
+      }).catch(() => console.error('Thread cleanup failed', runtime.thread.id));
     }, 15 * 60_000);
     runtime.expiry.unref();
   }
@@ -990,6 +1035,7 @@ export class ThreadService {
   }
 
   private observe(runtime: Runtime, event: ChatSessionEvent) {
+    if (this.closing) return Promise.resolve();
     // Audio is ephemeral: authorize live listeners without persisting chunks or locking storage.
     if (event.type === 'speech') {
       if (this.runtimes.get(runtime.thread.id) !== runtime)
@@ -1032,6 +1078,23 @@ export class ThreadService {
           return;
         }
       }
+      if (event.type === 'origin') {
+        if (!this.recovery) return;
+        const origin = runtime.data.runOrigin;
+        if (
+          origin?.userId !== event.userId ||
+          origin.settings.agentId !== event.settings.agentId ||
+          origin.settings.model !== event.settings.model ||
+          origin.settings.reasoningEffort !== event.settings.reasoningEffort
+        ) {
+          runtime.data.runOrigin = {
+            userId: event.userId,
+            settings: event.settings,
+          };
+          await this.save(runtime);
+        }
+        return;
+      }
       if (event.type === 'commands') {
         // Read the live registry, so delayed events cannot restore released handles.
         this.publish(runtime);
@@ -1056,6 +1119,13 @@ export class ThreadService {
         return;
       }
       if (event.type === 'reconcile') {
+        if (
+          runtime.data.restartInput &&
+          event.persistedInputIds?.includes(runtime.data.restartInput.input.id)
+        ) {
+          runtime.data.restartInput = null;
+          await this.save(runtime);
+        }
         runtime.turnHistoryCurrent = false;
         const removed = new Set(event.removedMessageIds);
         runtime.messages = runtime.messages.filter(
@@ -1171,6 +1241,13 @@ export class ThreadService {
             .flatMap((turn) => turn.messages);
         }
       }
+      if (event.type === 'status' || event.type === 'error') {
+        if (unfinishedTurn(runtime.data.status)) runtime.localRun = true;
+        else {
+          runtime.localRun = false;
+          runtime.data.restartInput = null;
+        }
+      }
       await this.save(runtime);
       if (event.type === 'status' && event.status === 'suspended')
         await this.resumeNextQuestion(runtime);
@@ -1186,7 +1263,7 @@ export class ThreadService {
   private async session(
     runtime: Runtime,
     settings: ChatSettings,
-    handoff = true,
+    handoff: boolean | 'recover' = true,
     actorId?: string,
   ) {
     // Tool replies and compaction continue the existing native session, even if
@@ -1215,18 +1292,28 @@ export class ThreadService {
       runtime.session = undefined;
     }
     if (!runtime.session) {
-      runtime.session = await this.runner.open({
-        actorId,
-        thread: runtime.thread,
-        settings,
-        onEvent: (event) => this.observe(runtime, event),
-      });
+      if (
+        this.recovery &&
+        !(await this.recovery.ownership.acquire(runtime.thread.id))
+      )
+        throw new ThreadError('THREAD_BUSY', 409);
+      try {
+        runtime.session = await this.runner.open({
+          actorId,
+          thread: runtime.thread,
+          settings,
+          onEvent: (event) => this.observe(runtime, event),
+        });
+      } catch (error) {
+        await this.recovery?.ownership.release(runtime.thread.id);
+        throw error;
+      }
       runtime.sessionKey = key;
     }
     // Checkpoint each pre-migration draft only after native acceptance. This is
     // an upgrade handoff; all new input goes directly to the native queue.
     const legacy = runtime.thread.metadata?.queue;
-    if (handoff && Array.isArray(legacy)) {
+    if (handoff === true && Array.isArray(legacy)) {
       do {
         const raw = legacy[0];
         const parsed = runInputSchema.safeParse(raw);
@@ -1313,10 +1400,18 @@ export class ThreadService {
       data.error = null;
       data.status = 'suspended';
     } else if (
-      data.activeId ||
+      this.recovery &&
+      unfinishedTurn(data.status) &&
+      data.toolInteractions.some((item) => !item.response)
+    ) {
+      data.activeId = null;
+      data.status = 'suspended';
+    } else if (
       interruptedBatch ||
-      (typeof thread.metadata?.issueId === 'number' &&
-        (data.status === 'pending' || data.status === 'running'))
+      (!this.recovery &&
+        (data.activeId ||
+          (typeof thread.metadata?.issueId === 'number' &&
+            (data.status === 'pending' || data.status === 'running'))))
     ) {
       data.activeId = null;
       data.error = 'RUN_INTERRUPTED';
@@ -1339,9 +1434,7 @@ export class ThreadService {
         readWholeTurns ||
         (!history.hasMore && groupTurns(messages).length <= TURN_PAGE_SIZE),
       partialTurnId:
-        !readWholeTurns &&
-        history.hasMore &&
-        messages[0]?.role === 'assistant'
+        !readWholeTurns && history.hasMore && messages[0]?.role === 'assistant'
           ? messages[0].id
           : undefined,
       changedMessages: new Map(),
@@ -1355,7 +1448,8 @@ export class ThreadService {
     };
     if (
       batch ||
-      dataOf(thread).activeId ||
+      (!this.recovery && dataOf(thread).activeId) ||
+      data.status !== dataOf(thread).status ||
       thread.metadata?.aime !== undefined ||
       runtime.issueEvents.length ||
       (runtime.issueExecution &&
@@ -1388,6 +1482,294 @@ export class ThreadService {
     await this.resumeNextQuestion(runtime);
     this.release(runtime);
     return runtime;
+  }
+
+  /** Start after the HTTP listener, plugins and workers are ready. */
+  startRecovery() {
+    const recovery = this.recovery;
+    if (!recovery || this.closing) return;
+    this.recoveryWorker ??= new ThreadRestartRecovery(
+      () => restartCandidates(this.memory, recovery.manager),
+      (id, tasks) =>
+        this.locked(id, async () => {
+          if (this.closing) return true;
+          if (!(await recovery.ownership.acquire(id))) {
+            const stored = id
+              ? await this.memory.getThreadById({ threadId: id })
+              : null;
+            if (
+              unfinishedTurn(stored?.metadata?.status) ||
+              stored?.metadata?.recoveringTasks
+            )
+              return false;
+            for (const taskId of tasks) {
+              const task = await recovery.manager?.getTask(taskId);
+              if (unfinishedTurn(task?.status)) return false;
+            }
+            return true;
+          }
+          try {
+            const thread = id
+              ? await this.memory.getThreadById({ threadId: id })
+              : null;
+            if (
+              !id ||
+              thread?.metadata?.automation ||
+              thread?.metadata?.goalJudge
+            )
+              return (
+                !recovery.manager ||
+                (await recoverOtherTasks(recovery.manager, tasks))
+              );
+            if (!thread || !recoverableThread(thread)) {
+              for (const taskId of tasks)
+                await this.backgroundTaskManager?.cancel(taskId);
+              return true;
+            }
+            return await this.recoverThread(thread, tasks);
+          } finally {
+            if (!this.runtimes.get(id)?.session)
+              await recovery.ownership.release(id);
+          }
+        }),
+    );
+    return this.recoveryWorker.start();
+  }
+
+  private async recoverThread(thread: StorageThreadType, taskIds: Set<string>) {
+    const recovery = this.recovery!;
+    const data = dataOf(thread);
+    const id = thread.id;
+    for (const taskId of data.recoveringTaskIds) taskIds.add(taskId);
+    const manager = recovery.manager;
+    const tasks = manager
+      ? (
+          await Promise.all(
+            [...taskIds].map((taskId) => manager.getTask(taskId)),
+          )
+        ).filter(
+          (task): task is BackgroundTask =>
+            !!task &&
+            task.threadId === id &&
+            task.resourceId === thread.resourceId,
+        )
+      : [];
+    if (
+      (!unfinishedTurn(data.status) || this.runtimes.get(id)?.localRun) &&
+      !tasks.length &&
+      !data.recoveringTasks
+    )
+      return true;
+    // A crash leaves a live native lease until the last heartbeat expires.
+    if (
+      tasks.some(
+        (task) =>
+          task.ownerId &&
+          task.ownerId !== manager?.ownerId &&
+          task.leaseExpiresAt &&
+          +task.leaseExpiresAt > Date.now(),
+      )
+    )
+      return false;
+
+    // While recovered executors are still working, poll only their task rows.
+    // Loading the conversation can require several pages for a single long turn.
+    const activeTasks = tasks.filter((task) => unfinishedTurn(task.status));
+    if (
+      activeTasks.length &&
+      activeTasks.every(
+        (task) =>
+          data.recoveringTaskIds.includes(task.id) &&
+          manager?.taskContexts.has(task.id),
+      )
+    )
+      return false;
+
+    const history = await readTurnPage(this.memory, {
+      threadId: id,
+      resourceId: thread.resourceId,
+    });
+    const user = [...history.messages]
+      .reverse()
+      .find((message) => message.role === 'user');
+    const last = user?.metadata as
+      { createdBy?: string; chatSettings?: ChatSettings } | undefined;
+    const pending = data.restartInput;
+    const missingInput =
+      pending &&
+      !history.messages.some((message) => message.id === pending.input.id) &&
+      (!data.activeId ||
+        !user ||
+        !pending.input.createdAt ||
+        new Date(pending.input.createdAt) >=
+          new Date(
+            String((user.metadata as { createdAt?: string })?.createdAt),
+          ));
+    const personal = !groupChatThreadBinding(thread.metadata)
+      ? threadScope(thread.resourceId).userId
+      : undefined;
+    const completion = !unfinishedTurn(data.status)
+      ? (tasks
+          .filter(
+            (task) => task.status === 'completed' || task.status === 'failed',
+          )
+          .sort((a, b) => +b.createdAt - +a.createdAt)[0]?.metadata
+          ?.chatOrigin as typeof data.runOrigin)
+      : null;
+    const author =
+      completion?.userId ??
+      (missingInput
+        ? pending.userId
+        : (data.runOrigin?.userId ?? last?.createdBy)) ??
+      personal ??
+      pending?.userId;
+    const settings = completion?.settings ??
+      (missingInput
+        ? pending.input
+        : (data.runOrigin?.settings ?? last?.chatSettings)) ?? {
+        agentId:
+          typeof thread.metadata?.agentId === 'string'
+            ? thread.metadata.agentId
+            : null,
+        model:
+          typeof thread.metadata?.model === 'string'
+            ? thread.metadata.model
+            : null,
+        reasoningEffort: data.reasoningEffort,
+      };
+    const open = async (actor: string | undefined, selected: ChatSettings) => {
+      if (!actor || !(await recovery.userEnabled(actor)))
+        throw new ThreadError('FORBIDDEN', 403);
+      await this.accessible(actor, id);
+      const binding = groupChatThreadBinding(thread.metadata);
+      if (binding)
+        await this.runner.assertGroupChatRun?.(actor, thread, selected);
+      await this.runner.validate(
+        actor,
+        selected,
+        threadScope(thread.resourceId).projectId,
+        binding?.role,
+      );
+      const runtime = await this.runtime(actor, id);
+      return {
+        runtime,
+        session: await this.session(runtime, selected, 'recover', actor),
+      };
+    };
+    if (manager && tasks.length) {
+      // Persist a receipt before dispatch so even a second crash after task
+      // completion will reconcile its result before waking the model.
+      const ids = tasks.map((task) => task.id);
+      if (ids.some((taskId) => !data.recoveringTaskIds.includes(taskId))) {
+        await this.memory.updateThread({
+          id,
+          title: thread.title,
+          metadata: { recoveringTaskIds: ids, recoveringTasks: true },
+        });
+        const cached = this.runtimes.get(id);
+        if (cached) {
+          cached.data.recoveringTasks = true;
+          cached.data.recoveringTaskIds = ids;
+        }
+      }
+      const waiting = await restartThreadTasks(manager, tasks, async (task) => {
+        const origin = task.metadata?.chatOrigin as
+          { userId?: string; settings?: ChatSettings } | undefined;
+        // Older private tasks can use their resource owner. Shared tasks require
+        // a recorded dispatch author, since a later turn may belong to another user.
+        const actor = origin?.userId ?? personal;
+        const selected: ChatSettings = {
+          agentId: task.agentId,
+          model: origin?.settings?.model ?? settings.model,
+          reasoningEffort:
+            origin?.settings?.reasoningEffort ?? settings.reasoningEffort,
+        };
+        if (!actor) throw new ThreadError('FORBIDDEN', 403);
+        const { session } = await open(actor, selected);
+        if (!session.recoverTask) throw new Error('后台任务执行器不可用');
+        return session.recoverTask(task, selected, actor);
+      });
+      if (waiting) return false;
+      for (const task of tasks) {
+        if (task.status !== 'suspended')
+          await saveRecoveredTaskResult(this.memory, {
+            ...task,
+            threadId: id,
+            resourceId: thread.resourceId,
+          });
+      }
+    }
+    const needsTurn =
+      !this.runtimes.get(id)?.localRun &&
+      (unfinishedTurn(data.status) ||
+        ((data.recoveringTasks || tasks.length > 0) &&
+          (data.status === 'success' || data.status === 'idle')));
+    let runtime = this.runtimes.get(id);
+    let status = data.status;
+    let error = data.error;
+    if (needsTurn) {
+      try {
+        if (
+          data.toolInteractions.some((item) => !item.response) ||
+          data.questionBatch
+        ) {
+          if (!author || !(await recovery.userEnabled(author)))
+            throw new ThreadError('FORBIDDEN', 403);
+          runtime = await this.runtime(author, id);
+          status = runtime?.data.status ?? 'suspended';
+        } else {
+          if (!user && !missingInput) throw new ThreadError('RUN_INTERRUPTED');
+          const opened = await open(author, settings);
+          runtime = opened.runtime;
+          const suspensions =
+            (await opened.session.suspendedInteractions?.(data.activeId)) ?? [];
+          if (suspensions.length) {
+            runtime.data.toolInteractions.push(
+              ...suspensions.map((item) => ({
+                ...item,
+                settings,
+                turnId: user?.id,
+              })),
+            );
+            status = 'suspended';
+          } else {
+            if (missingInput)
+              await opened.session.send(pending.input, pending.webhook);
+            else await opened.session.retry(settings, author);
+            if (pending && !runtime.data.acceptedIds.includes(pending.input.id))
+              runtime.data.acceptedIds = [
+                ...runtime.data.acceptedIds,
+                pending.input.id,
+              ].slice(-200);
+            runtime.localRun = true;
+            status = 'pending';
+          }
+          error = null;
+        }
+      } catch (cause) {
+        status = 'failed';
+        error = threadErrorMessage(cause);
+      }
+    }
+    const changes = {
+      status,
+      error,
+      activeId: needsTurn ? null : data.activeId,
+      recoveringTaskIds: [],
+      recoveringTasks: false,
+    };
+    if (runtime) {
+      Object.assign(runtime.data, changes);
+      await this.save(runtime);
+      this.publish(runtime);
+      this.release(runtime);
+    } else
+      await this.memory.updateThread({
+        id,
+        title: thread.title,
+        metadata: changes,
+      });
+    return true;
   }
 
   /** Replay only persisted Issue outboxes/interrupted runs, without opening a model session. */
@@ -2173,20 +2555,46 @@ export class ThreadService {
         threadScope(runtime.thread.resourceId).projectId,
         groupChatThreadBinding(runtime.thread.metadata)?.role,
       );
+      if (
+        this.recovery &&
+        unfinishedTurn(runtime.data.status) &&
+        !runtime.localRun
+      )
+        throw new ThreadError('THREAD_BUSY', 409);
       const session = await this.session(runtime, input, true, userId);
       const previous = structuredClone(runtime.data);
       const previousIssueExecution = runtime.issueExecution;
       if (!this.busy(runtime)) {
         runtime.data.status = 'pending';
+        if (this.recovery) {
+          input = {
+            ...input,
+            createdBy: userId,
+            createdAt: input.createdAt ?? new Date().toISOString(),
+          };
+          runtime.data.restartInput = { userId, input, webhook };
+          runtime.data.runOrigin = {
+            userId,
+            settings: {
+              agentId: input.agentId,
+              model: input.model,
+              reasoningEffort: input.reasoningEffort,
+            },
+          };
+        }
         if (typeof runtime.thread.metadata?.issueId === 'number')
           runtime.issueExecution = { runId: input.id, result: '' };
       }
       runtime.data.error = null;
       try {
+        if (this.recovery && !unfinishedTurn(previous.status))
+          await this.save(runtime);
         await session.send(input, webhook);
+        runtime.localRun = true;
       } catch (error) {
         runtime.data = previous;
         runtime.issueExecution = previousIssueExecution;
+        if (this.recovery) await this.save(runtime);
         throw error;
       }
       runtime.data.acceptedIds = [...runtime.data.acceptedIds, input.id].slice(
@@ -2435,6 +2843,8 @@ export class ThreadService {
       userId,
     );
     await session.respond(interaction, response, interaction.settings);
+    runtime.localRun = true;
+    runtime.data.runOrigin = { userId, settings: interaction.settings };
     interaction.turnId ??= groupTurns(runtime.messages).at(-1)?.id;
     interaction.response = response;
     runtime.data.acceptedIds = [...runtime.data.acceptedIds, response.id].slice(
@@ -2531,6 +2941,8 @@ export class ThreadService {
       if (groupChatThreadBinding(runtime.thread.metadata))
         throw new ThreadError('FORBIDDEN', 403);
       runtime.session?.abort();
+      runtime.localRun = false;
+      runtime.data.restartInput = null;
       runtime.data.questionBatch = null;
       runtime.data.status = 'canceled';
       runtime.data.activeId = null;
@@ -2635,6 +3047,8 @@ export class ThreadService {
       const session = await this.session(runtime, settings, true, userId);
       // The native retry starts a stream with no new input, preserving tool results.
       await session.retry(settings);
+      runtime.data.runOrigin = { userId, settings };
+      runtime.localRun = true;
       runtime.thread.metadata = {
         ...runtime.thread.metadata,
         model: settings.model,
@@ -2813,6 +3227,7 @@ export class ThreadService {
         }
         runtime.listeners.clear();
         this.runtimes.delete(id);
+        await this.recovery?.ownership.release(id);
       },
       true,
     );
@@ -2847,6 +3262,7 @@ export class ThreadService {
         void runtime.backgroundObserver?.stop();
         void runtime.session?.close();
         this.runtimes.delete(runtime.thread.id);
+        void this.recovery?.ownership.release(runtime.thread.id);
         continue;
       }
       this.release(runtime);
@@ -2893,7 +3309,14 @@ export class ThreadService {
 
   async shutdown() {
     this.closing = true;
+    await this.recoveryWorker?.stop();
+    await Promise.allSettled([...this.locks.values()]);
     this.navigation.close();
+    if (this.recovery?.manager)
+      await drainChatBackgroundTasks(
+        this.recovery.manager,
+        new Set(this.runtimes.keys()),
+      );
     for (const runtime of this.runtimes.values()) {
       clearTimeout(runtime.expiry);
       clearTimeout(runtime.broadcast);
@@ -2907,6 +3330,11 @@ export class ThreadService {
     );
     await Promise.allSettled([...this.locks.values()]);
     await this.runner.browsers?.dispose();
+    await Promise.all(
+      [...this.runtimes.keys()].map((id) =>
+        this.recovery?.ownership.release(id),
+      ),
+    );
     this.runtimes.clear();
   }
 }

@@ -62,6 +62,8 @@ export interface Bar {
   volume: number;
   /** Per-candle turnover in yuan; absent/null when the source or stored history lacks it. */
   amount?: number | null;
+  /** TqSdk close_oi at the end of this minute, when supplied. */
+  openInterest?: number | null;
 }
 export interface BarWindow {
   bars: Bar[];

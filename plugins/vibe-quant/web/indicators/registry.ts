@@ -1,5 +1,6 @@
 import { maIndicator } from './main/ma.js';
 import { orbIndicator } from './main/orb.js';
+import { gexIndicator } from './main/gex.js';
 import { logisticSrIndicator } from './main/logistic-sr.js';
 import { smcIndicator } from './main/smc.js';
 import { srChannelIndicator } from './main/sr-channel.js';
@@ -14,6 +15,7 @@ import type { IndicatorDefinition } from './types.js';
 export const INDICATORS: readonly IndicatorDefinition[] = [
   maIndicator,
   orbIndicator,
+  gexIndicator,
   smcIndicator,
   logisticSrIndicator,
   srChannelIndicator,

@@ -1,4 +1,5 @@
 import type { MarketStrategyHint } from '../signal-types';
+import type { PaperFill } from '../paper-trading';
 import {
   strategyHintMarkers,
   strategyHintDrawings,
@@ -6,6 +7,8 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { basisLines } from './indicators/sub/rolling-basis/settings';
 import { BasisReadout } from './indicators/sub/rolling-basis/readout';
+import { useGex, type GexSource } from './indicators/main/gex/use-gex';
+import { replayBarEnd } from '../replay-types';
 import {
   useRollingBasis,
   type BasisSource,
@@ -40,7 +43,7 @@ import { EMPTY_DRAWING_STATE, type Drawing } from './drawings/model';
 import { ChartReadout, type ChartReadoutHandle } from './chart-readout';
 import { pricePrecision } from './readout-format';
 import { barLabelTime, barStartTime } from './chart-time';
-import { tradeMarkers } from './trade-markers';
+import { paperTradeMarkers, tradeMarkers } from './trade-markers';
 import type {
   RiskLevelRecord,
   TradeRecord,
@@ -70,10 +73,12 @@ export function MarketChart({
   markerTimes,
   riskLevels,
   strategyHints,
+  paperFills,
   hiddenStrategyIds,
   showDrawingTools = true,
   volumeProfileSource,
   basisSource,
+  gexSource,
   replay = false,
   onSelectReplayTime,
   className = 'min-h-[440px] lg:min-h-[560px]',
@@ -93,10 +98,12 @@ export function MarketChart({
   markerTimes?: TradeReplay['markerTimes'];
   riskLevels?: readonly RiskLevelRecord[];
   strategyHints?: readonly MarketStrategyHint[];
+  paperFills?: readonly PaperFill[];
   hiddenStrategyIds?: ReadonlySet<string>;
   showDrawingTools?: boolean;
   volumeProfileSource?: VolumeProfileSource;
   basisSource?: BasisSource;
+  gexSource?: GexSource;
   replay?: boolean;
   onSelectReplayTime?: (time: number) => void;
   className?: string;
@@ -167,6 +174,13 @@ export function MarketChart({
     bars[Math.max(0, Math.min(bars.length - 1, viewport.from))]?.time;
   const lastVisible =
     bars[Math.max(0, Math.min(bars.length - 1, viewport.to))]?.time;
+  const gexTime = replay ? bars.at(-1)?.time : lastVisible;
+  const gex = useGex(
+    indicators.gex?.visible ? gexSource : undefined,
+    gexTime === undefined ? undefined : replayBarEnd(gexTime, duration),
+    String(indicators.gex?.parameters.scope ?? 'near'),
+    historical || gexSource?.live === false,
+  );
   const profile = useVolumeProfile(
     volumeProfileSource,
     indicators.volumeProfile,
@@ -490,6 +504,7 @@ export function MarketChart({
   useEffect(() => {
     indicatorRenderer.current?.update(bars, effectiveIndicators, {
       ...profile.context,
+      gex,
       basis: basis.points,
     });
     // Fit only after all series drop the previous session's timestamps.
@@ -513,6 +528,7 @@ export function MarketChart({
   }, [
     bars,
     effectiveIndicators,
+    gex,
     basis.points,
     profile.context,
     identity,
@@ -580,21 +596,30 @@ export function MarketChart({
   ]);
   useEffect(() => {
     const series = prices.current;
-    if (!series || !strategyHints) return;
-    const markers = createSeriesMarkers(
-      series,
-      strategyHintMarkers(
-        strategyHints.filter(
-          (hint) => !hiddenStrategyIds?.has(hint.attachment_id ?? hint.id),
-        ),
+    if (!series || (!strategyHints && !paperFills?.length)) return;
+    const visible = strategyHintMarkers(
+      strategyHints?.filter(
+        (hint) => !hiddenStrategyIds?.has(hint.attachment_id ?? hint.id),
+      ) ?? [],
+      bars,
+      duration,
+      priceTick,
+    );
+    if (paperFills?.length) {
+      for (const marker of paperTradeMarkers(
+        paperFills,
         bars,
         duration,
         priceTick,
-      ),
-    );
+      ))
+        visible.push(marker);
+      visible.sort((a, b) => a.time - b.time);
+    }
+    const markers = createSeriesMarkers(series, visible);
     return () => markers.detach();
   }, [
     strategyHints,
+    paperFills,
     hiddenStrategyIds,
     bars,
     duration,

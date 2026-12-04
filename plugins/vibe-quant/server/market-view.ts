@@ -16,6 +16,9 @@ import { readMonitorMarketBars } from './signals/market.js';
 import { StrategyError } from './strategies/schema.js';
 import { basisProduct, parseBasisReferences } from '../rolling-basis.js';
 import { basisQuery, readRollingBasis } from './rolling-basis.js';
+import { gexScopes, supportsGex, type GexResult } from '../gex.js';
+import { readGex } from './gex/snapshot.js';
+import { ReadCache } from './read-cache.js';
 
 export function marketViewRoutes(
   get: () => {
@@ -30,6 +33,37 @@ export function marketViewRoutes(
   },
 ) {
   const api = new Hono<PluginHttpEnv>();
+  const gexCache = new WeakMap<MarketStore, ReadCache<GexResult>>();
+  api.get('/gex', async (c) => {
+    const query = z
+      .object({
+        symbol: symbolSchema,
+        asOf: z.coerce.number().int().positive().max(4_102_444_800),
+        scope: z.enum(gexScopes).default('near'),
+      })
+      .safeParse(c.req.query());
+    if (!query.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    const { config, state, store } = get();
+    const { symbol, scope } = query.data;
+    if (config.engine !== 'tqsdk' || !supportsGex(symbol))
+      return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
+    if (!(await state.viewInstrument(config.engine, symbol)))
+      return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
+    const minute =
+      Math.floor(Math.min(query.data.asOf, Date.now() / 1000) / 60) * 60;
+    let cache = gexCache.get(store);
+    if (!cache) {
+      cache = new ReadCache(12_000, 128);
+      gexCache.set(store, cache);
+    }
+    c.req.raw.signal.throwIfAborted();
+    // Concurrent readers share this short calculation independently of client disconnects.
+    return c.json(
+      await cache.read([symbol, minute, scope].join(':'), () =>
+        readGex(store, symbol, minute, scope, AbortSignal.timeout(30_000)),
+      ),
+    );
+  });
   api.post('/market-view/:id', async (c) => {
     const id = z.uuid().safeParse(c.req.param('id'));
     const input = z

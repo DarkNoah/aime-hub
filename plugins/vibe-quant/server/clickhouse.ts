@@ -52,10 +52,13 @@ export class MarketStore extends ClickHouseClient {
     ) ENGINE = ReplacingMergeTree(version) PARTITION BY toYYYYMM(toDateTime(time, 'Asia/Shanghai')) ORDER BY (engine, symbol, time)`);
     await this.request(`CREATE TABLE IF NOT EXISTS ${this.table('bars')} (
       engine LowCardinality(String), symbol LowCardinality(String), duration UInt32, time UInt64,
-      open Float64, high Float64, low Float64, close Float64, volume Float64, amount Nullable(Float64), version UInt64
+      open Float64, high Float64, low Float64, close Float64, volume Float64, amount Nullable(Float64), openInterest Nullable(Float64), version UInt64
     ) ENGINE = ReplacingMergeTree(version) PARTITION BY toYYYYMM(toDateTime(time, 'Asia/Shanghai')) ORDER BY (engine, symbol, duration, time)`);
     await this.request(
       `ALTER TABLE ${this.table('bars')} ADD COLUMN IF NOT EXISTS amount Nullable(Float64) AFTER volume`,
+    );
+    await this.request(
+      `ALTER TABLE ${this.table('bars')} ADD COLUMN IF NOT EXISTS openInterest Nullable(Float64) AFTER amount`,
     );
     // Separate receipt identity preserves depth-only changes even when source time
     // repeats or is unavailable. Retrying a batch keeps the same snapshot IDs.
@@ -124,7 +127,7 @@ export class MarketStore extends ClickHouseClient {
     const columns = {
       quotes:
         'time Float64, last Nullable(Float64), preClose Nullable(Float64), open Nullable(Float64), high Nullable(Float64), low Nullable(Float64), volume Nullable(Float64), amount Nullable(Float64), openInterest Nullable(Float64), bid Nullable(Float64), ask Nullable(Float64), underlying String',
-      bars: 'duration UInt32, time UInt64, open Float64, high Float64, low Float64, close Float64, volume Float64, amount Nullable(Float64)',
+      bars: 'duration UInt32, time UInt64, open Float64, high Float64, low Float64, close Float64, volume Float64, amount Nullable(Float64), openInterest Nullable(Float64)',
       order_books:
         'snapshotId UUID, sourceTime Nullable(Float64), receivedAt Float64, timePrecision String, bidPrices Array(Nullable(Float64)), bidVolumes Array(Nullable(Float64)), askPrices Array(Nullable(Float64)), askVolumes Array(Nullable(Float64)), volumeUnit String, underlying String',
       ticks: tickColumns,
@@ -241,7 +244,7 @@ export class MarketStore extends ClickHouseClient {
     since = minute,
   ): Promise<Bar[]> {
     const saved = await this.rows<Bar>(
-      `SELECT symbol, duration, toFloat64(time) AS time, open, high, low, close, volume
+      `SELECT symbol, duration, toFloat64(time) AS time, open, high, low, close, COLUMNS('^(volume|openInterest)$')
        FROM ${this.table('bars')} FINAL WHERE engine={engine:String} AND duration=60
        AND time BETWEEN {since:UInt64} AND {minute:UInt64}
        AND symbol IN (SELECT arrayJoin(JSONExtract({symbols:String}, 'Array(String)'))) ORDER BY symbol, time`,

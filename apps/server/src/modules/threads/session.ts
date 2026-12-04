@@ -1,3 +1,7 @@
+import type {
+  BackgroundTask,
+  TaskContext,
+} from '@mastra/core/background-tasks';
 import type { StorageThreadType } from '@mastra/core/memory';
 import type { UIMessage } from 'ai';
 import type { ChannelWebhookEvent } from '../../mastra/channels/webhook.js';
@@ -26,6 +30,7 @@ export type IssueThreadObservation = {
 };
 
 export type ChatSessionEvent =
+  | { type: 'origin'; userId: string; settings: ChatSettings }
   | { type: 'speech'; event: SpeechEvent }
   | { type: 'commands' }
   | {
@@ -35,7 +40,12 @@ export type ChatSessionEvent =
       waitingForUser?: boolean;
     }
   | { type: 'message'; message: UIMessage; active: boolean }
-  | { type: 'reconcile'; messages: UIMessage[]; removedMessageIds: string[] }
+  | {
+      type: 'reconcile';
+      persistedInputIds?: string[];
+      messages: UIMessage[];
+      removedMessageIds: string[];
+    }
   | { type: 'status'; status: ThreadStreamStatus; runId: string }
   | { type: 'queue'; count: number; messages?: QueuedMessage[] }
   | { type: 'usage'; usage: ChatUsage }
@@ -69,7 +79,13 @@ export interface ChatSession {
     response: ToolResponse,
     settings: ChatSettings,
   ): Promise<void>;
-  retry(settings: ChatSettings): Promise<void>;
+  suspendedInteractions?(runId: string | null): Promise<ToolInteraction[]>;
+  recoverTask?(
+    task: BackgroundTask,
+    settings: ChatSettings,
+    userId: string,
+  ): Promise<TaskContext>;
+  retry(settings: ChatSettings, actorId?: string): Promise<void>;
   abort(): void;
   clearQueue(): void;
   getQueued(id: string): QueuedMessageDetail;

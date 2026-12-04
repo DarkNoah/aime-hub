@@ -9,10 +9,11 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Switch,
 } from '@app/plugin-ui';
 import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
-import type { PaperGroup } from '../../paper-trading';
+import type { PaperFill, PaperGroup } from '../../paper-trading';
 import type { Engine } from '../../shared';
 import type { PaperOrderTarget } from './order-ticket';
 import { TradingPanel } from './trading-panel';
@@ -23,12 +24,15 @@ interface GroupList {
 }
 const preferenceKey = (plugin: string, owner: string) =>
   plugin + ':paper-trading:group:' + owner;
+const markerKey = (plugin: string, owner: string) =>
+  plugin + ':paper-trading:chart-markers:' + owner;
 export function PaperTradingSection({
   pluginId,
   engine,
   ticket,
   marketSymbol,
   onTicketChange,
+  onChartFillsChange,
   busy,
   onBusy,
 }: {
@@ -37,11 +41,13 @@ export function PaperTradingSection({
   ticket: PaperOrderTarget | null;
   marketSymbol: string;
   onTicketChange: (target: PaperOrderTarget | null) => void;
+  onChartFillsChange: (fills: PaperFill[] | undefined) => void;
   busy: boolean;
   onBusy: (value: boolean) => void;
 }) {
   const [list, setList] = useState<GroupList>();
   const [selected, setSelected] = useState('');
+  const [showMarkers, setShowMarkers] = useState(false);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const header = useRef<HTMLDivElement>(null);
@@ -60,11 +66,15 @@ export function PaperTradingSection({
       .then((data) => {
         if (controller.signal.aborted) return;
         let stored: string | null = null;
+        let markers = false;
         try {
           stored = localStorage.getItem(preferenceKey(pluginId, data.owner));
+          markers =
+            localStorage.getItem(markerKey(pluginId, data.owner)) === 'true';
         } catch {
           /* Private storage may be unavailable. */
         }
+        setShowMarkers(markers);
         setSelected(
           data.groups.find((g) => g.id === stored)?.id ??
             data.groups[0]?.id ??
@@ -130,6 +140,28 @@ export function PaperTradingSection({
         </h2>
         {!!list?.groups.length && (
           <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2">
+              <Switch
+                id="paper-chart-markers"
+                checked={showMarkers}
+                onCheckedChange={(visible) => {
+                  setShowMarkers(visible);
+                  try {
+                    localStorage.setItem(
+                      markerKey(pluginId, list.owner),
+                      String(visible),
+                    );
+                  } catch {
+                    toast.error(
+                      '浏览器未能保存点位显示设置，本次选择仅在当前页面生效',
+                    );
+                  }
+                }}
+              />
+              <Label htmlFor="paper-chart-markers">
+                在 K 线显示入场 / 离场点位
+              </Label>
+            </div>
             <Label htmlFor="paper-group">交易分组</Label>
             <Select value={selected} onValueChange={select} disabled={busy}>
               <SelectTrigger id="paper-group" className="min-w-32 max-w-60">
@@ -214,6 +246,8 @@ export function PaperTradingSection({
                 busy={busy}
                 marketSymbol={marketSymbol}
                 onBusy={onBusy}
+                showMarkers={showMarkers}
+                onChartFillsChange={onChartFillsChange}
               />
             )}
           </>

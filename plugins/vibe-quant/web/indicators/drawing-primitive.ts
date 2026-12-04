@@ -15,6 +15,7 @@ type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0];
 export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
   private attachedTo?: SeriesAttachedParameter;
   private drawings: IndicatorDrawing[] = [];
+  private snapshotLevels: IndicatorDrawing[] = [];
   private readonly views: IPrimitivePaneView[] = [
     {
       zOrder: () => 'normal',
@@ -36,7 +37,21 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
   }
   setDrawings(drawings: IndicatorDrawing[]) {
     this.drawings = drawings;
+    this.snapshotLevels = drawings.filter((d) => d.rightEdgeLabel);
     this.attachedTo?.requestUpdate();
+  }
+  autoscaleInfo(_start: number, end: number) {
+    const levels = this.snapshotLevels
+      .filter((d) => d.from <= end)
+      .map((d) => d.top);
+    return levels.length
+      ? {
+          priceRange: {
+            minValue: Math.min(...levels),
+            maxValue: Math.max(...levels),
+          },
+        }
+      : null;
   }
 
   private draw(target: DrawTarget, background: boolean) {
@@ -58,6 +73,7 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
       ctx.clip();
       let lastMarkerX = -Infinity;
       let lastLabelRight = -Infinity;
+      const rightLabels: number[] = [];
       const arrowRight = { above: -Infinity, below: -Infinity };
       for (const drawing of this.drawings) {
         const x1 = drawing.extendLeft ? 0 : coordinate(drawing.from);
@@ -67,6 +83,7 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
         const y1 = attached.series.priceToCoordinate(drawing.top);
         const y2 = attached.series.priceToCoordinate(drawing.bottom);
         if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
+        if (drawing.rightEdgeLabel && x1 > mediaSize.width) continue;
         if (Math.max(x1, x2) < -200 || Math.min(x1, x2) > mediaSize.width + 200)
           continue;
         if (background) {
@@ -192,7 +209,13 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
         const labelX = drawing.clampLabel
           ? Math.max(
               halfWidth + 6,
-              Math.min(mediaSize.width - halfWidth - 6, mediaSize.width / 2, x),
+              drawing.rightEdgeLabel
+                ? mediaSize.width - halfWidth - 6
+                : Math.min(
+                    mediaSize.width - halfWidth - 6,
+                    mediaSize.width / 2,
+                    x,
+                  ),
             )
           : x;
         if (drawing.clampLabel) ctx.textAlign = 'center';
@@ -202,13 +225,28 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
           drawing.labelBackground &&
           drawing.align !== 'left';
         const labelGap = pointer ? 12 : 3;
-        const textY =
+        let textY =
           y +
           (drawing.align === 'below'
             ? labelGap
             : drawing.align === 'left'
               ? 0
               : -labelGap);
+        if (drawing.rightEdgeLabel) {
+          const slots = [0, 1, -1, 2, -2, 3, -3].map((offset) =>
+            Math.min(
+              mediaSize.height - 2,
+              Math.max(size + 2, textY + offset * (size + 3)),
+            ),
+          );
+          textY =
+            slots.find((candidate) =>
+              rightLabels.every(
+                (used) => Math.abs(used - candidate) >= size + 2,
+              ),
+            ) ?? textY;
+          rightLabels.push(textY);
+        }
         if (drawing.labelBackground) {
           const textWidth = ctx.measureText(drawing.text).width;
           const left = ctx.textAlign === 'left' ? textX : textX - textWidth / 2;

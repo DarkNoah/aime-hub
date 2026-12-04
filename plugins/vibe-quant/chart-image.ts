@@ -1,8 +1,10 @@
 import type { BasisMinute } from './rolling-basis.js';
+import type { GexResult } from './gex.js';
 import type { Bar, Engine } from './shared.js';
 import type { VolumeProfileData } from './volume-profile.js';
 
 export interface ChartImageExtras {
+  gex?: GexResult;
   volumeProfile?: VolumeProfileData;
   basis?: BasisMinute[];
   warnings: string[];

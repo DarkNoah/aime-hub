@@ -31,6 +31,7 @@ export function IndicatorControls({
   intraday = false,
   basisAvailable = false,
   basisMinute = false,
+  gexAvailable = false,
 }: {
   preferences: IndicatorPreferences;
   onVisibleChange: (id: string, visible: boolean) => void;
@@ -38,6 +39,7 @@ export function IndicatorControls({
   intraday?: boolean;
   basisAvailable?: boolean;
   basisMinute?: boolean;
+  gexAvailable?: boolean;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const definition = INDICATORS.find((indicator) => indicator.id === editing);
@@ -48,6 +50,7 @@ export function IndicatorControls({
           const indicators = INDICATORS.filter(
             (indicator) =>
               indicator.type === group.type &&
+              (indicator.id !== 'gex' || gexAvailable) &&
               (indicator.id !== 'rollingBasis' || basisAvailable),
           );
           const visible = indicators.filter(

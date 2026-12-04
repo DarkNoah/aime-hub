@@ -37,6 +37,7 @@ import { NetworkCaptureStore } from './modules/threads/browser/network-store.js'
 import { LanguageModelService } from './modules/models/language-model.js';
 import { installChatRequestLogging } from './modules/models/request-logging.js';
 import { RequestLogService } from './modules/request-logs/service.js';
+import { threadOwnership } from './modules/threads/restart-recovery.js';
 import { ThreadService } from './modules/threads/service.js';
 import { ProjectService } from './modules/projects/service.js';
 import { SkillService } from './modules/skills/service.js';
@@ -296,6 +297,7 @@ const chatRunner = createChatRunner(
   (ids) => users.skillPublisherNames(ids),
   (target, actor) => weixinWorker.replyTools(target, actor),
 );
+const threadLockConnection = await pool.connect();
 const threads = new ThreadService(
   memory,
   chatRunner,
@@ -307,6 +309,17 @@ const threads = new ThreadService(
       [id],
     );
     return !!rows[0] && !rows[0].banned && hasAdminRole(rows[0].role);
+  },
+  {
+    ownership: threadOwnership(threadLockConnection),
+    manager: mastra.backgroundTaskManager,
+    userEnabled: async (id) => {
+      const { rows } = await pool.query(
+        'SELECT banned FROM users WHERE id = $1',
+        [id],
+      );
+      return !!rows[0] && !rows[0].banned;
+    },
   },
 );
 // Delivery holds a connection row lock while native room/thread services use the main
@@ -417,6 +430,7 @@ async function disposeResources() {
     () => requestLogs.settled(),
     () => channelDatabase.destroy(),
     () => database.destroy(),
+    () => threadLockConnection.release(true),
     () => pool.end(),
   ]) {
     results.push(
@@ -485,6 +499,9 @@ const startup = (async () => {
       console.log(`Aime Hub API: http://${env.SERVER_HOST}:${env.SERVER_PORT}`),
   ) as Server;
   initializeMcpAfterListen(server, mcp);
+  server.once('listening', () => {
+    if (!stopping) void threads.startRecovery();
+  });
   server.once('error', (error: NodeJS.ErrnoException) => {
     console.error(
       error.code === 'EADDRINUSE'

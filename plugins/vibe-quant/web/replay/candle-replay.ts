@@ -26,16 +26,7 @@ export function parseReplayTime(value: string, duration: number) {
 }
 
 /** Gaps select the preceding candle, never reveal a future candle. */
-export function replayStartIndex(bars: readonly Bar[], time: number) {
-  let low = 0;
-  let high = bars.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (bars[middle].time <= time) low = middle + 1;
-    else high = middle;
-  }
-  return low - 1;
-}
+export { barIndexAtOrBefore as replayStartIndex } from '../chart-time';
 
 export async function fetchReplayBars(
   source: ReplaySource,

@@ -54,7 +54,7 @@ class SharedSubscriptionsTest(unittest.TestCase):
         item = Row(datetime='2026-12-04 10:00:00', ins_class='FUTURE', underlying_symbol='',
                    last_price=7100, trading_time=SimpleNamespace(day=[], night=[]))
         frame = pd.DataFrame([dict(datetime=t * 1_000_000_000, id=i, open=1, high=2,
-                                   low=1, close=2, volume=5) for i, t in enumerate([3600, 3660, 3720])])
+                                   low=1, close=2, volume=5, close_oi=100+i) for i, t in enumerate([3600, 3660, 3720])])
         api.create_task.side_effect = lambda coro: (asyncio.run(coro) or SimpleNamespace(done=lambda: True))
         api.get_quote_list.return_value = [item]
         api.get_kline_serial.return_value = frame
@@ -78,6 +78,7 @@ class SharedSubscriptionsTest(unittest.TestCase):
         data = [row for kind, row in events if kind == 'data']
         self.assertEqual([q['last'] for row in data for q in row['quotes']], [7100])
         self.assertEqual([b['time'] for row in data for b in row['bars']], [3660])
+        self.assertEqual([b['openInterest'] for row in data for b in row['bars']], [101])
         self.assertEqual([p['latest'] for row in data for p in row.get('progress', [])], [{'60':3660}])
 
 

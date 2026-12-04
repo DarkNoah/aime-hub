@@ -1,8 +1,10 @@
 import type { Bar } from '../../shared.js';
 import type { VolumeProfileData } from '../../volume-profile.js';
 import type { BasisMinute } from '../../rolling-basis.js';
+import type { GexResult } from '../../gex.js';
 
 export interface IndicatorContext {
+  gex?: GexResult;
   volumeProfile?: VolumeProfileData;
   basis?: ReadonlyMap<number, BasisMinute>;
 }
@@ -105,6 +107,8 @@ export interface IndicatorDrawing {
   labelIndex?: number;
   /** Keep live strategy labels inside the price pane. */
   clampLabel?: boolean;
+  /** Pin a snapshot label to the visible right end of its reference line. */
+  rightEdgeLabel?: boolean;
   labelPrice?: number;
   align?: 'above' | 'below' | 'left';
   size?: string;

@@ -1,4 +1,5 @@
 import type { MarketStrategyHint } from '../../signal-types';
+import type { PaperFill } from '../../paper-trading';
 import { useRef, useState, type ReactNode } from 'react';
 import {
   Button,
@@ -35,6 +36,7 @@ import { useIndicators } from '../indicators/use-indicators';
 import type { useMarketBars } from '../use-market-bars';
 import type { VolumeProfileSource } from '../indicators/main/volume-profile/use-volume-profile';
 import type { BasisSource } from '../indicators/sub/rolling-basis/use-rolling-basis';
+import type { GexSource } from '../indicators/main/gex/use-gex';
 import { useCandleReplay } from '../replay/use-candle-replay';
 import { ReplayControls } from '../replay/controls';
 import { replayStrategyKey } from '../replay/strategy-state';
@@ -68,11 +70,13 @@ interface MarketChartPanelProps {
   markerTimes?: TradeReplay['markerTimes'];
   riskLevels?: readonly RiskLevelRecord[];
   strategyHints?: readonly MarketStrategyHint[];
+  paperFills?: readonly PaperFill[];
   hiddenStrategyIds?: ReadonlySet<string>;
   replayLeadingAction?: ReactNode;
   toolbarActions?: ReactNode | ((replay?: StrategyReplayView) => ReactNode);
   volumeProfileSource?: VolumeProfileSource;
   basisSource?: BasisSource;
+  gexSource?: GexSource;
   latestLabel?: string;
   emptyHint?: string;
   chartClassName?: string;
@@ -89,11 +93,13 @@ function ChartWorkspace({
   markerTimes,
   riskLevels,
   strategyHints,
+  paperFills,
   hiddenStrategyIds,
   toolbarActions,
   replayLeadingAction,
   volumeProfileSource,
   basisSource,
+  gexSource,
   latestLabel = '最新行情',
   emptyHint = '首次订阅需要加载历史数据。请确认当前引擎具备此标的行情权限。',
   chartClassName,
@@ -189,6 +195,7 @@ function ChartWorkspace({
             <IndicatorControls
               intraday={intraday}
               basisAvailable={!!basisSource}
+              gexAvailable={!!gexSource}
               basisMinute={duration === 60}
               preferences={indicators.preferences}
               onVisibleChange={indicators.setVisible}
@@ -233,9 +240,11 @@ function ChartWorkspace({
           markerTimes={markerTimes}
           riskLevels={riskLevels}
           strategyHints={replaying ? strategies.items : strategyHints}
+          paperFills={intraday ? undefined : paperFills}
           hiddenStrategyIds={hiddenStrategyIds}
           volumeProfileSource={volumeProfileSource}
           basisSource={basisSource}
+          gexSource={gexSource}
         />
         {!bars.length && (
           <div className="absolute inset-0 flex items-center justify-center px-8 text-center">

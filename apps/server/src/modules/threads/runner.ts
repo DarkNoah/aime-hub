@@ -1,3 +1,4 @@
+import { recoveredTaskContext } from './recovered-task.js';
 import { randomUUID } from 'node:crypto';
 import { createGroupChatAgent } from '../../mastra/agents/group-chat.js';
 import { sendChannelWebhook } from '../../mastra/channels/webhook.js';
@@ -733,6 +734,9 @@ export function createChatRunner(
           }
           onEvent({
             type: 'reconcile',
+            persistedInputIds: persisted
+              .filter((message) => message.role === 'user')
+              .map((message) => message.id),
             messages: reconciled,
             removedMessageIds,
           });
@@ -893,7 +897,7 @@ export function createChatRunner(
               const fromMessage = metadata?.chatSettings;
               // Queued project messages can have different authors in one stream.
               const author =
-                mode === 'completion'
+                mode === 'completion' || (mode === 'retry' && createdBy)
                   ? metadata?.createdBy
                   : (latestInputMetadata(messageList)?.createdBy ??
                     metadata?.createdBy);
@@ -906,6 +910,15 @@ export function createChatRunner(
                 agentId: config.id,
                 model: currentSettings.model,
                 reasoningEffort: currentSettings.reasoningEffort,
+              });
+              onEvent({
+                type: 'origin',
+                userId: authorId,
+                settings: {
+                  agentId: config.id,
+                  model: currentSettings.model,
+                  reasoningEffort: currentSettings.reasoningEffort,
+                },
               });
               resolved = await sessionModel(currentSettings);
               environmentPrompt = agentEnvironment(
@@ -965,9 +978,11 @@ export function createChatRunner(
               headers,
             },
             savePerStep: true,
-            onChunk: (chunk: ChunkType<unknown> | ChunkType<undefined>) => {
+            onChunk: async (
+              chunk: ChunkType<unknown> | ChunkType<undefined>,
+            ) => {
               if (chunk.type === 'background-task-started') {
-                taskOrigins[chunk.payload.taskId] = {
+                const origin = {
                   userId: step.userId,
                   settings: {
                     agentId: config.id,
@@ -975,6 +990,11 @@ export function createChatRunner(
                     reasoningEffort: step.settings.reasoningEffort,
                   },
                 };
+                taskOrigins[chunk.payload.taskId] = origin;
+                const store = await mastra.backgroundTaskManager?.getStorage();
+                await store?.updateTask(chunk.payload.taskId, {
+                  metadata: { chatOrigin: origin },
+                });
               }
             },
             delegation: {
@@ -1239,11 +1259,43 @@ export function createChatRunner(
                     );
             consume(output);
           },
-          async retry(next) {
+          async suspendedInteractions(runId) {
+            const { runs } = await agent.listSuspendedRuns(target);
+            return runs
+              .filter((run) => !runId || run.runId === runId)
+              .flatMap((run) =>
+                run.toolCalls.flatMap((call) =>
+                  !call.toolName || !call.toolCallId
+                    ? []
+                    : [
+                        {
+                          id: randomUUID(),
+                          runId: run.runId,
+                          toolName: call.toolName,
+                          toolCallId: call.toolCallId,
+                          kind: call.requiresApproval
+                            ? ('approval' as const)
+                            : ('suspended' as const),
+                          input: call.args,
+                          suspendPayload: call.suspendPayload,
+                        },
+                      ],
+                ),
+              );
+          },
+          async recoverTask(task, next, author) {
+            if (config.id !== task.agentId)
+              throw new ThreadError('AGENT_CHANGE_BUSY', 409);
+            const { requestContext } = await optionsFor(next, author, {
+              mode: 'completion',
+            });
+            return recoveredTaskContext(agent, task, requestContext, workspace);
+          },
+          async retry(next, author) {
             consume(
               await agent.streamUntilIdle(
                 [],
-                await optionsFor(next, undefined, { mode: 'retry' }),
+                await optionsFor(next, author, { mode: 'retry' }),
               ),
             );
           },

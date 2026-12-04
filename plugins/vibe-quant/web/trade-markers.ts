@@ -1,14 +1,15 @@
 import type { SeriesMarker, UTCTimestamp } from 'lightweight-charts';
+import type { PaperFill } from '../paper-trading';
 import type { TradeRecord, TradeReplay } from '../strategy-types';
 import { tradeExitAnchor } from '../strategy-types';
 import { exitMarkerLabel } from './trade-exit';
 import { MONTH_DURATION, type Bar } from '../shared';
-import { barLabelTime } from './chart-time';
+import { barIndexAtOrBefore, barLabelTime } from './chart-time';
 import { pricePrecision } from './readout-format';
 
 /** Match a fill to the candle interval provided by the market data source. */
 export function tradeCandleTime(time: number, bars: Bar[], duration: number) {
-  const index = bars.findLastIndex((bar) => bar.time <= time);
+  const index = barIndexAtOrBefore(bars, time);
   if (index < 0) return null;
   const bar = bars[index];
   const local = new Date((bar.time + 8 * 3600) * 1000);
@@ -20,6 +21,32 @@ export function tradeCandleTime(time: number, bars: Bar[], duration: number) {
           8 * 3600
         : bar.time + duration;
   return time < end ? bar.time : null;
+}
+
+export function paperTradeMarkers(
+  fills: readonly PaperFill[],
+  bars: Bar[],
+  duration: number,
+  priceTick: number,
+): SeriesMarker<UTCTimestamp>[] {
+  const markers: SeriesMarker<UTCTimestamp>[] = [];
+  const precision = pricePrecision(priceTick);
+  for (const fill of fills) {
+    if (fill.symbol !== bars[0]?.symbol) continue;
+    const anchor = tradeCandleTime(fill.quoteTime, bars, duration);
+    if (anchor === null) continue;
+    const opening = fill.entryId === null;
+    const buy = opening === (fill.side === 'long');
+    markers.push({
+      id: 'paper:' + fill.id,
+      time: barLabelTime(anchor, duration) as UTCTimestamp,
+      position: buy ? 'belowBar' : 'aboveBar',
+      shape: buy ? 'arrowUp' : 'arrowDown',
+      color: opening ? '#2563eb' : '#d97706',
+      text: `模拟${opening ? '入场' : '离场'} ${fill.price.toFixed(precision)} × ${fill.quantity}${fill.kind === 'stock' ? '股' : '手'}`,
+    });
+  }
+  return markers;
 }
 
 export function tradeMarkers(

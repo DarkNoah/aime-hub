@@ -6,7 +6,9 @@ import { toast } from 'sonner';
 import type { Engine } from '../../shared';
 import {
   executionPrice,
+  paperCloseLots,
   paperFutureProduct,
+  paperPnl,
   type PaperMark,
   paperTradable,
   shanghaiDay,
@@ -15,7 +17,7 @@ import {
   type PaperSide,
 } from '../../paper-trading';
 import { PaperInstrumentPicker } from './instrument-picker';
-import { dateTime } from '../strategies/format';
+import { dateTime, number } from '../strategies/format';
 import { useMarketView } from '../use-market-view';
 import { priceText, unit } from './records';
 
@@ -88,7 +90,11 @@ export function OrderTicket({
   const now = Date.now() / 1000;
   const price = executionPrice(mark, side, !!closing, now);
   const multiplier =
-    closing?.entry.multiplier ?? (stock ? 1 : item?.volumeMultiple);
+    closing?.cost.multiplier ?? (stock ? 1 : item?.volumeMultiple);
+  const optionSale =
+    closing?.entry.kind === 'option'
+      ? paperCloseLots(closing, size)
+      : undefined;
   function orderIssue() {
     if (!engine) return '等待行情引擎连接';
     if (!activeSymbol) return '请选择交易标的';
@@ -123,7 +129,7 @@ export function OrderTicket({
       symbol: activeSymbol,
       quantity: size,
       side,
-      entryId: closing?.entry.id,
+      entryId: closeId,
     };
     const payload = JSON.stringify(order);
     if (attempt.current?.payload !== payload)
@@ -233,8 +239,9 @@ export function OrderTicket({
             {!!multiplier && !stock && <span>每手乘数 {multiplier}</span>}
             {closing && (
               <span>
-                剩余 {closing.remaining} {unit(closing.entry.kind)} · 开仓价{' '}
-                {priceText(closing.entry.price)}
+                可离场 {closing.remaining} {unit(closing.entry.kind)} ·{' '}
+                {closing.entry.kind === 'option' ? '持仓均价' : '开仓价'}{' '}
+                {priceText(closing.cost.entryPrice)}
               </span>
             )}
           </div>
@@ -290,6 +297,18 @@ export function OrderTicket({
                       : '卖出开空'}
             </Button>
           </div>
+          {optionSale && (
+            <p className="text-xs text-muted-foreground">
+              先进先出 · 本次平仓成本均价{' '}
+              {priceText(optionSale.cost.entryPrice)}
+              {price !== null && (
+                <>
+                  {' '}
+                  · 预计盈亏 {number(paperPnl(optionSale.cost, size, price))} 元
+                </>
+              )}
+            </p>
+          )}
           <p role="status" className="text-xs text-muted-foreground">
             {blocked ||
               (engine === 'tdx'

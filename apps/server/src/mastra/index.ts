@@ -20,6 +20,9 @@ export function createMastraRuntime(
     schedules,
     backgroundTasks: {
       enabled: true,
+      // Chat tools are scoped to an author and workspace. ThreadService restores
+      // their executors after startup, before dispatching orphaned tasks.
+      recoverStaleTasksOnStart: false,
       globalConcurrency: 10,
       perAgentConcurrency: 5,
       backpressure: 'queue',

@@ -12,6 +12,8 @@ import { rollingBasisIndicator } from '../../web/indicators/sub/rolling-basis.js
 import type { MarketStore } from '../clickhouse.js';
 import type { QuantConfig } from '../config.js';
 import { readRollingBasis } from '../rolling-basis.js';
+import { readGex } from '../gex/snapshot.js';
+import { replayBarEnd } from '../../replay-types.js';
 import type { TradeReader } from '../trades/service.js';
 import { readVolumeProfile } from '../volume-profile.js';
 
@@ -32,6 +34,18 @@ export async function readChartExtras(
   const extras: ChartImageExtras = { warnings: [] };
   const { time: first, symbol, duration } = bars[0];
   const last = bars.at(-1)!.time;
+  if (indicators.includes('gex')) {
+    extras.gex =
+      config.engine === 'tqsdk'
+        ? await readGex(
+            store,
+            symbol,
+            Math.min(asOf, replayBarEnd(last, duration)),
+            'near',
+            signal,
+          )
+        : { message: 'GEX 需要 TqSdk 的 IM / MO 行情。' };
+  }
   if (indicators.includes(volumeProfileIndicator.id)) {
     const settings = defaultParameters(volumeProfileIndicator);
     const range = settings.range as ProfileRange;

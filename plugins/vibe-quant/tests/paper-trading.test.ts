@@ -6,12 +6,14 @@ import { DataSource } from 'typeorm';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
 import {
   executionPrice,
+  paperCloseLots,
   paperFutureProduct,
   paperLedger,
   paperPnl,
   type PaperFill,
 } from '../paper-trading.js';
-import type { Quote, OrderBook, Instrument } from '../shared.js';
+import type { Bar, Quote, OrderBook, Instrument } from '../shared.js';
+import { paperTradeMarkers } from '../web/trade-markers.js';
 import { paperMark } from '../server/paper-trading/marks.js';
 import { PaperTrading1796256000000 } from '../server/paper-trading/migration.js';
 import { paperTradingRoutes } from '../server/paper-trading/routes.js';
@@ -119,8 +121,144 @@ test('partial closes use the entry lot and retain the original return basis', ()
     ],
   );
   assert.equal(paperPnl(fill, 2, 7010), -4000);
+  const closed = paperLedger([
+    fill,
+    { ...second, symbol: fill.symbol },
+    close,
+    { ...close, id: 'final', quantity: 2, price: 7010 },
+    {
+      ...second,
+      symbol: fill.symbol,
+      id: 'other-close',
+      entryId: second.id,
+      price: 7180,
+    },
+  ]);
+  assert.deepEqual(closed.positions, []);
+  assert.equal(closed.realizedByEntry.get(fill.id), 0);
+  assert.equal(closed.realizedByEntry.get(second.id), 4000);
 });
+test('paper markers use execution quotes, preserve each fill and omit missing candles', () => {
+  const symbol = 'CFFEX.MO2612-P-7000';
+  const first: PaperFill = {
+    id: 'first',
+    entryId: null,
+    symbol,
+    engine: 'tqsdk',
+    name: symbol,
+    kind: 'option',
+    side: 'long',
+    price: 200,
+    entryPrice: 200,
+    multiplier: 100,
+    quantity: 1,
+    quoteTime: 605,
+    time: 665,
+  };
+  const second = { ...first, id: 'second', quoteTime: 620, price: 100 };
+  const exit = {
+    ...first,
+    id: 'sale',
+    entryId: first.id,
+    quantity: 2,
+    quoteTime: 780,
+    price: 300,
+  };
+  const bars: Bar[] = [600, 660, 780].map((time) => ({
+    symbol,
+    duration: 60,
+    time,
+    open: 200,
+    high: 300,
+    low: 100,
+    close: 200,
+    volume: 10,
+  }));
+  const fills = [
+    first,
+    second,
+    exit,
+    { ...first, id: 'different', symbol: 'CFFEX.MO2612-P-7100' },
+    ...[599, 720, 840].map((quoteTime) => ({ ...first, quoteTime })),
+  ];
+  const marks = paperTradeMarkers(fills, bars, 60, 0.2);
+  assert.deepEqual(
+    marks.map((m) => [m.id, m.time, m.shape, m.text]),
+    [
+      ['paper:first', 660, 'arrowUp', '模拟入场 200.0 × 1手'],
+      ['paper:second', 660, 'arrowUp', '模拟入场 100.0 × 1手'],
+      ['paper:sale', 840, 'arrowDown', '模拟离场 300.0 × 2手'],
+    ],
+  );
+  const shorts = [first, exit].map((fill): PaperFill => ({
+    ...fill,
+    kind: 'future',
+    side: 'short',
+  }));
+  assert.deepEqual(
+    paperTradeMarkers(shorts, bars, 60, 1).map((m) => m.shape),
+    ['arrowDown', 'arrowUp'],
+  );
+  assert.deepEqual(paperTradeMarkers([exit], bars.slice(0, 2), 60, 1), []);
+});
+
 const dbUrl = process.env.QUANT_PAPER_TEST_DATABASE_URL;
+test('option positions average the remaining lots and match a sale in opening sequence', () => {
+  const first: PaperFill = {
+    id: 'first',
+    entryId: null,
+    symbol: option,
+    name: option,
+    engine: 'tqsdk',
+    kind: 'option',
+    side: 'long',
+    price: 200,
+    entryPrice: 200,
+    multiplier: 100,
+    quantity: 1,
+    time: now,
+    quoteTime: now,
+  };
+  const second = { ...first, id: 'second', price: 100, entryPrice: 100 };
+  const entries = [first, second];
+  const [held] = paperLedger(entries).positions;
+  assert.equal(held.remaining, 2);
+  assert.equal(held.cost.entryPrice, 150);
+  assert.equal(paperPnl(held.cost, 2, 300), 30_000);
+  assert.equal(paperCloseLots(held, 1)?.cost.entryPrice, 200);
+  assert.equal(paperCloseLots(held, 2)?.cost.entryPrice, 150);
+  for (const qty of [0, -1, 0.5, 3])
+    assert.equal(paperCloseLots(held, qty), undefined);
+
+  const sale = { ...first, id: 'close', entryId: first.id, price: 300 };
+  const partial = paperLedger([...entries, sale]);
+  assert.equal(partial.realized, 10_000);
+  assert.equal(partial.positions[0].remaining, 1);
+  assert.equal(partial.positions[0].cost.entryPrice, 100);
+  assert.equal(paperPnl(partial.positions[0].cost, 1, 300), 20_000);
+  // Historical single-lot sales can reference a newer opening fill.
+  assert.equal(
+    paperLedger([
+      ...entries,
+      { ...sale, entryId: second.id, entryPrice: second.price },
+    ]).positions[0].cost.entryPrice,
+    200,
+  );
+  const weighted = paperLedger([first, { ...second, quantity: 3 }])
+    .positions[0];
+  assert.equal(weighted.cost.entryPrice, 125);
+  assert.deepEqual(
+    paperCloseLots(weighted, 3)?.lots.map((lot) => lot.remaining),
+    [1, 2],
+  );
+  assert.equal(
+    paperLedger([
+      ...entries,
+      { ...first, id: 'other', symbol: 'CFFEX.MO2612-P-7100' },
+    ]).positions.length,
+    2,
+  );
+});
 test(
   'group ownership, concurrent partial closes, T+1 and contract-specific accounting',
   { skip: !dbUrl },
@@ -347,6 +485,89 @@ test(
       assert.deepEqual(ledger.positions, []);
       assert.equal(ledger.realized, 10100);
       assert.deepEqual(await (await req('/groups/' + other.id)).json(), []);
+      const fifoPath = '/groups/' + other.id;
+      const buyPair = async () => {
+        const bought: PaperFill[] = [];
+        for (const price of [200, 100]) {
+          prices.set(option, price);
+          const res = await req(fifoPath + '/orders', {
+            ...put,
+            id: randomUUID(),
+            quantity: 1,
+          });
+          assert.equal(res.status, 200);
+          bought.push((await res.json()) as PaperFill);
+        }
+        prices.set(option, 300);
+        return bought;
+      };
+      const readFifo = async () =>
+        (await (await req(fifoPath)).json()) as PaperFill[];
+      age = 0;
+      const [first, second] = await buyPair();
+      const sellBoth = {
+        ...put,
+        id: randomUUID(),
+        entryId: first.id,
+        quantity: 2,
+      };
+      assert.equal(
+        (
+          await req(fifoPath + '/orders', {
+            ...sellBoth,
+            entryId: second.id,
+            quantity: 1,
+          })
+        ).status,
+        409,
+      );
+      assert.equal(
+        (await req(fifoPath + '/orders', { ...sellBoth, quantity: 3 })).status,
+        409,
+      );
+      const sales = await Promise.all(
+        [0, 1].map(() => req(fifoPath + '/orders', sellBoth)),
+      );
+      for (const res of sales) {
+        assert.equal(res.status, 200);
+        const fill = (await res.json()) as PaperFill;
+        assert.equal(fill.entryPrice, 150);
+        assert.deepEqual(
+          fill.allocations,
+          [first, second].map((f) => ({ entryId: f.id, quantity: 1 })),
+        );
+      }
+      const afterBoth = await readFifo();
+      assert.equal(afterBoth.length, 3);
+      const finished = paperLedger(afterBoth);
+      assert.deepEqual(finished.positions, []);
+      assert.equal(finished.realized, 30_000);
+      assert.equal(finished.realizedByEntry.get(first.id), 10_000);
+      assert.equal(finished.realizedByEntry.get(second.id), 20_000);
+
+      const pair = await buyPair();
+      for (const [index, entry] of pair.entries()) {
+        const sellOne = {
+          ...put,
+          entryId: entry.id,
+          id: randomUUID(),
+          quantity: 1,
+        };
+        const attempts = await Promise.all(
+          [sellOne, { ...sellOne, id: randomUUID() }].map((order) =>
+            req(fifoPath + '/orders', order),
+          ),
+        );
+        assert.deepEqual(attempts.map((r) => r.status).sort(), [200, 409]);
+        const fill = (await attempts.find((r) => r.ok)!.json()) as PaperFill;
+        assert.equal(fill.entryPrice, entry.price);
+        const result = paperLedger(await readFifo());
+        assert.equal(result.realized, index === 0 ? 40_000 : 60_000);
+        assert.deepEqual(
+          result.positions.map((p) => [p.remaining, p.cost.entryPrice]),
+          index === 0 ? [[1, 100]] : [],
+        );
+      }
     } finally {
       if (db.isInitialized) await db.destroy();
       await admin.query('DROP SCHEMA ' + schema + ' CASCADE');

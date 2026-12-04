@@ -1489,3 +1489,114 @@ test(
     assert.deepEqual(errors, []);
   },
 );
+
+test(
+  'GEX main indicator reads on demand and its draggable ORB-style panel persists and resets',
+  { timeout: 90000 },
+  async (t) => {
+    const { page, marketUrl, errors } = await marketBrowser(t);
+    const symbol = watchlist[0].symbol;
+    const seen = [];
+    await page.route('**/api/plugins/vibe-quant/**', async (route) => {
+      const url = new URL(route.request().url());
+      let json = [];
+      if (url.pathname.endsWith('/watchlist')) json = watchlist;
+      if (url.pathname.endsWith('/paper-trading/groups')) json = paperGroups;
+      if (url.pathname.endsWith('/snapshot'))
+        json = {
+          status: { engine: 'tqsdk', state: 'syncing' },
+          quotes: [],
+          orderBooks: [],
+        };
+      if (url.pathname.endsWith('/product-sync'))
+        json = { options: [], matched: 1, ready: 1 };
+      if (url.pathname.endsWith('/monitors/positions'))
+        json = {
+          open: [],
+          history: [],
+          strategies: [],
+          monitors: [],
+          monthly: [],
+          next: null,
+        };
+      if (url.pathname.includes('/market-view/'))
+        json = { instrument: watchlist[1], mode: 'history' };
+      if (url.pathname.endsWith('/bars'))
+        json = Array.from({ length: 60 }, (_, i) => ({
+          symbol,
+          time: start + i * 60,
+          duration: 60,
+          open: 6380,
+          high: 6388,
+          low: 6378,
+          close: 6384,
+          volume: 100,
+        }));
+      if (url.pathname.endsWith('/gex')) {
+        seen.push(new URLSearchParams(url.search));
+        json = {
+          snapshot: {
+            asOf: Number(url.searchParams.get('asOf')),
+            expiries: ['2026-11-20'],
+            spot: 6400,
+            future: 6384,
+            covered: 60,
+            contracts: 80,
+            call: 195000000,
+            put: -28000000,
+            callWall: 6500,
+            putWall: 6300,
+            flip: 6350,
+            atmIv: 21,
+            skew: 3.2,
+            atmGamma: 0.001,
+            atmContract: 'CFFEX.MO2611-C-6400',
+          },
+        };
+      }
+      await route.fulfill({ json });
+    });
+    await page.goto(marketUrl + '?duration=60&symbol=' + symbol, {
+      waitUntil: 'domcontentloaded',
+      timeout: 60000,
+    });
+    const menu = page.getByRole('button', { name: '主图指标', exact: true });
+    await menu.click({ timeout: 60000 });
+    assert.equal(seen.length, 0);
+    await page.getByRole('menuitemcheckbox', { name: 'GEX · MO 期权' }).click();
+    await page.keyboard.press('Escape');
+    const panel = page.getByRole('region', {
+        name: 'GEX · MO 期权',
+        exact: true,
+      }),
+      handle = panel.getByRole('button', { name: /移动/ });
+    await panel.getByText('6,484.0', { exact: true }).waitFor();
+    assert.equal(seen.at(-1).get('scope'), 'near');
+    const initial = await panel.boundingBox(),
+      grip = await handle.boundingBox();
+    await page.mouse.move(grip.x + 12, grip.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(grip.x - 140, grip.y + 105, { steps: 9 });
+    await page.mouse.up();
+    const moved = await panel.boundingBox();
+    assert.ok(moved.x < initial.x - 90 && moved.y > initial.y + 60);
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 });
+    await panel
+      .getByText('6,484.0', { exact: true })
+      .waitFor({ timeout: 30000 });
+    const restored = await panel.boundingBox();
+    assert.ok(
+      Math.abs(restored.x - moved.x) < 5 && Math.abs(restored.y - moved.y) < 5,
+    );
+    await handle.focus();
+    await page.keyboard.press('ArrowRight');
+    assert.ok((await panel.boundingBox()).x > restored.x + 4);
+    await panel.getByRole('button', { name: /复位/ }).click();
+    const reset = await panel.boundingBox();
+    assert.ok(Math.abs(reset.x - initial.x) < 5);
+    await menu.click();
+    await page.getByRole('menuitemcheckbox', { name: 'GEX · MO 期权' }).click();
+    await panel.waitFor({ state: 'hidden' });
+    assert.deepEqual(errors, []);
+  },
+);

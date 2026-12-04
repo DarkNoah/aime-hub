@@ -1,0 +1,332 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { calculateGex, type OptionMark } from '../server/gex/calculation.js';
+import { readGex } from '../server/gex/snapshot.js';
+import { gexIndicator } from '../web/indicators/main/gex.js';
+import { defaultParameters } from '../web/indicators/preferences.js';
+import { marketViewRoutes } from '../server/market-view.js';
+import type { Bar } from '../shared.js';
+
+import { randomUUID } from 'node:crypto';
+import { MarketStore } from '../server/clickhouse.js';
+import { parseConfig } from '../server/config.js';
+import type { Quote } from '../shared.js';
+
+const asOf = 1796349600,
+  expiry = '2026-12-18',
+  symbol = 'CFFEX.IM2612';
+// Independent normal-CDF reference, forward 6400, annual IV 22%, zero rate.
+const chain: OptionMark[] = [
+  408.12051962, 237.02331982, 110.81633043, 39.69556908, 10.57472918,
+].flatMap((call, i) => {
+  const strike = 6000 + i * 200;
+  return (['C', 'P'] as const).map((right) => ({
+    symbol: 'CFFEX.MO2612-' + right + '-' + strike,
+    strike,
+    right,
+    expiry,
+    multiplier: 100,
+    price: right === 'C' ? call : call - 6400 + strike,
+    oi: (right === 'C' ? i === 3 : i === 1) ? 100 : 1,
+  }));
+});
+const bar: Bar = {
+  symbol,
+  time: asOf - 60,
+  duration: 60,
+  open: 6384,
+  high: 6385,
+  low: 6383,
+  close: 6384,
+  volume: 1,
+};
+const params = defaultParameters(gexIndicator);
+test('GEX inverts reference marks, aggregates each side, reprices Flip, and projects index levels into IM', () => {
+  const s = calculateGex(chain, [expiry], asOf, 6400, 6384);
+  assert.equal(s.covered, 10);
+  assert.ok(Math.abs(s.atmIv! - 22) < 0.001);
+  assert.ok(Math.abs(s.atmGamma! - 0.001435754) < 1e-8);
+  assert.ok(Math.abs(s.skew!) < 0.001);
+  assert.ok(
+    Math.abs(
+      s.call! - (18852.297 + 44296.7 + 58808.478 + 46450.225 * 100 + 22856.178),
+    ) < 10,
+  );
+  assert.equal(s.callWall, 6600);
+  assert.equal(s.putWall, 6200);
+  assert.ok(s.flip! > 6200 && s.flip! < 6600);
+  assert.ok(
+    Math.abs(
+      s.flip! -
+        Math.sqrt(6200 * 6600) *
+          Math.exp((-(0.22 ** 2) * (expirySeconds() / 31536000)) / 2),
+    ) < 0.02,
+  );
+  const context = { gex: { snapshot: s } };
+  const overlay = gexIndicator.renderOverlay!(
+    [bar, { ...bar, time: asOf }],
+    params,
+    60,
+    context,
+  );
+  assert.deepEqual(
+    overlay.drawings.map((d) => d.from),
+    [0, 0, 0],
+  );
+  assert.deepEqual(
+    overlay.drawings.map((d) => d.top),
+    [6584, s.flip! - 16, 6184],
+  );
+  assert.equal(overlay.dashboards?.length, 1);
+  assert.deepEqual(
+    gexIndicator.renderOverlay!(
+      [bar],
+      { ...params, showLevels: false, showPanel: false },
+      60,
+      context,
+    ),
+    { drawings: [], dashboards: [] },
+  );
+});
+function expirySeconds() {
+  return Date.parse(expiry + 'T15:00:00+08:00') / 1000 - asOf;
+}
+test('missing OI or prices stay unavailable, balanced books have no flip, sparse wings have no skew', () => {
+  const missing = calculateGex(
+    chain.map((o) => ({ ...o, oi: null })),
+    [expiry],
+    asOf,
+    6400,
+    6384,
+  );
+  assert.equal(missing.call, null);
+  assert.equal(missing.flip, null);
+  assert.equal(missing.covered, 0);
+  assert.ok(missing.atmIv);
+  const equal = calculateGex(
+    chain.map((o) => ({ ...o, oi: 0 })),
+    [expiry],
+    asOf,
+    6400,
+    6384,
+  );
+  assert.equal(equal.call, 0);
+  assert.equal(equal.callWall, null);
+  assert.equal(equal.flip, null);
+  const atmOnly = calculateGex(
+    chain.filter((o) => o.strike === 6400),
+    [expiry],
+    asOf,
+    6400,
+    6384,
+  );
+  assert.equal(atmOnly.skew, null);
+  assert.equal(atmOnly.flip, null);
+  const oneSide = calculateGex(
+    chain.filter((o) => o.right === 'P'),
+    [expiry],
+    asOf,
+    6400,
+    6384,
+  );
+  assert.equal(oneSide.covered, 0);
+});
+test('snapshot bounds all history reads, uses archived OI or contemporaneous quotes, and selects the requested expiry', async () => {
+  const next = '2027-01-15',
+    spot = 'SSE.000852';
+  const options = [
+    ...chain,
+    ...chain.map((o) => ({
+      ...o,
+      expiry: next,
+      symbol: o.symbol.replace('2612', '2701'),
+    })),
+  ];
+  const source = {
+    table: (name: string) => name,
+    bars: async (_e: string, s: string, _d: number, q: { before: number }) => {
+      assert.equal(s, symbol);
+      assert.equal(q.before, asOf - 59);
+      return [bar];
+    },
+    rows: async (sql: string, p: Record<string, string>) => {
+      if (sql.includes('quant_instruments'))
+        return options.map((o) => ({
+          metadata: JSON.stringify({
+            kind: 'option',
+            symbol: o.symbol,
+            expiryDay: o.expiry,
+            optionRight: o.right,
+            strike: o.strike,
+            volumeMultiple: 100,
+            expired: true,
+          }),
+        }));
+      assert.equal(Number(p.end), asOf);
+      assert.equal(Number(p.from), asOf - 60);
+      return options
+        .filter((o) => o.right === 'P')
+        .map((o) => ({
+          symbol: o.symbol,
+          openInterest: o.oi,
+          bid: o.price! - 0.1,
+          ask: o.price! + 0.1,
+          time: asOf - 1,
+        }));
+    },
+    minuteSnapshot: async (_e: string, symbols: string[], t: number) => {
+      assert.equal(t, asOf - 60);
+      return symbols[0] === spot
+        ? [{ ...bar, symbol: spot, close: 6400 }]
+        : options
+            .filter((o) => symbols.includes(o.symbol) && o.right === 'C')
+            .map((o) => ({
+              ...bar,
+              symbol: o.symbol,
+              close: o.price!,
+              openInterest: o.oi,
+            }));
+    },
+  } as unknown as Parameters<typeof readGex>[0];
+  for (const [scope, expiries] of [
+    ['near', [expiry]],
+    ['next', [next]],
+    ['both', [expiry, next]],
+  ] as const) {
+    const result = await readGex(
+      source,
+      symbol,
+      asOf,
+      scope,
+      new AbortController().signal,
+    );
+    assert.ok('snapshot' in result);
+    assert.deepEqual(result.snapshot.expiries, expiries);
+    assert.equal(result.snapshot.covered, 10 * expiries.length);
+  }
+});
+test('GEX route rejects unsupported, unregistered and malformed requests before market reads', async () => {
+  const routes = marketViewRoutes(
+    () =>
+      ({
+        config: { engine: 'tqsdk' },
+        state: { viewInstrument: async () => null },
+      }) as unknown as ReturnType<Parameters<typeof marketViewRoutes>[0]>,
+  );
+  for (const [query, status] of [
+    ['symbol=SHFE.rb2612&asOf=1', 400],
+    ['symbol=CFFEX.IM2612&asOf=1&scope=any', 400],
+    ['symbol=CFFEX.IM2612&asOf=1', 404],
+  ] as const)
+    assert.equal((await routes.request('/gex?' + query)).status, status);
+});
+
+test(
+  'ClickHouse reads legacy quote OI, excludes the next minute, and persists Tq close OI after schema upgrade',
+  { skip: process.env.QUANT_GEX_INTEGRATION !== '1' },
+  async () => {
+    const database = 'gex_test_' + randomUUID().replaceAll('-', '');
+    const config = parseConfig({
+      engine: 'tqsdk',
+      tqUser: 'fixture',
+      tqPassword: 'fixture',
+      clickhouseUrl: 'http://127.0.0.1:18128',
+      clickhouseDatabase: database,
+      clickhouseUser: 'default',
+      clickhousePassword: 'fixture-only',
+      beforeOpenMinutes: 5,
+      afterCloseMinutes: 5,
+      flushSeconds: 2,
+      pollSeconds: 5,
+      historyBars: 100,
+      maxSubscriptions: 20,
+    });
+    const store = new MarketStore(config),
+      signal = new AbortController().signal;
+    await store.request('CREATE DATABASE ' + database);
+    try {
+      await store.initialize();
+      await store.request(
+        'ALTER TABLE ' + store.table('bars') + ' DROP COLUMN openInterest',
+      );
+      await store.request(
+        'CREATE TABLE ' +
+          store.table('quant_instruments') +
+          ' (engine String,symbol String,metadata String,version UInt64) ENGINE=ReplacingMergeTree(version) ORDER BY (engine,symbol)',
+      );
+      const instruments = chain.map((o) => ({
+        engine: 'tqsdk',
+        symbol: o.symbol,
+        metadata: JSON.stringify({
+          symbol: o.symbol,
+          kind: 'option',
+          expiryDay: o.expiry,
+          optionRight: o.right,
+          strike: o.strike,
+          volumeMultiple: o.multiplier,
+        }),
+        version: 1,
+      }));
+      await store.request(
+        'INSERT INTO ' +
+          store.table('quant_instruments') +
+          ' FORMAT JSONEachRow',
+        {},
+        instruments.map((i) => JSON.stringify(i)).join('\n'),
+      );
+      const quotes: Quote[] = chain.flatMap((o) =>
+        [asOf - 1, asOf].map((time) => ({
+          symbol: o.symbol,
+          time,
+          last: o.price,
+          openInterest: time === asOf ? 500000 : o.oi,
+          bid: o.price,
+          ask: o.price,
+          volume: 1,
+          amount: null,
+          preClose: null,
+          open: null,
+          high: null,
+          low: null,
+          underlying: 'SSE.000852',
+        })),
+      );
+      await store.write(
+        'tqsdk',
+        quotes,
+        [bar, { ...bar, symbol: 'SSE.000852', close: 6400 }],
+        [],
+      );
+      const legacy = await readGex(store, symbol, asOf, 'near', signal);
+      assert.ok('snapshot' in legacy);
+      assert.equal(legacy.snapshot.covered, 10);
+      assert.ok(Math.abs(legacy.snapshot.atmIv! - 22) < 0.001);
+      assert.ok(legacy.snapshot.call! < 5_000_000);
+      await store.initialize();
+      await store.request(
+        'CREATE TABLE ' +
+          store.table('quant_leases') +
+          ' (engine String,ownerId String,expiresAt Float64,version UInt64) ENGINE=ReplacingMergeTree(version) ORDER BY engine',
+      );
+      await store.request(
+        'INSERT INTO ' +
+          store.table('quant_leases') +
+          " VALUES ('tqsdk','fixture',4102444800,1)",
+      );
+      const updated = chain.map((o) => ({
+        ...bar,
+        symbol: o.symbol,
+        close: o.price!,
+        openInterest: 0,
+      }));
+      await store.write('tqsdk', [], updated, [], 'fixture');
+      const refreshed = await readGex(store, symbol, asOf, 'near', signal);
+      assert.ok('snapshot' in refreshed);
+      assert.equal(refreshed.snapshot.call, 0);
+      assert.equal(refreshed.snapshot.covered, 10);
+      assert.equal(refreshed.snapshot.flip, null);
+    } finally {
+      await store.request('DROP DATABASE ' + database);
+    }
+  },
+);
