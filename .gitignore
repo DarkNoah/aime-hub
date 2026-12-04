@@ -36,6 +36,7 @@ apps/server/src/modules/plugins/bundled-skills/
 !scripts/skill-archives-browser.test.mjs
 !scripts/chat-voice-input.test.ts
 !scripts/sensevoice-browser.test.mjs
+!scripts/zipvoice-browser.test.mjs
 plugins/vibe-quant/**/__pycache__/
 
 # Private trading strategies: scripts, parameters, notes and dedicated tests.

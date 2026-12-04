@@ -10,6 +10,7 @@ import {
 } from '@/components/ai-elements/message';
 import { IntelligentUI } from '@/components/chat/tool-renderers/intelligent-ui';
 import { UserMessageText } from '@/components/chat/user-message-text';
+import { ReadAloudAction } from '@/components/audio/zipvoice/read-aloud-action';
 import { MemberAvatar } from '@/components/member-avatar';
 import { WorkspaceAttachment } from '@/components/file-manager/workspace-attachment';
 import { Badge } from '@/components/ui/badge';
@@ -233,6 +234,7 @@ export function RoomMessage({
               <span className="tabular-nums">{reaction.memberIds.length}</span>
             </Button>
           ))}
+          {message.text?.trim() && <ReadAloudAction text={message.text} />}
           <Popover open={reactionsOpen} onOpenChange={setReactionsOpen}>
             <PopoverTrigger asChild>
               <Button

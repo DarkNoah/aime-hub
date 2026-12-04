@@ -8,6 +8,7 @@ export default tseslint.config(
   {
     ignores: [
       '**/dist/**',
+      'apps/web/public/zipvoice/*/vendor/**',
       '**/node_modules/**',
       '.aime-chat/**',
       'workspaces/**',

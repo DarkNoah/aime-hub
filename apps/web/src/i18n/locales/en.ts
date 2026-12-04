@@ -1437,6 +1437,20 @@ export const en = {
   'tools.invalidTranscriptionsModel':
     'Select an enabled ASR model from an enabled provider.',
   'tools.speech': 'Speech generation',
+  'chat.readAloud.action': 'Read message aloud',
+  'chat.readAloud.stop': 'Stop',
+  'chat.readAloud.preparing': 'Loading voice',
+  'chat.readAloud.downloading': 'Downloading model',
+  'chat.readAloud.generating': 'Generating speech',
+  'chat.readAloud.playing': 'Playing',
+  'chat.readAloud.blocked': 'Ready to play',
+  'chat.readAloud.failed':
+    'ZipVoice could not play this message. Click Read message aloud to retry.',
+  'chat.readAloud.downloadFailed':
+    'ZipVoice download failed. Check your connection and try again.',
+  'chat.readAloud.uncached':
+    'Your browser could not save the model. Playback will work, but the next use may need another download.',
+  'chat.readAloud.empty': 'This message has no text to read aloud.',
   'chat.speech.playback': 'Speech playback',
   'chat.speech.queuedLabel': 'Queued for playback',
   'chat.speech.sampleRate': 'Sample rate',

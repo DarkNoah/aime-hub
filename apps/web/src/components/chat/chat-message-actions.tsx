@@ -1,4 +1,5 @@
 import type { UIMessage } from 'ai';
+import { ReadAloudAction } from '@/components/audio/zipvoice/read-aloud-action';
 import { Copy } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -67,6 +68,7 @@ export function ChatMessageActions({
           <Copy className="size-3.5" aria-hidden="true" />
         </MessageAction>
       )}
+      {canCopy && <ReadAloudAction text={text} />}
       {elapsed && (
         <span className="text-xs tabular-nums" title={t('chat.messageElapsed')}>
           {elapsed}

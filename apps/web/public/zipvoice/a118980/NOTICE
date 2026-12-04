@@ -1,0 +1,9 @@
+The two files in vendor are unmodified sherpa-onnx browser scripts from
+https://huggingface.co/spaces/k2-fsa/web-assembly-zh-en-tts-zipvoice/tree/a118980aaa8d985d10e57425c1fdc2301c05f4cc
+Their matching ZipVoice-Distill INT8 model package and WebAssembly runtime
+are downloaded from that revision when playback is requested.
+
+reference.pcm is the published MeloTTS bilingual synthetic voice sample,
+resampled from 44.1 kHz to mono 24 kHz signed 16-bit little-endian PCM.
+Audio: https://k2-fsa.github.io/sherpa/_static/vits-melo-tts/zh-en-1.wav
+Transcript: https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html#vits-melo-tts-zh-en-chinese-english-1-speaker
