@@ -378,10 +378,11 @@ K 线工具 `market_bars` 复用当前引擎行情存储及主连修复、派生
 
 ### 工具输入参数完整说明
 
-以下为 `mastra/index.ts` 注册的 **22 个工具**，省略公共 ID 前缀 `plugin_vibe_quant_`。`?` 表示可省略，`=值` 表示省略时的默认值；`object` 表示 JSON 对象。标记必填以工具输入为准，额外业务校验见下文。所有工具都要求登录、账号可用且插件启用；`backtest_start`、`backtest_optimize`、`factor_save`、`factor_publish`、`factor_analyze` 另要求管理员。
+以下工具由 `mastra/index.ts` 注册，省略公共 ID 前缀 `plugin_vibe_quant_`。`?` 表示可省略，`=值` 表示省略时的默认值；`object` 表示 JSON 对象。标记必填以工具输入为准，额外业务校验见下文。所有工具都要求登录、账号可用且插件启用；`sql_query`、`backtest_start`、`backtest_optimize`、`factor_save`、`factor_publish`、`factor_analyze` 另要求管理员。
 
 | 工具 | 输入参数 | 解析与行为 |
 | --- | --- | --- |
+| `sql_query` | `sql: string`，`save_path?: string` | 使用插件 ClickHouse 账号执行单条只读 SQL，默认库为量化主库，返回列名、类型和数据行。用 `SELECT database, name FROM system.tables WHERE database IN ({market_db:String}, {news_db:String}) ORDER BY database, name` 列出主库和资讯库的表。直接输出最多 4000 字符，截断时返回 `truncated: true` 和预览。传相对路径（例如 `reports/prices.csv`）即可将完整结果写入工作区。按扩展名识别 JSON 或 CSV，缺少扩展名或其他格式会报错。JSON 包含列名、类型与数据行，CSV 含表头。导出返回文件路径、短样例、字节数和 ClickHouse 报告的行数。 |
 | `strategy_guide` | `{}` | 读取 SDK、Python 模板、回调签名和执行权限；编写策略前调用 |
 | `instrument_search` | `query: string=""`；`symbol?: string` | 有非空 `symbol` 时精确读取，忽略 `query`；否则按关键词搜索当前行情引擎目录，不提供完整费用规则 |
 | `strategy_list` | `query: string=""`；`offset: integer=0` | 按名称/描述筛选，offset ≥ 0，每页 50 条，返回 `next_offset` |

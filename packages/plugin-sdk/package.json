@@ -6,6 +6,7 @@
     ".": "./src/index.ts",
     "./server": "./src/server.ts",
     "./tools": "./src/tools.ts",
+    "./workspace": "./src/workspace-access.ts",
     "./web": "./src/web.ts"
   },
   "scripts": {

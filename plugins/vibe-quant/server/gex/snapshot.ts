@@ -6,11 +6,59 @@ import {
 } from '../../gex.js';
 import type { Instrument, Quote } from '../../shared.js';
 import type { MarketStore } from '../clickhouse.js';
+import { ClickHouseError } from '../clickhouse-client.js';
 import { calculateGex, expiryClose, type OptionMark } from './calculation.js';
 
 type Source = Pick<MarketStore, 'table' | 'rows' | 'bars' | 'minuteSnapshot'>;
 const localDay = (seconds: number) =>
   new Date((seconds + 8 * 3600) * 1000).toISOString().slice(0, 10);
+
+async function fillFromMinuteTicks(
+  store: Source,
+  marks: OptionMark[],
+  minute: number,
+  signal: AbortSignal,
+) {
+  const missing = marks.filter(
+    (mark) => mark.oi === null || mark.price === null,
+  );
+  if (!missing.length) return;
+  try {
+    const ticks = await store.rows<{
+      symbol: string;
+      oi: number | null;
+      mid: number | null;
+    }>(
+      `SELECT symbol,
+         argMaxIf(tuple(openInterest), (timeNs,tickId), openInterest >= 0).1 AS oi,
+         argMaxIf(tuple((bid+ask)/2), (timeNs,tickId), bid > 0 AND ask >= bid).1 AS mid
+       FROM ${store.table('ticks')} FINAL
+       WHERE engine='tqsdk' AND tradingDay={day:Date}
+         AND symbol IN (SELECT arrayJoin(JSONExtract({symbols:String},'Array(String)')))
+         AND timeNs >= {startNs:UInt64} AND timeNs < {endNs:UInt64}
+       GROUP BY symbol`,
+      {
+        day: localDay(minute),
+        symbols: JSON.stringify(missing.map((m) => m.symbol)),
+        startNs: String(BigInt(minute) * 1000000000n),
+        endNs: String(BigInt(minute + 60) * 1000000000n),
+      },
+    );
+    signal.throwIfAborted();
+    const bySymbol = new Map(ticks.map((t) => [t.symbol, t]));
+    for (const mark of missing) {
+      const tick = bySymbol.get(mark.symbol);
+      if (tick) {
+        mark.oi ??= tick.oi;
+        mark.price ??= tick.mid;
+      }
+    }
+  } catch (error) {
+    // Ticks are optional in older or SELECT-only market installations.
+    if (!(error instanceof ClickHouseError && [60, 497].includes(error.code)))
+      throw error;
+  }
+}
 
 export async function readGex(
   store: Source,
@@ -103,6 +151,7 @@ export async function readGex(
   const valid = marks.filter(
     (m) => m.strike > 0 && (m.right === 'C' || m.right === 'P'),
   );
+  await fillFromMinuteTicks(store, valid, minute, signal);
   const snapshot = calculateGex(valid, expiries, end, spot, future.close);
   snapshot.contracts = chain.length;
   return { snapshot };

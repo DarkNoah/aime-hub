@@ -14,12 +14,28 @@ export class ClickHouseError extends Error {
   }
 }
 
-/** Identifiers come from validated config; all external values use typed parameters. */
 export class ClickHouseClient {
   constructor(protected readonly config: QuantConfig) {}
 
   table(name: string) {
     return `\`${this.config.clickhouseDatabase}\`.${name}`;
+  }
+
+  protected post(
+    url: URL,
+    body?: string | FormData,
+    signal: AbortSignal | null = AbortSignal.timeout(15_000),
+  ) {
+    return fetch(url, {
+      method: 'POST',
+      redirect: 'error',
+      signal,
+      headers: {
+        'X-ClickHouse-User': this.config.clickhouseUser,
+        'X-ClickHouse-Key': this.config.clickhousePassword,
+      },
+      body,
+    });
   }
 
   async execute(
@@ -54,16 +70,7 @@ export class ClickHouseClient {
       url.searchParams.set('use_query_cache', '0');
     }
     for (let attempt = 0; ; attempt++) {
-      const response = await fetch(url, {
-        method: 'POST',
-        redirect: 'error',
-        signal: AbortSignal.timeout(15_000),
-        headers: {
-          'X-ClickHouse-User': this.config.clickhouseUser,
-          'X-ClickHouse-Key': this.config.clickhousePassword,
-        },
-        body,
-      });
+      const response = await this.post(url, body);
       if (!response.ok) {
         const code = Number(
           response.headers.get('X-ClickHouse-Exception-Code'),

@@ -205,6 +205,85 @@ test('snapshot bounds all history reads, uses archived OI or contemporaneous quo
     assert.equal(result.snapshot.covered, 10 * expiries.length);
   }
 });
+test('15:00 replay recovers only contracts with same-minute ticks and preserves authoritative zero OI', async () => {
+  const end = Date.parse('2026-12-03T15:00:00+08:00') / 1000;
+  const minute = end - 60;
+  const [first, second, third] = chain;
+  let tickReads = 0;
+  const source = {
+    table: (name: string) => name,
+    bars: async () => [{ ...bar, time: minute }],
+    minuteSnapshot: async (
+      _engine: string,
+      symbols: string[],
+      time: number,
+    ) => {
+      assert.equal(time, minute);
+      if (symbols[0] === 'SSE.000852')
+        return [{ ...bar, symbol: symbols[0], time, close: 6400 }];
+      return chain.map((o) => ({
+        ...bar,
+        symbol: o.symbol,
+        time,
+        close: o.price!,
+        volume: o === first ? 0 : 1,
+        openInterest: o === first ? 0 : null,
+      }));
+    },
+    rows: async (sql: string, p: Record<string, string>) => {
+      if (sql.includes('quant_instruments'))
+        return chain.map((o) => ({
+          metadata: JSON.stringify({
+            kind: 'option',
+            symbol: o.symbol,
+            expiryDay: expiry,
+            optionRight: o.right,
+            strike: o.strike,
+            volumeMultiple: o.multiplier,
+          }),
+        }));
+      if (sql.includes('FROM quotes')) return [];
+      assert.match(sql, /FROM ticks FINAL/);
+      assert.match(
+        sql,
+        /timeNs >= \{startNs:UInt64\} AND timeNs < \{endNs:UInt64\}/,
+      );
+      assert.equal(p.day, '2026-12-03');
+      assert.equal(p.startNs, String(BigInt(minute) * 1000000000n));
+      assert.equal(p.endNs, String(BigInt(end) * 1000000000n));
+      tickReads++;
+      return [
+        { symbol: first.symbol, oi: 100000, mid: first.price },
+        { symbol: second.symbol, oi: second.oi, mid: null },
+        { symbol: third.symbol, oi: third.oi, mid: null },
+      ];
+    },
+  } as unknown as Parameters<typeof readGex>[0];
+  const result = await readGex(
+    source,
+    symbol,
+    end,
+    'near',
+    new AbortController().signal,
+  );
+  assert.ok('snapshot' in result);
+  assert.equal(tickReads, 1);
+  assert.equal(result.snapshot.asOf, end);
+  assert.equal(result.snapshot.covered, 3);
+  assert.equal(result.snapshot.contracts, chain.length);
+  const expected = calculateGex(
+    chain.map((o) => ({
+      ...o,
+      oi: o === first ? 0 : o === second || o === third ? o.oi : null,
+    })),
+    [expiry],
+    end,
+    6400,
+    6384,
+  );
+  assert.equal(result.snapshot.call, expected.call);
+  assert.equal(result.snapshot.put, expected.put);
+});
 test('GEX route rejects unsupported, unregistered and malformed requests before market reads', async () => {
   const routes = marketViewRoutes(
     () =>
