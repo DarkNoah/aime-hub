@@ -14,6 +14,7 @@ import type { StateStore } from '../state-store.js';
 import type { MarketStore } from '../clickhouse.js';
 import { supports, symbolSchema } from '../symbols.js';
 import { paperMarks } from './marks.js';
+import { ReadCache } from '../read-cache.js';
 import { paperInstruments } from './instruments.js';
 
 const groups = 'plugin_vibe_quant_paper_groups';
@@ -46,6 +47,8 @@ export function paperTradingRoutes(
   },
 ) {
   const api = new Hono<PluginHttpEnv>();
+  type InstrumentPage = Awaited<ReturnType<typeof paperInstruments>>;
+  const pages = new WeakMap<object, ReadCache<InstrumentPage>>();
   api.onError((error, c) => {
     if (error instanceof TradeError)
       return c.json({ code: error.message }, error.status);
@@ -69,8 +72,13 @@ export function paperTradingRoutes(
     if (!parsed.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const { config, store } = get();
     const { product, q, cursor } = parsed.data;
+    let cache = pages.get(store);
+    if (!cache) pages.set(store, (cache = new ReadCache(30_000, 128)));
     return c.json(
-      await paperInstruments(store, config.engine, product ?? '', q, cursor),
+      await cache.read(
+        JSON.stringify([config.engine, product, q, cursor]),
+        () => paperInstruments(store, config.engine, product ?? '', q, cursor),
+      ),
     );
   });
   api.get('/groups', async (c) => {

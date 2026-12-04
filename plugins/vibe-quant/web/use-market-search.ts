@@ -11,6 +11,7 @@ export function useMarketSearch<T extends { symbol: string }>(
   pluginId: string,
   path: string | null,
   refreshMs = 0,
+  debounceMs = 220,
 ) {
   const [page, setPage] = useState<Page<T>>({ items: [], nextCursor: null });
   const [loading, setLoading] = useState(false);
@@ -46,12 +47,12 @@ export function useMarketSearch<T extends { symbol: string }>(
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
-    }, 220);
+    }, debounceMs);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [pluginId, path, attempt]);
+  }, [pluginId, path, attempt, debounceMs]);
 
   // Refresh one loaded contract page per interval. Appended pages and their
   // scroll position survive progress updates, including a delayed API reply.

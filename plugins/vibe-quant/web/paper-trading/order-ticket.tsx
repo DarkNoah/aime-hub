@@ -79,7 +79,7 @@ export function OrderTicket({
     ticket.current?.scrollIntoView({ block: 'nearest' });
   }, [target]);
   const activeSymbol = engine ? symbol : '';
-  const view = useMarketView(pluginId, activeSymbol, 0, engine);
+  const view = useMarketView(pluginId, activeSymbol, 0, engine, 'paper');
   const item = view?.view?.instrument;
   const stock = item?.kind === 'stock';
   const step = stock ? 100 : 1;

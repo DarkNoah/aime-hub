@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { Hono } from 'hono';
@@ -17,10 +18,22 @@ import {
 import { watchlistRoutes } from '../server/watchlist-routes.js';
 import { paperInstruments } from '../server/paper-trading/instruments.js';
 
+const previewPython = resolve(
+  process.env.QUANT_PYTHON ??
+    resolve(
+      import.meta.dirname,
+      '../../../workspaces/plugins/vibe-quant/.venv/bin/python',
+    ),
+);
+
 test('a saved selection uses the authenticated account, and rejects wildcards and non-Tq engines', async () => {
   const config = { engine: 'tqsdk', clickhouseReadOnly: true } as const;
   let engine: 'tqsdk' | 'tdx' = 'tqsdk';
   const products = {
+    async preferredMode() {
+      return 'off' as const;
+    },
+    async saveMode() {},
     async overview() {
       return { options: [], matched: 0, ready: 0, selectedContracts: 0 };
     },
@@ -81,6 +94,119 @@ test('a saved selection uses the authenticated account, and rejects wildcards an
 });
 
 test(
+  'previews thin, unquoted and recently quoted contracts through the local market store',
+  {
+    skip: !existsSync(previewPython),
+  },
+  async () => {
+    const source = 'CFFEX.IM2701';
+    const index = 'SSE.000852';
+    const call = 'CFFEX.MO2701-C-5000';
+    const put = 'CFFEX.MO2701-P-5100';
+    const time = Date.parse('2026-11-20T10:00:00+08:00') / 1000;
+    const bar = (symbol: string, close: number, stamp = time, volume = 20) => ({
+      symbol,
+      close,
+      duration: 60,
+      time: stamp,
+      open: close,
+      high: close,
+      low: close,
+      volume,
+    });
+    const catalog: Instrument[] = [call, put].map((symbol) => ({
+      symbol,
+      name: symbol,
+      kind: 'option',
+      exchange: 'CFFEX',
+      product: 'MO',
+      priceTick: 0.2,
+      underlying: index,
+      expired: false,
+    }));
+    let optionBars = [bar(call, 75, time, 1), bar(put, 75, time - 60)];
+    let earlierTrades = true;
+    let spotBars = [bar(index, 5050, time - 60), bar(index, 5050)];
+    let futureBars = [bar(source, 5200)];
+    const calculate = createPreviewCalculator(
+      resolve(import.meta.dirname, '..'),
+      async () => previewPython,
+    );
+    const read = () =>
+      readOptionPreview(
+        {
+          async syncedOptions(user, contract, onlyCheck) {
+            assert.deepEqual(
+              [user, contract, onlyCheck],
+              ['reader', source, false],
+            );
+            return catalog;
+          },
+        },
+        {
+          async bars(_engine, symbol) {
+            return symbol === source ? futureBars : spotBars;
+          },
+          async minuteSnapshot(_engine, symbols, minute, since) {
+            assert.deepEqual(symbols, [call, put]);
+            assert.equal(minute, time);
+            assert.equal(since, time - 240);
+            return optionBars;
+          },
+          localMinutes() {
+            return [];
+          },
+          table() {
+            return 'bars';
+          },
+          async rows<T>(_sql: string, params?: Record<string, string>) {
+            assert.equal(Number(params?.start), time - 240);
+            return (
+              earlierTrades
+                ? [call, put].map((symbol) => ({
+                    symbol,
+                    stamp: time - 600,
+                    lots: 5,
+                  }))
+                : []
+            ) as T[];
+          },
+        },
+        calculate,
+        'reader',
+        source,
+        'time_value_third',
+        new AbortController().signal,
+      );
+    assert.deepEqual(await read(), {
+      available: true,
+      asOf: time + 60,
+      call,
+      put,
+      fallback: {
+        call: { basis: 'low_volume', asOf: time + 60 },
+        put: { basis: 'recent', asOf: time },
+      },
+    });
+    optionBars = [];
+    assert.deepEqual((await read()).fallback?.put, {
+      basis: 'nearest_strike',
+      asOf: time + 60,
+    });
+    spotBars = [];
+    assert.deepEqual((await read()).fallback?.call, {
+      basis: 'futures_strike',
+      asOf: time + 60,
+    });
+    earlierTrades = false;
+    optionBars = [bar(call, 75, time, 0)];
+    assert.deepEqual((await read()).waitingForTrade, ['call', 'put']);
+    futureBars = [];
+    assert.deepEqual(await read(), { available: true, waitingFor: index });
+  },
+);
+
+test(
   'real ClickHouse: browse the full chain and open saved bars at the live limit and after expiry',
   { skip: process.env.QUANT_INTEGRATION !== '1' },
   async (t) => {
@@ -118,11 +244,7 @@ test(
     );
     const calculate = createPreviewCalculator(
       resolve(import.meta.dirname, '..'),
-      async () =>
-        resolve(
-          process.env.QUANT_PYTHON ??
-            'workspaces/plugins/vibe-quant/.venv/bin/python',
-        ),
+      async () => previewPython,
     );
     app.route(
       '/product-sync',
@@ -407,7 +529,21 @@ test(
           put,
         });
         await store.write('tqsdk', [], [bar(source, 5200, minute + 60)]);
-        assert.equal((await read(source)).waitingFor, 'SSE.000852');
+        assert.deepEqual(await read(source), {
+          available: true,
+          asOf: minute + 120,
+          call: null,
+          put,
+          fallback: { put: { basis: 'recent', asOf: minute + 60 } },
+        });
+        await store.write('tqsdk', [], [bar(source, 5200, minute + 600)]);
+        assert.deepEqual(await read(source), {
+          available: true,
+          asOf: minute + 660,
+          call: null,
+          put,
+          fallback: { put: { basis: 'futures_strike', asOf: minute + 660 } },
+        });
         const commodity = {
           ...live,
           symbol: 'SHFE.au2612C700',

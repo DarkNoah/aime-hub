@@ -13,7 +13,7 @@ export function PositionSubscription({
   symbol: string;
   engine: Engine;
 }) {
-  useMarketView(pluginId, symbol, 0, engine);
+  useMarketView(pluginId, symbol, 0, engine, 'paper');
   return null;
 }
 

@@ -1,5 +1,5 @@
 """Select a single long option from contemporaneous, completed minute bars."""
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import date, timedelta
 from itertools import groupby
 from math import ceil, floor
@@ -12,6 +12,7 @@ from .risk import RiskLevels, accept, publish
 
 INDEX_OPTIONS = {'IM': 'MO', 'IF': 'IO', 'IH': 'HO'}
 CASH_INDEX = {'MO': 'SSE.000852', 'IO': 'SSE.000300', 'HO': 'SSE.000016'}
+INDEX_OPTION_CODE = re.compile(r'CFFEX\.(?:MO|IO|HO)(\d{2})(\d{2})-([CP])-(\d+(?:\.\d+)?)')
 
 
 def index_reference(item):
@@ -25,13 +26,22 @@ def index_chain(actual):
     return f'CFFEX.{INDEX_OPTIONS[match[1]]}{match[2]}-' if match else None
 
 
-def catalog_option(meta, source, fees, calendar):
+@dataclass(frozen=True)
+class OptionTerms:
+    symbol: str
+    option_right: str
+    strike: float
+    option_underlying: str
+    expiry_day: str | None
+    tradable: bool = True
+
+
+def option_terms(meta, source, calendar):
     symbol = meta['symbol']
-    match = re.fullmatch(r'CFFEX\.(?:MO|IO|HO)(\d{2})(\d{2})-([CP])-(\d+(?:\.\d+)?)', symbol)
+    match = INDEX_OPTION_CODE.fullmatch(symbol)
     right = meta.get('optionRight') or (match[3] if match else None)
     strike = meta.get('strike') or (float(match[4]) if match else None)
-    multiple = meta.get('volumeMultiple') or (100 if match else None)
-    if right not in ('C', 'P') or not strike or not multiple:
+    if right not in ('C', 'P') or not strike or strike <= 0:
         return None
     expiry = meta.get('expiryDay')
     if match and not expiry:
@@ -42,12 +52,21 @@ def catalog_option(meta, source, fees, calendar):
         while calendar.days.get(day) is False:
             day += timedelta(days=1)
         expiry = day.isoformat()
-    return Instrument(symbol, 'option', meta['priceTick'], multiplier=multiple, fees=fees,
-                      option_underlying=CASH_INDEX[symbol[6:8]] if match else meta.get('underlying') or source, option_right=right,
-                      strike=strike, expiry_day=expiry)
+    underlying = CASH_INDEX[symbol[6:8]] if match else meta.get('underlying') or source
+    return OptionTerms(symbol, right, strike, underlying, expiry)
 
 
-def choose_option(instruments, right, reference, minute, participation_rate, mode):
+def catalog_option(meta, source, fees, calendar):
+    terms = option_terms(meta, source, calendar)
+    if not terms:
+        return None
+    multiple = meta.get('volumeMultiple') or (100 if INDEX_OPTION_CODE.fullmatch(terms.symbol) else None)
+    if not multiple:
+        return None
+    return Instrument(kind='option', price_tick=meta['priceTick'], multiplier=multiple, fees=fees, **asdict(terms))
+
+
+def choose_option(instruments, right, reference, minute, participation_rate, mode, *, indicative=False):
     """Rank one side of a chain using only bars from the reference's completed minute."""
     candidates = []
     spots = {reference.symbol: reference}
@@ -56,7 +75,10 @@ def choose_option(instruments, right, reference, minute, participation_rate, mod
         if not item.tradable or item.option_right != right or (item.expiry_day and item.expiry_day < reference.trading_day):
             continue
         bar = minute(symbol)
-        if not bar or bar.close <= 0 or bar.day_volume is None or floor(bar.volume * participation_rate) < 1:
+        if not bar or bar.close <= 0 or bar.volume <= 0 or bar.day_volume is None:
+            continue
+        low_volume = floor(bar.volume * participation_rate) < 1
+        if low_volume and not indicative:
             continue
         underlying = item.option_underlying
         if underlying not in spots:
@@ -65,18 +87,22 @@ def choose_option(instruments, right, reference, minute, participation_rate, mod
         if not spot or spot.close <= 0:
             continue
         intrinsic = max(0., (spot.close - item.strike) * (1 if right == 'C' else -1))
-        if intrinsic > bar.close:
+        below_intrinsic = intrinsic > bar.close
+        if below_intrinsic and not indicative:
             continue
         share = (bar.close - intrinsic) / bar.close
         expiry_week = bool(item.expiry_day and
                            date.fromisoformat(item.expiry_day).isocalendar()[:2] ==
                            date.fromisoformat(bar.trading_day).isocalendar()[:2])
         # Round only floating-point noise when comparing economically identical shares.
-        rank = (round(abs(share - 1 / 3), 12), abs(bar.day_volume - 1000))
+        rank = (below_intrinsic, low_volume and not below_intrinsic,
+                round(abs(share - 1 / 3), 12), abs(bar.day_volume - 1000))
         decision = dict(symbol=symbol, mode=mode, reference_symbol=underlying,
                         reference_price=spot.close, intrinsic_value=intrinsic, time_value_ratio=share,
                         premium=bar.close, volume=bar.volume, day_volume=bar.day_volume,
                         expiry_day=item.expiry_day, expiry_week=expiry_week)
+        if indicative and (below_intrinsic or low_volume):
+            decision['basis'] = 'below_intrinsic' if below_intrinsic else 'low_volume'
         candidates.append((rank, decision))
     if not candidates:
         return None, '无同分钟有效标的价、权利金、当日累计量且可成交一手的期权'

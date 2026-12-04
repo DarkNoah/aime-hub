@@ -24,6 +24,14 @@ import {
 /** Only identifiers validated by parseConfig are interpolated; values use CH parameters. */
 export class MarketStore extends ClickHouseClient {
   private readonly live = new LiveMarket();
+  observeQuotes(engine: Engine, quotes: Quote[]) {
+    if (engine === 'tqsdk') this.live.update(engine, quotes, [], []);
+  }
+
+  clearLive() {
+    this.live.retainSymbols(this.config.engine, []);
+  }
+
   constructor(config: QuantConfig) {
     super(config);
   }
@@ -169,17 +177,23 @@ export class MarketStore extends ClickHouseClient {
     return validateTickVolumes(this, engine, symbol, tradingDay);
   }
   async quotes(engine: Engine, symbols: string[]): Promise<Quote[]> {
-    if (!symbols.length) return [];
+    const now = Date.now() / 1000;
+    const hits = this.live
+      .quotes(engine, symbols, [])
+      .filter((q) => q.time <= now && q.time >= now - 2);
+    const hot = new Set(hits.map((q) => q.symbol));
+    const missing = [...new Set(symbols)].filter((s) => !hot.has(s));
+    if (!missing.length) return hits;
     const text = await this.request(
       `SELECT symbol, time, last, preClose, open, high, low, volume, amount, openInterest, bid, ask, underlying
       FROM ${this.table('quotes')} FINAL WHERE engine = {engine:String} AND symbol IN (SELECT arrayJoin(JSONExtract({symbols:String}, 'Array(String)')))
-      ORDER BY time DESC LIMIT 1 BY symbol FORMAT JSON`,
-      { engine, symbols: JSON.stringify(symbols) },
+      AND (symbol,time) IN (SELECT symbol, max(time) FROM ${this.table('quotes')} WHERE engine = {engine:String}
+        AND symbol IN (SELECT arrayJoin(JSONExtract({symbols:String}, 'Array(String)'))) GROUP BY symbol)
+      FORMAT JSON`,
+      { engine, symbols: JSON.stringify(missing) },
     );
     const saved: Quote[] = JSON.parse(text).data;
-    return this.config.clickhouseReadOnly
-      ? this.live.quotes(engine, symbols, saved)
-      : saved;
+    return this.live.quotes(engine, symbols, [...hits, ...saved]);
   }
   async orderBooks(engine: Engine, symbols: string[]): Promise<OrderBook[]> {
     if (!symbols.length) return [];
@@ -208,6 +222,45 @@ export class MarketStore extends ClickHouseClient {
       ? this.live.orderBooks(engine, symbols, saved)
       : saved;
   }
+  localMinutes(
+    engine: Engine,
+    symbols: string[],
+    since: number,
+    before: number,
+  ) {
+    if (!this.config.clickhouseReadOnly) return [];
+    return symbols.flatMap((symbol) =>
+      this.live.bars(engine, symbol, 60, before, [], 1000, since - 1),
+    );
+  }
+
+  async minuteSnapshot(
+    engine: Engine,
+    symbols: string[],
+    minute: number,
+    since = minute,
+  ): Promise<Bar[]> {
+    const saved = await this.rows<Bar>(
+      `SELECT symbol, duration, toFloat64(time) AS time, open, high, low, close, volume
+       FROM ${this.table('bars')} FINAL WHERE engine={engine:String} AND duration=60
+       AND time BETWEEN {since:UInt64} AND {minute:UInt64}
+       AND symbol IN (SELECT arrayJoin(JSONExtract({symbols:String}, 'Array(String)'))) ORDER BY symbol, time`,
+      {
+        engine,
+        since: String(since),
+        minute: String(minute),
+        symbols: JSON.stringify(symbols),
+      },
+    );
+    if (!this.config.clickhouseReadOnly) return saved;
+    const byMinute = new Map(
+      saved.map((row) => [`${row.symbol}:${row.time}`, row]),
+    );
+    for (const live of this.localMinutes(engine, symbols, since, minute + 1))
+      byMinute.set(`${live.symbol}:${live.time}`, live);
+    return [...byMinute.values()];
+  }
+
   async bars(
     engine: Engine,
     symbol: string,

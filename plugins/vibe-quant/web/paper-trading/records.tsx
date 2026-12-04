@@ -28,7 +28,7 @@ const direction = (f: PaperFill) =>
       ? '卖出'
       : '买入'
     : (f.entryId ? '平' : '开') + (f.side === 'long' ? '多' : '空');
-function amount(v: number | null) {
+function signedValue(v: number | null, format = number) {
   return (
     <span
       className={
@@ -40,7 +40,7 @@ function amount(v: number | null) {
       }
     >
       {v != null && v > 0 ? '+' : ''}
-      {number(v)}
+      {format(v)}
     </span>
   );
 }
@@ -73,7 +73,9 @@ export function PaperRecords({
         ? mark
         : undefined;
     const pnl = current ? paperPnl(entry, remaining, current.price) : null;
-    return { position, entry, mark: current, pnl };
+    const cost = entry.entryPrice * remaining * entry.multiplier;
+    const returnRate = pnl !== null && cost > 0 ? pnl / cost : null;
+    return { position, entry, mark: current, pnl, returnRate };
   });
   const floating = valued.every((row) => row.pnl !== null)
     ? valued.reduce((sum, row) => sum + row.pnl!, 0)
@@ -86,13 +88,13 @@ export function PaperRecords({
         <div>
           <dt className="text-muted-foreground">已实现盈亏（元）</dt>
           <dd className="mt-1 text-base font-semibold tabular-nums">
-            {amount(realized)}
+            {signedValue(realized)}
           </dd>
         </div>
         <div>
           <dt className="text-muted-foreground">浮动盈亏（元）</dt>
           <dd className="mt-1 text-base font-semibold tabular-nums">
-            {amount(floating)}
+            {signedValue(floating)}
           </dd>
         </div>
         <div>
@@ -119,7 +121,7 @@ export function PaperRecords({
                 本组暂无持仓
               </p>
             )}
-            {valued.map(({ position, entry, mark, pnl }) => (
+            {valued.map(({ position, entry, mark, pnl, returnRate }) => (
               <div
                 key={entry.id}
                 className="flex flex-wrap items-center justify-between gap-2 border-b py-3 text-xs"
@@ -134,15 +136,7 @@ export function PaperRecords({
                   </div>
                   <p>
                     开仓 {priceText(entry.price)} · 最新{' '}
-                    {priceText(mark?.price)} · 浮盈 {amount(pnl)} 元 ·{' '}
-                    {percent(
-                      pnl === null
-                        ? null
-                        : pnl /
-                            (entry.price *
-                              position.remaining *
-                              entry.multiplier),
-                    )}
+                    {priceText(mark?.price)} · 浮盈 {signedValue(pnl)} 元
                   </p>
                   <p className="text-muted-foreground">
                     开仓于 {dateTime(entry.time)}
@@ -151,6 +145,12 @@ export function PaperRecords({
                       : ' · 暂无该数据源报价'}
                   </p>
                 </div>
+                <dl className="ml-auto text-right">
+                  <dt className="text-muted-foreground">实时收益率</dt>
+                  <dd className="text-sm font-semibold tabular-nums">
+                    {signedValue(returnRate, percent)}
+                  </dd>
+                </dl>
                 <Button
                   size="sm"
                   variant="outline"
@@ -197,7 +197,8 @@ export function PaperRecords({
                   </div>
                   {f.entryId && (
                     <p>
-                      已实现 {amount(paperPnl(f, f.quantity, f.price))} 元 ·{' '}
+                      已实现 {signedValue(paperPnl(f, f.quantity, f.price))} 元
+                      ·{' '}
                       {percent(
                         (f.price / f.entryPrice - 1) *
                           (f.side === 'long' ? 1 : -1),

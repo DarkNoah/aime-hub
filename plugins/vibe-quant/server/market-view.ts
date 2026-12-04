@@ -4,6 +4,7 @@ import type { PluginHttpEnv } from '@app/plugin-sdk/server';
 import type { SyncStatus } from '../shared.js';
 import type { QuantConfig } from './config.js';
 import type { StateStore } from './state-store.js';
+import type { ProductSyncStore } from './product-sync/store.js';
 import type { MarketStore } from './clickhouse.js';
 import type { StrategySubscriptions } from './sdk/subscriptions.js';
 import type { MonitorStore } from './signals/store.js';
@@ -22,6 +23,7 @@ export function marketViewRoutes(
     state: StateStore;
     store: MarketStore;
     subscriptions: StrategySubscriptions;
+    products?: Pick<ProductSyncStore, 'liveTargets'>;
     monitors: MonitorStore;
     trades: TradeReader;
     status: () => SyncStatus;
@@ -31,18 +33,24 @@ export function marketViewRoutes(
   api.post('/market-view/:id', async (c) => {
     const id = z.uuid().safeParse(c.req.param('id'));
     const input = z
-      .strictObject({ symbol: symbolSchema })
+      .strictObject({
+        symbol: symbolSchema,
+        purpose: z.literal('paper').optional(),
+      })
       .safeParse(await c.req.json().catch(() => null));
     if (!id.success || !input.success)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    const { config, state, store, subscriptions } = get();
+    const { config, state, store, subscriptions, products } = get();
     const { symbol } = input.data;
     const instrument = await state.viewInstrument(config.engine, symbol);
     if (!instrument) return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
     const live = supports(config.engine, instrument);
+    const paper = input.data.purpose === 'paper' && config.engine === 'tqsdk';
+    if (live && paper && (await products?.liveTargets())?.has(symbol))
+      return c.json({ instrument, mode: 'live' });
     if (
       live &&
-      (await subscriptions.retainView(c.get('userId'), id.data, symbol))
+      (await subscriptions.retainView(c.get('userId'), id.data, symbol, paper))
     )
       return c.json({ instrument, mode: 'live' });
     const availableDurations = await store.storedDurations(
@@ -64,6 +72,7 @@ export function marketViewRoutes(
       c.get('userId'),
       id.data,
       symbol.data,
+      c.req.query('purpose') === 'paper' && get().config.engine === 'tqsdk',
     );
     return c.json({ closed: true });
   });
@@ -73,9 +82,10 @@ export function marketViewRoutes(
     if (!selected.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const list = await state.watchlist(c.get('userId'), config.engine);
     const local = currentStatus();
-    const status: SyncStatus = config.clickhouseReadOnly
-      ? local
-      : ((await state.writerStatus(config.engine)) ?? local);
+    const status: SyncStatus =
+      config.clickhouseReadOnly && local.state !== 'standby'
+        ? local
+        : ((await state.writerStatus(config.engine)) ?? local);
     if (
       status.updatedAt &&
       Date.now() - new Date(status.updatedAt).getTime() >

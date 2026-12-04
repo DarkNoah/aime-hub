@@ -587,6 +587,7 @@ export function MarketPage({
                       key={`${pluginId}:${selected}`}
                       pluginId={pluginId}
                       source={optionSource}
+                      preferenceSymbol={selected}
                       revision={syncCoverage}
                       onSelectContract={openPaperTrading}
                       label={chartTarget ? undefined : item.name || selected}

@@ -39,6 +39,8 @@ export class StateStore extends ClickHouseClient {
     if (major < 24 || (major === 24 && minor < 8))
       throw new Error('Vibe Quant 需要 ClickHouse 24.8 或更新版本');
     const tables = {
+      quant_catalog_refresh:
+        'engine LowCardinality(String), day String, version UInt64',
       quant_instruments:
         'engine LowCardinality(String), symbol String, metadata String, version UInt64',
       quant_watchlist:
@@ -52,6 +54,7 @@ export class StateStore extends ClickHouseClient {
         'userId String, sessionId String, engine LowCardinality(String), symbol String, expiresAt Float64, version UInt64',
     };
     const keys = {
+      quant_catalog_refresh: 'engine',
       quant_instruments: '(engine, symbol)',
       quant_watchlist: '(userId, symbol)',
       quant_status: '(engine, instanceId)',
@@ -286,19 +289,27 @@ export class StateStore extends ClickHouseClient {
       : 'limit';
   }
 
-  async subscriptions(engine: Engine): Promise<string[]> {
-    const rows = await this.rows<{ symbol: string }>(
-      `SELECT DISTINCT symbol FROM (
-       SELECT symbol FROM ${this.watches()} FINAL
-       WHERE enabled AND NOT deleted AND symbol IN
-         (SELECT symbol FROM ${this.catalog()} FINAL
-          WHERE engine = {engine:String} AND NOT JSONExtractBool(metadata, 'expired'))
-       UNION ALL SELECT symbol FROM ${this.table('quant_strategy_subscriptions')} FINAL
+  async subscriptionPlan(engine: Engine) {
+    const rows = await this.rows<{ symbol: string; full: number }>(
+      `SELECT symbol, max(fullData) AS full FROM (
+       SELECT symbol, 1 AS fullData FROM ${this.watches()} FINAL
+       WHERE enabled AND NOT deleted AND symbol IN (SELECT symbol FROM ${this.catalog()} FINAL
+         WHERE engine = {engine:String} AND NOT JSONExtractBool(metadata, 'expired'))
+       UNION ALL SELECT symbol, NOT startsWith(sessionId, 'paper:') AS fullData
+         FROM ${this.table('quant_strategy_subscriptions')} FINAL
          WHERE engine = {engine:String} AND expiresAt > ${timeSql})
-       ORDER BY symbol`,
+       GROUP BY symbol ORDER BY symbol`,
       { engine },
     );
-    return rows.map((row) => row.symbol);
+    return {
+      symbols: rows.filter((row) => row.full).map((row) => row.symbol),
+      paper: rows.filter((row) => !row.full).map((row) => row.symbol),
+    };
+  }
+
+  async subscriptions(engine: Engine): Promise<string[]> {
+    const { symbols, paper } = await this.subscriptionPlan(engine);
+    return [...symbols, ...paper].sort();
   }
 
   async saveCatalog(engine: Engine, instruments: Instrument[]) {
@@ -321,7 +332,15 @@ export class StateStore extends ClickHouseClient {
     this.archived.delete(engine);
   }
 
-  async completeCatalog(engine: Engine, symbols: string[]) {
+  async catalogDay(engine: Engine) {
+    const [row] = await this.rows<{ day: string }>(
+      `SELECT day FROM ${this.table('quant_catalog_refresh')} FINAL WHERE engine = {engine:String}`,
+      { engine },
+    );
+    return row?.day;
+  }
+
+  async completeCatalog(engine: Engine, symbols: string[], day?: string) {
     await this.execute(
       `INSERT INTO ${this.catalog()}
        SELECT engine, symbol, JSONMergePatch(metadata, '{"expired":true}'), ${versionSql}
@@ -333,6 +352,11 @@ export class StateStore extends ClickHouseClient {
       symbols.map((symbol) => JSON.stringify({ symbol })).join('\n'),
       'catalog',
     );
+    if (day)
+      await this.execute(
+        `INSERT INTO ${this.table('quant_catalog_refresh')} SELECT {engine:String}, {day:String}, ${versionSql}`,
+        { engine, day },
+      );
     this.archived.delete(engine);
   }
 
@@ -350,6 +374,15 @@ export class StateStore extends ClickHouseClient {
        SELECT {instanceId:String}, {engine:String}, {payload:String}, ${timeSql}, ${versionSql}`,
       { instanceId, engine: status.engine, payload: JSON.stringify(status) },
     );
+  }
+
+  async hasWriter(engine: Engine) {
+    const rows = await this.rows(
+      `SELECT 1 FROM ${this.table('quant_leases')} FINAL WHERE engine = {engine:String}
+       AND expiresAt > ${timeSql} LIMIT 1`,
+      { engine },
+    );
+    return rows.length > 0;
   }
 
   async writerStatus(engine: Engine): Promise<SyncStatus | undefined> {

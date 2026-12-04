@@ -35,7 +35,12 @@ export function PaperInstrumentPicker({
   if (product) params.set('product', product);
   const path =
     open && (product || term) ? '/paper-trading/instruments?' + params : null;
-  const results = useMarketSearch<Instrument>(pluginId, path);
+  const results = useMarketSearch<Instrument>(
+    pluginId,
+    path,
+    0,
+    term ? 220 : 0,
+  );
   function changeOpen(next: boolean) {
     setOpen(next);
     if (!next) setQuery('');

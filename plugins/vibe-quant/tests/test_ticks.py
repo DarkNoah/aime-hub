@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sys
 import unittest
@@ -160,6 +161,7 @@ class TickTest(unittest.TestCase):
                 self.closed = True
         for readonly in (False, True):
             api, events = ProviderApi(), []
+            api.create_task = lambda coro: (asyncio.run(coro) or SimpleNamespace(done=lambda: True))
             with patch.dict(sys.modules, {'tqsdk': SimpleNamespace(TqApi=lambda **kw: api, TqAuth=lambda *args: None)}), \
                  patch.object(tq_provider, 'load_catalog'), patch.object(tq_provider, 'DURATIONS', ()), \
                  patch.object(tq_provider, 'in_session', return_value=False), \

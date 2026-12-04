@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
 import type { QuantConfig } from '../config.js';
 import type { ProductSyncStore } from './store.js';
+import { symbolSchema } from '../symbols.js';
 import { optionMode, type OptionPreview } from '../../option-selection.js';
 
 // Exchange-qualified product keys and individual contracts both come from the catalog.
@@ -14,7 +15,10 @@ const keySchema = z
 export function productSyncRoutes(
   get: () => {
     config: Pick<QuantConfig, 'engine' | 'clickhouseReadOnly'>;
-    products: Pick<ProductSyncStore, 'overview' | 'contracts' | 'setSelected'>;
+    products: Pick<
+      ProductSyncStore,
+      'overview' | 'contracts' | 'setSelected' | 'preferredMode' | 'saveMode'
+    >;
   },
   preview: (
     userId: string,
@@ -34,19 +38,40 @@ export function productSyncRoutes(
     const overview = await products.overview(config.engine, c.get('userId'));
     return c.json({ ...overview, writable: !config.clickhouseReadOnly });
   });
+  api.put('/option-preference', async (c) => {
+    const input = z
+      .strictObject({ symbol: symbolSchema, mode: z.enum(['off', optionMode]) })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    await get().products.saveMode(
+      c.get('userId'),
+      input.data.symbol,
+      input.data.mode,
+    );
+    return c.json({ mode: input.data.mode });
+  });
   api.get('/option-preview', async (c) => {
     const query = z
-      .object({ symbol: keySchema, mode: z.literal(optionMode).optional() })
+      .object({
+        symbol: keySchema,
+        mode: z.literal(optionMode).optional(),
+        preference: symbolSchema.optional(),
+      })
       .safeParse(c.req.query());
     if (!query.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    return c.json(
-      await preview(
-        c.get('userId'),
-        query.data.symbol,
-        query.data.mode,
-        c.req.raw.signal,
-      ),
+    const { products } = get();
+    const owner = c.get('userId');
+    const { symbol, preference } = query.data;
+    const mode = preference
+      ? await products.preferredMode(owner, preference)
+      : query.data.mode;
+    const result = await preview(
+      owner,
+      symbol,
+      mode === optionMode ? mode : undefined,
+      c.req.raw.signal,
     );
+    return c.json(preference ? { ...result, mode } : result);
   });
   api.get('/contracts', async (c) => {
     const query = z

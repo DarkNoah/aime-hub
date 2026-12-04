@@ -20,8 +20,13 @@ export class StrategySubscriptions extends ClickHouseClient {
     return this.retainSymbols(userId, sessionId, symbols);
   }
 
-  retainView(userId: string, id: string, symbol: string) {
-    return this.retainSymbols(userId, `view:${id}`, [symbol], symbol);
+  retainView(userId: string, id: string, symbol: string, paper = false) {
+    return this.retainSymbols(
+      userId,
+      `${paper ? 'paper' : 'view'}:${id}`,
+      [symbol],
+      symbol,
+    );
   }
 
   private async retainSymbols(
@@ -65,13 +70,18 @@ export class StrategySubscriptions extends ClickHouseClient {
     return result.writtenRows === symbols.length;
   }
 
-  async releaseView(userId: string, id: string, symbol: string) {
+  async releaseView(userId: string, id: string, symbol: string, paper = false) {
     // Closing can reach the database ahead of a pending open or heartbeat.
     // A closed view ID is never reused. The tombstone also fences late retains.
     await this.execute(
       `INSERT INTO ${this.table('quant_strategy_subscriptions')}
        SELECT {userId:String}, {sessionId:String}, {engine:String}, {symbol:String}, 0, ${versionSql}`,
-      { userId, sessionId: `view:${id}`, engine: this.config.engine, symbol },
+      {
+        userId,
+        sessionId: `${paper ? 'paper' : 'view'}:${id}`,
+        engine: this.config.engine,
+        symbol,
+      },
       undefined,
       'watchlist',
     );

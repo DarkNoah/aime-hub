@@ -66,6 +66,7 @@ test(
         state,
         store,
         subscriptions,
+        products: { liveTargets: async () => new Map([[other.symbol, 0]]) },
         monitors: new MonitorStore(config, 'fixture'),
         trades: new TradeService(config),
         status: () => status,
@@ -146,6 +147,17 @@ test(
     const limitId = randomUUID();
     const limited = await (await show(limitId, other.symbol)).json();
     assert.equal(limited.mode, 'limit');
+    const paperId = randomUUID();
+    const paper = await app.request('/market-view/' + paperId, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ symbol: other.symbol, purpose: 'paper' }),
+    });
+    assert.equal((await paper.json()).mode, 'live');
+    assert.deepEqual(await state.subscriptionPlan('tqsdk'), {
+      symbols: [live.symbol],
+      paper: [],
+    });
     assert.deepEqual(limited.availableDurations, [86400]);
     const history = await (await show(randomUUID(), previous)).json();
     assert.equal(history.mode, 'history');

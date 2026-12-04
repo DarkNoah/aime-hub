@@ -25,7 +25,7 @@ export class ClickHouseClient {
   async execute(
     query: string,
     params: Record<string, string> = {},
-    body?: string,
+    body?: string | FormData,
     resource?: string,
   ) {
     const url = new URL(this.config.clickhouseUrl);
@@ -88,7 +88,7 @@ export class ClickHouseClient {
   async request(
     query: string,
     params: Record<string, string> = {},
-    body?: string,
+    body?: string | FormData,
   ) {
     return (await this.execute(query, params, body)).text;
   }
@@ -96,7 +96,10 @@ export class ClickHouseClient {
   async rows<T>(
     query: string,
     params: Record<string, string> = {},
+    external?: FormData,
   ): Promise<T[]> {
-    return JSON.parse(await this.request(`${query} FORMAT JSON`, params)).data;
+    return JSON.parse(
+      await this.request(`${query} FORMAT JSON`, params, external),
+    ).data;
   }
 }

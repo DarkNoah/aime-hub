@@ -18,17 +18,25 @@ import { StateStore } from './state-store.js';
 import { ensurePython } from './python.js';
 import type { MarketBatch } from './sdk/feed.js';
 import type { ProductSyncStore } from './product-sync/store.js';
-import { ProductArchiveWorker } from './product-sync/worker.js';
+import type { ProductSyncResult } from '../product-sync-types.js';
+
+type SubscriptionPlan = {
+  symbols: string[];
+  paper: string[];
+  products: Record<string, number>;
+  references: string[];
+};
 
 type Event =
   | { type: 'catalog'; instruments: Instrument[] }
-  | { type: 'catalog_complete'; symbols: string[] }
+  | { type: 'catalog_complete'; symbols: string[]; day: string }
   | {
       type: 'data';
       quotes: Quote[];
       bars: Bar[];
       orderBooks?: OrderBook[];
       ticks?: Tick[];
+      progress?: ProductSyncResult[];
     }
   | {
       type: 'status';
@@ -48,7 +56,8 @@ export class SyncWorker {
   private restartAfter = 0;
   private lastOutputAt = 0;
   private pythonPath?: string;
-  private readonly archive?: ProductArchiveWorker;
+  private catalogDay = '';
+  private childDay = '';
   private status: SyncStatus;
   private tickChecks = new Map<
     string,
@@ -62,17 +71,8 @@ export class SyncWorker {
     private readonly preparePython = (signal: AbortSignal) =>
       ensurePython(context.runtime, signal),
     private readonly onMarketData?: (batch: MarketBatch) => void,
-    products?: ProductSyncStore,
+    private readonly products?: ProductSyncStore,
   ) {
-    if (products && config.engine === 'tqsdk' && !config.clickhouseReadOnly) {
-      this.archive = new ProductArchiveWorker(
-        config,
-        resolve(context.runtime.paths.pluginRoot, 'worker/product_archive.py'),
-        store,
-        products,
-        this.instanceId,
-      );
-    }
     this.status = {
       engine: config.engine,
       state: 'starting',
@@ -100,7 +100,7 @@ export class SyncWorker {
   }
   async stop() {
     this.controller?.abort();
-    await Promise.all([this.stopChild(), this.archive?.stop()]);
+    await this.stopChild();
     await this.task;
     this.task = undefined;
   }
@@ -118,7 +118,7 @@ export class SyncWorker {
     await closed;
     clearTimeout(timer);
   }
-  private launch(symbols: string[]) {
+  private launch(plan: SubscriptionPlan, day: string) {
     const worker = resolve(
       this.context.runtime.paths.pluginRoot,
       'worker/main.py',
@@ -129,6 +129,7 @@ export class SyncWorker {
       env: { ...process.env, PYTHONUNBUFFERED: '1' },
     });
     this.child = child;
+    this.childDay = day;
     this.lastOutputAt = Date.now();
     const catalogSymbols = new Set<string>();
     this.status.state = 'starting';
@@ -136,7 +137,16 @@ export class SyncWorker {
     // Credentials are delivered over stdin, never command-line arguments or application logs.
     const config = { ...this.config, clickhousePassword: undefined };
     child.stdin.on('error', () => {});
-    child.stdin.end(JSON.stringify({ ...config, symbols }) + '\n');
+    const liveControl = this.config.engine === 'tqsdk';
+    child.stdin.write(
+      JSON.stringify({
+        ...config,
+        ...plan,
+        liveControl,
+        loadCatalog: day !== this.catalogDay,
+      }) + '\n',
+    );
+    if (!liveControl) child.stdin.end();
     child.stderr.resume(); // SDK logs may contain credentials; status events provide sanitized failures.
     const lines = createInterface({ input: child.stdout });
     lines.on('line', (line) => {
@@ -148,6 +158,7 @@ export class SyncWorker {
           this.pending.push({
             type: 'catalog_complete',
             symbols: [...catalogSymbols],
+            day,
           });
           return;
         }
@@ -161,7 +172,10 @@ export class SyncWorker {
           return;
         }
         if (event.type !== 'catalog' && event.type !== 'data') return;
-        if (event.type === 'data') this.onMarketData?.(event);
+        if (event.type === 'data') {
+          this.store.observeQuotes(this.config.engine, event.quotes);
+          this.onMarketData?.(event);
+        }
         if (event.type === 'catalog')
           for (const item of event.instruments) catalogSymbols.add(item.symbol);
         const count =
@@ -184,10 +198,14 @@ export class SyncWorker {
       this.status.state = 'error';
       this.status.message = '无法启动 Python，请检查可执行路径与依赖';
     });
-    child.on('close', () => {
+    child.on('close', (code) => {
       lines.close();
       if (this.child !== child) return;
       this.child = undefined;
+      if (this.config.engine === 'tqsdk' && code === 75) {
+        this.restartAfter = 0;
+        return;
+      }
       this.restartAfter = Date.now() + 30_000;
       this.status.state = 'error';
       if (
@@ -245,12 +263,30 @@ export class SyncWorker {
     const orderBooks: OrderBook[] = [];
     const bars = new Map<string, Bar>();
     const ticks = new Map<string, Tick>();
+    const progress = new Map<string, ProductSyncResult>();
     for (const event of batch) {
       if (event.type === 'catalog') {
         await this.state.saveCatalog(this.config.engine, event.instruments);
       } else if (event.type === 'catalog_complete') {
-        await this.state.completeCatalog(this.config.engine, event.symbols);
+        await this.state.completeCatalog(
+          this.config.engine,
+          event.symbols,
+          this.config.engine === 'tqsdk' ? event.day : undefined,
+        );
+        this.catalogDay = event.day;
       } else if (event.type === 'data') {
+        for (const row of event.progress ?? []) {
+          const prior = progress.get(row.symbol);
+          progress.set(
+            row.symbol,
+            prior?.firstBarAt && row.firstBarAt
+              ? {
+                  ...row,
+                  firstBarAt: Math.min(prior.firstBarAt, row.firstBarAt),
+                }
+              : row,
+          );
+        }
         quotes.push(...event.quotes);
         orderBooks.push(...(event.orderBooks ?? []));
         for (const bar of event.bars)
@@ -271,6 +307,16 @@ export class SyncWorker {
       [...ticks.values()],
     );
     if (!this.config.clickhouseReadOnly) {
+      // Advance only after every corresponding candle passed the writer lease fence.
+      if (progress.size) {
+        const results = [...progress.values()];
+        for (let i = 0; i < results.length; i += 200)
+          await this.products!.record(
+            this.config.engine,
+            this.instanceId,
+            results.slice(i, i + 200),
+          );
+      }
       for (const tick of ticks.values()) {
         const previous = this.tickChecks.get(tick.symbol);
         if (!previous || tick.tradingDay > previous.tradingDay)
@@ -341,30 +387,65 @@ export class SyncWorker {
       while (!signal.aborted) {
         try {
           await this.context.assertEnabled();
-          leader =
-            this.config.clickhouseReadOnly ||
-            (await this.state.acquireLease(
-              this.config.engine,
-              this.instanceId,
-            ));
+          leader = this.config.clickhouseReadOnly
+            ? this.config.engine !== 'tqsdk' ||
+              !(await this.state.hasWriter('tqsdk'))
+            : await this.state.acquireLease(
+                this.config.engine,
+                this.instanceId,
+              );
           if (leader) {
             if (!this.pythonPath) await this.prepare(signal);
             await this.flush();
             await this.checkTickVolumes();
-            const symbols = await this.state.subscriptions(this.config.engine);
-            if (symbols.length > this.config.maxSubscriptions)
+            const tq = this.config.engine === 'tqsdk';
+            const [{ symbols, paper }, targets, references] = await Promise.all(
+              [
+                this.state.subscriptionPlan(this.config.engine),
+                tq ? this.products?.liveTargets() : undefined,
+                tq ? this.products?.previewSymbols() : undefined,
+              ],
+            );
+            if (symbols.length + paper.length > this.config.maxSubscriptions)
               throw new Error('SUBSCRIPTION_LIMIT');
-            if (this.config.clickhouseReadOnly)
-              this.store.retainSymbols(this.config.engine, symbols);
+            const plan = {
+              symbols,
+              paper,
+              products: Object.fromEntries(targets ?? []),
+              references: references ?? [],
+            };
+            const autoSymbols = Object.keys(plan.products);
+
             const tradingDate = new Date().toLocaleDateString('sv-SE', {
               timeZone: 'Asia/Shanghai',
             });
-            const fingerprint = JSON.stringify([tradingDate, symbols]);
-            if (fingerprint !== this.fingerprint) {
+            const fingerprint = JSON.stringify([
+              symbols,
+              paper,
+              autoSymbols,
+              plan.references,
+            ]);
+            if (
+              this.config.clickhouseReadOnly ||
+              fingerprint !== this.fingerprint
+            )
+              this.store.retainSymbols(this.config.engine, [
+                ...symbols,
+                ...paper,
+                ...autoSymbols,
+                ...plan.references,
+              ]);
+            if (
+              this.child &&
+              (this.childDay !== tradingDate ||
+                (!tq && fingerprint !== this.fingerprint))
+            ) {
               await this.stopChild();
-              this.fingerprint = fingerprint;
               this.restartAfter = 0;
             }
+            if (tq && this.child && fingerprint !== this.fingerprint)
+              this.child.stdin.write(JSON.stringify(plan) + '\n');
+            this.fingerprint = fingerprint;
             if (
               this.child &&
               Date.now() - this.lastOutputAt > 180_000 &&
@@ -378,24 +459,31 @@ export class SyncWorker {
               !signal.aborted &&
               !this.child &&
               Date.now() >= this.restartAfter
-            )
-              this.launch(symbols);
-            this.status.subscriptions = symbols.length;
+            ) {
+              if (tq && this.catalogDay !== tradingDate)
+                this.catalogDay = (await this.state.catalogDay('tqsdk')) ?? '';
+              if (!signal.aborted) this.launch(plan, tradingDate);
+            }
+            this.status.subscriptions = new Set([
+              ...symbols,
+              ...paper,
+              ...autoSymbols,
+              ...plan.references,
+            ]).size;
             this.status.catalogCount = await this.state.catalogCount(
               this.config.engine,
             );
             await this.saveStatus();
-            if (!signal.aborted && this.pythonPath)
-              this.archive?.start(this.pythonPath);
           } else {
-            await Promise.all([this.stopChild(), this.archive?.stop()]);
+            await this.stopChild();
+            this.store.clearLive();
             this.status.state = 'standby';
             this.status.message = '共享 ClickHouse 的另一服务正在写入行情';
             this.status.active = 0;
             await this.saveStatus();
           }
         } catch {
-          await this.archive?.stop();
+          this.store.clearLive();
           this.status.state = 'error';
           this.status.message = this.pythonPath
             ? '行情处理失败，保留待处理批次并重试'
@@ -422,7 +510,7 @@ export class SyncWorker {
         }).catch(() => {});
       }
     } finally {
-      await Promise.all([this.stopChild(), this.archive?.stop()]);
+      await this.stopChild();
       try {
         await this.flush();
       } catch {

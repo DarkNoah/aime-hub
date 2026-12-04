@@ -73,10 +73,13 @@ class TickCollector:
         self.cursors = {}
         self.calendar = TickCalendar(api)
 
+    def subscribe(self, symbol):
+        if symbol not in self.frames:
+            self.frames[symbol] = self.api.get_tick_serial(symbol, data_length=self.history_length)
+
     def collect(self, targets, received_at):
         for symbol, metadata in targets.items():
-            if symbol not in self.frames:
-                self.frames[symbol] = self.api.get_tick_serial(symbol, data_length=self.history_length)
+            self.subscribe(symbol)
             frame = self.frames[symbol]
             if not self.api.is_serial_ready(frame):
                 continue

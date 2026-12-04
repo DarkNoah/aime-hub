@@ -266,12 +266,13 @@ export function ProductSyncPicker({
             </Button>
             <span className="font-mono text-sm font-medium">{productKey}</span>
             <span className="text-xs text-muted-foreground">
-              同步所选合约的 1 分钟 K 线
+              同步实时报价和 1 分钟 K 线
             </span>
           </div>
         ) : (
           <p className="text-xs leading-5 text-muted-foreground">
-            勾选品种可同步全部挂牌合约的 1 分钟 K 线，展开可单独选择合约。
+            勾选品种可同步全部挂牌合约的实时报价和 1 分钟 K
+            线，展开可单独选择合约。
           </p>
         )}
         <div className="relative">

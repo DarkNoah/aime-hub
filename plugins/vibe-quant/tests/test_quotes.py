@@ -1,9 +1,10 @@
+import asyncio
 import json
 import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'worker'))
 import tq_provider
@@ -19,10 +20,10 @@ class QuotesTest(unittest.TestCase):
                 dict(instrument_id='CFFEX.MO2612-P-7000', instrument_name='MO', ins_class='OPTION', volume_multiple=100),
                 dict(instrument_id='SSE.000852', instrument_name='CSI', ins_class='INDEX')]
         api = Mock()
-        api.query_quotes.return_value = [r['instrument_id'] for r in rows]
-        api.query_symbol_info.return_value.to_dict.return_value = rows
+        api.query_quotes = AsyncMock(return_value=[r['instrument_id'] for r in rows])
+        api.query_symbol_info = AsyncMock(return_value=SimpleNamespace(to_dict=lambda _: rows))
         with patch.object(tq_provider, 'emit') as emit:
-            tq_provider.load_catalog(api)
+            asyncio.run(tq_provider.load_catalog(api))
         future, option, index = emit.call_args_list[0].kwargs['instruments']
         self.assertEqual((future['volumeMultiple'], option['volumeMultiple']), (200, 100))
         self.assertEqual(index['assetClass'], 'index')
@@ -54,6 +55,7 @@ class QuotesTest(unittest.TestCase):
             is_changing=lambda value: True,
             close=Mock(),
         )
+        api.create_task = lambda coro: (asyncio.run(coro) or SimpleNamespace(done=lambda: True))
         with patch.dict(sys.modules, {'tqsdk': SimpleNamespace(TqApi=lambda **kw: api, TqAuth=lambda *args: None)}), \
              patch.object(tq_provider, 'load_catalog'), patch.object(tq_provider, 'DURATIONS', ()), \
              patch.object(tq_provider, 'in_session', return_value=True), \

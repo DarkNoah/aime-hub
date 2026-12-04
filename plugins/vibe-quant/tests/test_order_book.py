@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sys
 import time
@@ -84,6 +85,7 @@ class OrderBookTest(unittest.TestCase):
                 self.closed = True
         api = Api()
         events = []
+        api.create_task = lambda coro: (asyncio.run(coro) or SimpleNamespace(done=lambda: True))
         with patch.dict(sys.modules, {'tqsdk': SimpleNamespace(TqApi=lambda **kw: api, TqAuth=lambda *args: None)}), \
              patch.object(tq_provider, 'load_catalog'), patch.object(tq_provider, 'DURATIONS', ()), \
              patch.object(tq_provider, 'in_session', return_value=True), \

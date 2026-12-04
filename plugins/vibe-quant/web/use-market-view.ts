@@ -14,6 +14,7 @@ export function useMarketView(
   symbol: string,
   retry: number,
   engine?: string,
+  purpose?: 'paper',
 ) {
   const [result, setResult] = useState<{
     key: string;
@@ -21,7 +22,14 @@ export function useMarketView(
     error?: string;
   }>();
   const [restored, setRestored] = useState(0);
-  const key = JSON.stringify([pluginId, engine, symbol, retry, restored]);
+  const key = JSON.stringify([
+    pluginId,
+    engine,
+    symbol,
+    retry,
+    restored,
+    purpose,
+  ]);
   useEffect(() => {
     if (!symbol) return;
     const path = `/market-view/${randomUUID()}`;
@@ -35,7 +43,10 @@ export function useMarketView(
       if (historical) return;
       void pluginRequest(
         pluginId,
-        path + '?symbol=' + encodeURIComponent(symbol),
+        path +
+          '?symbol=' +
+          encodeURIComponent(symbol) +
+          (purpose ? '&purpose=paper' : ''),
         { method: 'DELETE', keepalive: true },
       ).catch(() => {});
     }
@@ -44,7 +55,7 @@ export function useMarketView(
       try {
         const view = await pluginRequest<MarketView>(pluginId, path, {
           method: 'POST',
-          body: JSON.stringify({ symbol }),
+          body: JSON.stringify({ symbol, purpose }),
           signal: AbortSignal.timeout(15000),
         });
         historical = view.mode === 'history';
@@ -78,6 +89,6 @@ export function useMarketView(
       // Closing fences late opens on the server. Restoring a page gets a new ID.
       release();
     };
-  }, [pluginId, symbol, key]);
+  }, [pluginId, symbol, key, purpose]);
   return result?.key === key ? result : undefined;
 }

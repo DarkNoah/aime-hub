@@ -155,6 +155,7 @@ export default function createServer(context: PluginContext): PluginServer {
     '/',
     marketViewRoutes(() => ({
       config,
+      products,
       state,
       store,
       subscriptions,

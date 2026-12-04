@@ -57,6 +57,10 @@ export class LiveMarket {
   retainSymbols(engine: Engine, symbols: string[]) {
     const retained = new Set(symbols);
     const values = this.engines.get(engine);
+    for (const symbol of symbols) {
+      const underlying = values?.get(symbol)?.quote?.underlying;
+      if (underlying) retained.add(underlying);
+    }
     if (values)
       for (const symbol of values.keys())
         if (!retained.has(symbol)) values.delete(symbol);

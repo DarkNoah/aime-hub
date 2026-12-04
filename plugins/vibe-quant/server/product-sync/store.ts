@@ -1,4 +1,6 @@
 import type { Engine, Instrument } from '../../shared.js';
+import { optionMode, type OptionMode } from '../../option-selection.js';
+import { ReadCache } from '../read-cache.js';
 import { indexOptionSeries } from '../../option-families.js';
 import type {
   ProductSyncContract,
@@ -6,7 +8,6 @@ import type {
   ProductSyncOption,
   ProductSyncOverview,
   ProductSyncResult,
-  ProductSyncTarget,
 } from '../../product-sync-types.js';
 import {
   ClickHouseClient,
@@ -32,6 +33,10 @@ interface ProductCounts {
 const contractPageSize = 60;
 
 export class ProductSyncStore extends ClickHouseClient {
+  private readonly targets = new ReadCache<Map<string, number>>(15_000, 1);
+
+  private readonly references = new ReadCache<string[]>(15_000, 1);
+
   async initialize() {
     const tables = [
       {
@@ -39,6 +44,11 @@ export class ProductSyncStore extends ClickHouseClient {
         columns:
           'engine LowCardinality(String), userId String, target String, productKey String, isContract Bool, selected Bool',
         order: '(engine, userId, target)',
+      },
+      {
+        name: 'quant_option_preferences',
+        columns: 'userId String, symbol String, mode String',
+        order: '(userId, symbol)',
       },
       {
         name: 'quant_product_sync_progress',
@@ -83,6 +93,72 @@ export class ProductSyncStore extends ClickHouseClient {
 
   private selections() {
     return this.table('quant_product_sync_selections');
+  }
+
+  async preferredMode(userId: string, symbol: string) {
+    const [row] = await this.rows<{ mode: string }>(
+      `SELECT mode FROM ${this.table('quant_option_preferences')} FINAL WHERE userId = {userId:String} AND symbol = {symbol:String}`,
+      { userId, symbol },
+    );
+    return row?.mode === optionMode ? optionMode : 'off';
+  }
+
+  async saveMode(userId: string, symbol: string, mode: OptionMode | 'off') {
+    await this.execute(
+      `INSERT INTO ${this.table('quant_option_preferences')} SELECT {userId:String}, {symbol:String}, {mode:String}, ${versionSql}`,
+      { userId, symbol, mode },
+      undefined,
+      `option-mode:${userId}:${symbol}`,
+    );
+    this.references.clear();
+  }
+
+  private selectedTargets() {
+    return `SELECT target FROM ${this.selections()} FINAL WHERE engine = {engine:String} AND selected`;
+  }
+
+  private selectedContracts() {
+    const selected = this.selectedTargets();
+    return `SELECT symbol FROM (${this.catalog()}) WHERE NOT expired
+      AND (symbol IN (${selected} AND isContract) OR productKey IN (${selected} AND NOT isContract))`;
+  }
+
+  previewSymbols() {
+    return this.references.read('tqsdk', async () => {
+      const rows = await this.rows<{ symbol: string }>(
+        `SELECT DISTINCT symbol FROM ${this.table('quant_option_preferences')} FINAL
+         WHERE mode = {mode:String} AND symbol IN (SELECT symbol FROM ${this.table('quant_instruments')} FINAL
+           WHERE engine = 'tqsdk' AND NOT JSONExtractBool(metadata, 'expired'))`,
+        { mode: optionMode },
+      );
+      const symbols = new Set<string>();
+      for (const { symbol } of rows) {
+        symbols.add(symbol);
+        const spot = indexOptionSeries(symbol)?.underlying;
+        if (spot) symbols.add(spot);
+      }
+      return [...symbols].sort();
+    });
+  }
+
+  liveTargets() {
+    return this.targets.read('tqsdk', async () => {
+      if (
+        !(
+          await this.rows(`${this.selectedTargets()} LIMIT 1`, {
+            engine: 'tqsdk',
+          })
+        ).length
+      )
+        return new Map<string, number>();
+      const rows = await this.rows<{ symbol: string; latest: number }>(
+        `SELECT c.symbol AS symbol, p.latest['60'] AS latest FROM (${this.selectedContracts()}) AS c
+         LEFT JOIN (SELECT symbol, latest FROM ${this.progress()} FINAL WHERE engine = {engine:String}) AS p
+         ON p.symbol = c.symbol ORDER BY c.symbol SETTINGS join_use_nulls = 0`,
+        { engine: 'tqsdk' },
+      );
+      return new Map(rows.map((row) => [row.symbol, row.latest]));
+    });
   }
 
   async syncedOptions(userId: string, source: string, onlyCheck: boolean) {
@@ -244,24 +320,8 @@ export class ProductSyncStore extends ClickHouseClient {
       undefined,
       `product-selection:${engine}:${userId}:${key}`,
     );
+    if (result.writtenRows) this.targets.clear();
     return result.writtenRows > 0;
-  }
-
-  async due(engine: Engine, limit: number): Promise<ProductSyncTarget[]> {
-    const selected = `SELECT target FROM ${this.selections()} FINAL
-      WHERE engine = {engine:String} AND selected`;
-    if (!(await this.rows(`${selected} LIMIT 1`, { engine })).length) return [];
-    return this.rows<ProductSyncTarget>(
-      `SELECT c.symbol AS symbol, mapFilter((k, v) -> k = '60', p.latest) AS latest
-       FROM (SELECT symbol FROM (${this.catalog()}) WHERE NOT expired
-         AND (symbol IN (${selected} AND isContract) OR productKey IN (${selected} AND NOT isContract))) AS c
-       LEFT JOIN (SELECT symbol, latest, nextCheckAt FROM ${this.progress()} FINAL
-         WHERE engine = {engine:String}) AS p ON p.symbol = c.symbol
-       WHERE p.nextCheckAt <= ${timeSql}
-       ORDER BY p.nextCheckAt, c.symbol LIMIT {limit:UInt32}
-       SETTINGS join_use_nulls = 0`,
-      { engine, limit: String(limit) },
-    );
   }
 
   async record(engine: Engine, ownerId: string, results: ProductSyncResult[]) {

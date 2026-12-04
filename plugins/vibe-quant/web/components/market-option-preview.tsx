@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { pluginRequest } from '@app/plugin-sdk/web';
 import {
   Badge,
@@ -13,7 +14,16 @@ import {
   optionMode,
   optionModeName,
   type OptionPreview,
+  type PreviewBasis,
 } from '../../option-selection';
+
+const basisLabel: Record<PreviewBasis, string> = {
+  recent: '最近配对行情',
+  low_volume: '低成交量备选',
+  below_intrinsic: '权利金低于内在价值',
+  nearest_strike: '按最近行权价',
+  futures_strike: '按期货价就近选取',
+};
 
 const closeTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai',
@@ -27,40 +37,44 @@ const closeTime = new Intl.DateTimeFormat('zh-CN', {
 export function MarketOptionPreview({
   pluginId,
   source,
+  preferenceSymbol,
   label,
   revision,
   onSelectContract,
 }: {
   pluginId: string;
   source: string;
+  preferenceSymbol: string;
   label?: string;
   revision: number;
   onSelectContract: (symbol: string) => void;
 }) {
-  const [mode, setMode] = useState<'off' | typeof optionMode>('off');
+  const [saving, setSaving] = useState(false);
   const [view, setView] = useState<{
     source: string;
     revision: number;
-    preview: OptionPreview;
+    preview: OptionPreview & { mode: 'off' | typeof optionMode };
     failed?: boolean;
   }>();
   const current =
     view?.source === source && view.revision === revision ? view : undefined;
   useEffect(() => {
+    if (saving) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    const query = new URLSearchParams({ symbol: source });
-    if (mode !== 'off') query.set('mode', mode);
+    const query = new URLSearchParams({
+      symbol: source,
+      preference: preferenceSymbol,
+    });
     async function refresh() {
       try {
-        const preview = await pluginRequest<OptionPreview>(
-          pluginId,
-          `/product-sync/option-preview?${query}`,
-          { signal: controller.signal },
-        );
+        const preview = await pluginRequest<
+          OptionPreview & { mode: 'off' | typeof optionMode }
+        >(pluginId, `/product-sync/option-preview?${query}`, {
+          signal: controller.signal,
+        });
         if (controller.signal.aborted) return;
         setView({ source, revision, preview });
-        if (!preview.available) setMode('off');
       } catch {
         if (controller.signal.aborted) return;
         setView((previous) =>
@@ -68,7 +82,10 @@ export function MarketOptionPreview({
             ? {
                 source,
                 revision,
-                preview: { available: previous.preview.available },
+                preview: {
+                  available: previous.preview.available,
+                  mode: previous.preview.mode,
+                },
                 failed: true,
               }
             : undefined,
@@ -81,18 +98,37 @@ export function MarketOptionPreview({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [pluginId, source, mode, revision]);
+  }, [pluginId, source, preferenceSymbol, revision, saving]);
 
   if (!current?.preview.available) return null;
   const { preview } = current;
+  const mode = preview.mode;
   return (
     <>
       {label && <span className="font-mono">{label}</span>}
       <Select
         value={mode}
-        onValueChange={(value) => {
-          setView({ source, revision, preview: { available: true } });
-          setMode(value === optionMode ? optionMode : 'off');
+        disabled={saving}
+        onValueChange={async (value) => {
+          const next = value === optionMode ? optionMode : 'off';
+          if (next === mode) return;
+          setSaving(true);
+          try {
+            await pluginRequest(pluginId, '/product-sync/option-preference', {
+              method: 'PUT',
+              body: JSON.stringify({ symbol: preferenceSymbol, mode: next }),
+            });
+            setView({
+              source,
+              revision,
+              preview: { available: true, mode: next },
+            });
+            toast.success('已保存此标的的智能选约规则');
+          } catch {
+            toast.error('智能选约规则保存失败');
+          } finally {
+            setSaving(false);
+          }
         }}
       >
         <SelectTrigger
@@ -115,18 +151,20 @@ export function MarketOptionPreview({
           {current.failed ? (
             '选约数据读取失败，稍后重试'
           ) : preview.waitingFor ? (
-            `等待 ${preview.waitingFor} 的同分钟行情`
+            `等待 ${preview.waitingFor} 的参考价`
           ) : !preview.asOf ? (
             '正在选约…'
           ) : (
             <>
               {(
                 [
-                  ['看涨', preview.call],
-                  ['看跌', preview.put],
+                  ['看涨', 'call'],
+                  ['看跌', 'put'],
                 ] as const
-              ).map(([right, symbol]) =>
-                symbol ? (
+              ).map(([right, key]) => {
+                const symbol = preview[key];
+                const fallback = preview.fallback?.[key];
+                return symbol ? (
                   <Button
                     key={right}
                     size="sm"
@@ -136,13 +174,22 @@ export function MarketOptionPreview({
                     onClick={() => onSelectContract(symbol)}
                   >
                     {right} <span className="font-mono">{symbol}</span>
+                    {fallback && (
+                      <span className="text-muted-foreground">
+                        {basisLabel[fallback.basis]}
+                        {fallback.asOf !== preview.asOf &&
+                          ` · ${closeTime.format(fallback.asOf * 1000)}`}
+                      </span>
+                    )}
                   </Button>
                 ) : (
                   <Badge key={right} variant="outline">
-                    {right} 暂无合约
+                    {preview.waitingForTrade?.includes(key)
+                      ? `${right} · 等待当日成交`
+                      : `未同步有效${right}合约`}
                   </Badge>
-                ),
-              )}
+                );
+              })}
               <time
                 className="text-muted-foreground"
                 title="北京时间，最近已收盘分钟线"

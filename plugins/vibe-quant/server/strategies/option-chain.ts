@@ -80,7 +80,7 @@ export async function optionChain(
 /** Only completed minutes before the first requested bar. Split at Shanghai 06:00
  * and 18:00 so the SDK calendar can assign night sessions to the exchange date. */
 export function optionVolumePrefix(
-  store: Pick<MarketStore, 'rows' | 'table'>,
+  store: Pick<MarketStore, 'rows' | 'table' | 'localMinutes'>,
   engine: Engine,
   symbols: string[],
   start: number,
@@ -89,11 +89,31 @@ export function optionVolumePrefix(
   const since = symbols.every((s) => s.startsWith('CFFEX.'))
     ? dayStart
     : dayStart - 32 * 86400;
+  const local = store.localMinutes(engine, symbols, since, start);
+  const saved = `SELECT symbol, time, volume FROM ${store.table('bars')} FINAL
+    WHERE engine={engine:String} AND duration=60
+      AND symbol IN (SELECT arrayJoin(JSONExtract({symbols:String}, 'Array(String)')))
+      AND time >= {since:Int64} AND time < {start:UInt64}`;
+  let source = saved;
+  let external: FormData | undefined;
+  if (local.length) {
+    // Supply the read-only collector's minute window as an external table.
+    // The local observation wins on overlap, matching the chart's bar merge.
+    external = new FormData();
+    external.set('live_minutes_format', 'JSONEachRow');
+    external.set(
+      'live_minutes_structure',
+      'symbol String, time UInt64, volume Float64',
+    );
+    const rows = local.map(({ symbol, time, volume }) =>
+      JSON.stringify({ symbol, time, volume }),
+    );
+    external.set('live_minutes', new Blob([rows.join('\n')]), 'minutes.jsonl');
+    source = `SELECT * FROM (${saved}) WHERE (symbol, time) NOT IN (SELECT symbol, time FROM live_minutes)
+      UNION ALL SELECT symbol,time,volume FROM live_minutes`;
+  }
   return store.rows<{ symbol: string; stamp: number; lots: number }>(
-    `SELECT symbol, toFloat64(min(time)) AS stamp, sum(volume) AS lots
-     FROM ${store.table('bars')} FINAL WHERE engine={engine:String} AND duration=60
-       AND symbol IN (SELECT arrayJoin(JSONExtract({symbols:String}, 'Array(String)')))
-       AND time >= {since:Int64} AND time < {start:UInt64}
+    `SELECT symbol, toFloat64(min(time)) AS stamp, sum(volume) AS lots FROM (${source})
      GROUP BY symbol, intDiv(time + 8*3600, 6*3600)
      ORDER BY symbol, stamp DESC LIMIT 5 BY symbol`,
     {
@@ -102,5 +122,6 @@ export function optionVolumePrefix(
       since: String(since),
       start: String(start),
     },
+    external,
   );
 }

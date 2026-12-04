@@ -145,11 +145,11 @@ test(
         .selected,
       true,
     );
-    assert.equal((await store.due('tqsdk', 1000)).length, 75);
+    assert.equal((await store.liveTargets()).size, 75);
     await state.saveCatalog('tqsdk', [
       instrument('CFFEX.MO2702-P-5200', 'option', 'SSE.000852'),
     ]);
-    assert.equal((await store.due('tqsdk', 1000)).length, 76);
+    assert.equal((await new ProductSyncStore(isolated).liveTargets()).size, 76);
 
     const writer = 'fixture-writer';
     assert.equal(await state.acquireLease('tqsdk', writer), true);
@@ -161,14 +161,23 @@ test(
          ('tqsdk', 'SHFE.cu2703', {'300':300}, 0, 0, 'partial', 0, 1)`,
       { put: put.symbol },
     );
-    const targets = await store.due('tqsdk', 1000);
-    assert.deepEqual(targets.find((t) => t.symbol === put.symbol)?.latest, {
-      '60': 180,
-    });
-    assert.deepEqual(
-      targets.find((t) => t.symbol === 'SHFE.cu2703')?.latest,
-      {},
+    const targets = await new ProductSyncStore(isolated).liveTargets();
+    assert.equal(targets.get(put.symbol), 180);
+    assert.equal(targets.get('SHFE.cu2703'), 0);
+    await store.saveMode('alice', 'KQ.m@CFFEX.IM', 'time_value_third');
+    const reconnect = new ProductSyncStore(isolated);
+    assert.equal(
+      await reconnect.preferredMode('alice', 'KQ.m@CFFEX.IM'),
+      'time_value_third',
     );
+    assert.equal(await reconnect.preferredMode('bob', 'KQ.m@CFFEX.IM'), 'off');
+    assert.equal(await reconnect.preferredMode('alice', 'CFFEX.IM2703'), 'off');
+    assert.deepEqual(await reconnect.previewSymbols(), [
+      'KQ.m@CFFEX.IM',
+      'SSE.000852',
+    ]);
+    await reconnect.saveMode('alice', 'KQ.m@CFFEX.IM', 'off');
+    assert.deepEqual(await reconnect.previewSymbols(), []);
     assert.equal((await store.overview('tqsdk', 'bob')).ready, 1);
     const [withMinutes] = (
       await store.contracts('tqsdk', 'alice', 'CFFEX.MO', put.symbol)
@@ -214,13 +223,16 @@ test(
       lastBarAt: 240,
     });
     assert.equal(
-      (await store.due('tqsdk', 1000)).some((row) => row.symbol === put.symbol),
-      false,
+      (await new ProductSyncStore(isolated).liveTargets()).get(put.symbol),
+      240,
     );
     assert.equal((await store.overview('tqsdk', 'bob')).ready, 1);
 
     await store.setSelected('tqsdk', 'alice', 'CFFEX.MO', false);
-    assert.equal((await store.due('tqsdk', 1000)).length, 1);
+    assert.deepEqual(
+      [...(await store.liveTargets()).keys()],
+      [put.symbol, 'SHFE.cu2703'],
+    );
     await state.saveCatalog('tqsdk', [{ ...put, expired: true }]);
     const [expired] = (
       await store.contracts('tqsdk', 'alice', 'CFFEX.MO', '-P-5100')
