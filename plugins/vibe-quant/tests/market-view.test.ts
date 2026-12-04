@@ -11,6 +11,93 @@ import { StrategySubscriptions } from '../server/sdk/subscriptions.js';
 import { StateStore } from '../server/state-store.js';
 import { MonitorStore } from '../server/signals/store.js';
 import { TradeService } from '../server/trades/service.js';
+import { DAY, midnight, type TradeDay } from '../server/trades/types.js';
+import type { ContractSpan } from '../server/contract-spans.js';
+import { readVolumeProfile } from '../server/volume-profile.js';
+
+test('IM daily profile survives the Friday close and gaps in older history', async () => {
+  const friday = midnight('2026-12-04');
+  const first = friday + 9 * 3600 + 29 * 60;
+  const close = friday + 15 * 3600;
+  const snapshot: TradeDay = {
+    symbol: 'CFFEX.IM2612',
+    date: '2026-12-04',
+    source: 'tdx-exhq-history',
+    sourceSymbol: 'IM2612',
+    market: 47,
+    isFinal: true,
+    fetchedAt: friday + DAY,
+    trades: [first, close].map((time) => ({
+      time,
+      price: 6500,
+      size: 3,
+      side: 'buy',
+      precision: 'second',
+      direction: 1,
+      openInterestChange: 0,
+      nature: 0,
+      natureName: '',
+    })),
+  };
+  const run = {
+    underlying: snapshot.symbol,
+    from: friday - 10 * DAY,
+    to: close - 0.036,
+  };
+  const request = {
+    from: friday,
+    to: friday + DAY,
+    range: '1d' as const,
+    rowSize: 30,
+    valueAreaVolume: 70,
+  };
+  const reader = {
+    async readDay(symbol: string, date: string) {
+      if (date !== snapshot.date || symbol !== snapshot.symbol)
+        throw new Error('Missing day');
+      return snapshot;
+    },
+  };
+  const read = async (
+    spans: ContractSpan[],
+    from = friday,
+    symbol = 'KQ.m@CFFEX.IM',
+  ) => {
+    const store = {
+      table: () => 'quotes',
+      rows: async () => spans,
+    } as unknown as MarketStore;
+    return (
+      await readVolumeProfile(
+        store,
+        'tqsdk',
+        symbol,
+        { ...request, from },
+        reader,
+      )
+    ).segments;
+  };
+  const expected = await read([], friday, snapshot.symbol);
+  assert.equal(expected[0].profile.total, 6);
+  assert.deepEqual(await read([run]), expected);
+  assert.deepEqual(await read([run], friday - 7 * DAY), expected);
+  assert.deepEqual(await read([{ ...run, to: close - 2 }]), []);
+  assert.deepEqual(await read([{ ...run, from: first + 2 }]), []);
+  for (const underlying of ['', 'CFFEX.IM2701']) {
+    const change = { from: close - 1800, to: close - 60, underlying };
+    assert.deepEqual(
+      await read([
+        { ...run, to: change.from - 1 },
+        change,
+        { ...run, from: change.to + 1 },
+      ]),
+      [],
+    );
+  }
+  snapshot.isFinal = false;
+  snapshot.fetchedAt = close - 60;
+  assert.deepEqual(await read([run]), []);
+});
 
 test(
   'real ClickHouse: standalone chart links retain live symbols temporarily and open stored contracts without a favorite',

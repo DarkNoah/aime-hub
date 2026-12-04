@@ -10,7 +10,7 @@ import {
   type VolumeProfileData,
 } from '../volume-profile.js';
 import { ClickHouseClient, ClickHouseError } from './clickhouse-client.js';
-import { readContractSpans } from './contract-spans.js';
+import { readContractSpans, type ContractSpan } from './contract-spans.js';
 import type { TradeReader } from './trades/service.js';
 import { tradeInstrument } from './trades/symbols.js';
 import {
@@ -49,6 +49,7 @@ export type VolumeProfileQuery = z.infer<typeof volumeProfileQuery>;
 export function profilesFromTrades(
   days: readonly TradeDay[],
   query: VolumeProfileQuery,
+  mappings?: ReadonlyMap<number, ContractSpan>,
 ): VolumeProfileData {
   const result: VolumeProfileData = {
     segments: [],
@@ -69,6 +70,16 @@ export function profilesFromTrades(
   let skipped = 0;
   for (let start = query.from; start < query.to; start += span) {
     const end = Math.min(start + span, query.to);
+    const group = groups.get(start) ?? [];
+    if (mappings) {
+      const run = mappings.get(start);
+      if (!run) continue;
+      // TDX timestamps are whole seconds. The closing print can be stamped
+      // 15:00:00 when the final mapped quote is at 14:59:59.964.
+      const first = Math.floor(run.from);
+      const last = Math.ceil(run.to);
+      if (group.some(({ time }) => time < first || time > last)) continue;
+    }
     let covered = true;
     for (let at = midnight(dateAt(start)); at < end; at += DAY) {
       const day = byDate.get(dateAt(at));
@@ -80,7 +91,7 @@ export function profilesFromTrades(
       continue;
     }
     const profile = buildPriceProfile(
-      groups.get(start) ?? [],
+      group,
       query.rowSize,
       query.valueAreaVolume,
     );
@@ -98,22 +109,23 @@ async function contractProfile(
   query: VolumeProfileQuery,
   trades: TradeReader,
   signal: AbortSignal,
+  mappings?: ReadonlyMap<number, ContractSpan>,
 ) {
   tradeInstrument(symbol);
   const days: TradeDay[] = [],
     warnings: string[] = [];
   let count = 0;
-  for (let at = midnight(dateAt(query.from)); at < query.to; at += DAY) {
+  // Keep the newest complete intervals when older days are missing or exceed the budget.
+  const firstDay = midnight(dateAt(query.from));
+  for (let at = midnight(dateAt(query.to - 1)); at >= firstDay; at -= DAY) {
     signal.throwIfAborted();
     try {
       const day = await trades.readDay(symbol, dateAt(at), signal);
       count += day.trades.length;
-      if (count > 250_000)
-        return {
-          segments: [],
-          source: PROFILE_SOURCE,
-          warnings: ['分笔数量超过单次计算上限，请缩小图表范围。'],
-        };
+      if (count > 250_000) {
+        warnings.push('分笔数量超过单次计算上限，请缩小图表范围查看更多日期。');
+        break;
+      }
       days.push(day);
     } catch (error) {
       signal.throwIfAborted();
@@ -127,7 +139,7 @@ async function contractProfile(
       if (warnings.length >= 3) break;
     }
   }
-  const result = profilesFromTrades(days, query);
+  const result = profilesFromTrades(days.reverse(), query, mappings);
   result.warnings = [...new Set([...warnings, ...result.warnings])];
   return result;
 }
@@ -168,33 +180,34 @@ export async function readVolumeProfile(
       warnings: [],
     };
     const span = PROFILE_RANGES[query.range];
-    for (const contract of contracts) {
-      const covered: number[] = [];
-      for (let start = query.from; start < query.to; start += span)
-        if (
-          spans.some(
-            (s) =>
-              s.underlying === contract &&
-              s.from <= start &&
-              s.to >= Math.min(start + span, query.to),
-          )
-        )
-          covered.push(start);
-      if (!covered.length) continue;
+    const byContract = new Map<string, Map<number, ContractSpan>>();
+    for (let start = query.from; start < query.to; start += span) {
+      const end = Math.min(start + span, query.to);
+      const overlapping = spans.filter((s) => s.from < end && s.to >= start);
+      if (overlapping.length !== 1) continue;
+      const run = overlapping[0];
+      if (!contracts.includes(run.underlying)) continue;
+      if (span < DAY && (run.from > start || run.to < end)) continue;
+      const intervals =
+        byContract.get(run.underlying) ?? new Map<number, ContractSpan>();
+      intervals.set(start, run);
+      byContract.set(run.underlying, intervals);
+    }
+    for (const [contract, intervals] of byContract) {
+      const starts = [...intervals.keys()];
       const scoped = {
         ...query,
-        from: covered[0],
-        to: Math.min(covered.at(-1)! + span, query.to),
+        from: starts[0],
+        to: Math.min(starts.at(-1)! + span, query.to),
       };
       const data = await contractProfile(
         contract,
         scoped,
         trades,
         sourceSignal,
+        intervals,
       );
-      result.segments.push(
-        ...data.segments.filter((segment) => covered.includes(segment.start)),
-      );
+      result.segments.push(...data.segments);
       result.warnings.push(...data.warnings);
     }
     result.segments.sort((a, b) => a.start - b.start);
