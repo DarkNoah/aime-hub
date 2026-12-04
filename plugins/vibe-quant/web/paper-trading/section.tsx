@@ -129,7 +129,7 @@ export function PaperTradingSection({
     <section
       id="market-paper-trading"
       aria-labelledby="market-paper-title"
-      className="min-w-0 rounded-xl border bg-card"
+      className="@container/paper min-w-0 rounded-xl border bg-card"
     >
       <div
         ref={header}

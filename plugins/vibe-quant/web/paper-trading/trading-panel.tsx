@@ -84,18 +84,7 @@ export function TradingPanel({
     reload();
   }
   return (
-    <div
-      className={
-        target
-          ? 'grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(18rem,0.85fr)_minmax(0,1.15fr)]'
-          : 'min-w-0'
-      }
-    >
-      <RegisteredStrategies
-        pluginId={pluginId}
-        path={path}
-        onFillsChanged={reload}
-      />
+    <div className="flex min-w-0 flex-col gap-4 @2xl/paper:flex-row @2xl/paper:items-start">
       {engine &&
         held
           .filter((s) => s !== activeSymbol)
@@ -108,52 +97,63 @@ export function TradingPanel({
             />
           ))}
 
-      {target && (
-        <OrderTicket
-          key={JSON.stringify([target.symbol, target.entryId])}
-          target={target}
-          marketSymbol={marketSymbol}
+      <div className="grid min-w-0 gap-3 empty:hidden @2xl/paper:flex-[2]">
+        <RegisteredStrategies
           pluginId={pluginId}
-          groupId={groupId}
-          engine={engine}
-          closing={ledger.positions.find((p) => p.entry.id === target.entryId)}
-          mark={snapshot?.marks.get(activeSymbol)}
-          quoteFailed={snapshot?.failed}
-          ready={!!fills && !readFailed}
-          busy={busy}
-          onBusy={onBusy}
-          onChange={onTargetChange}
-          onFill={recordFill}
-          onReload={reload}
+          path={path}
+          onFillsChanged={reload}
         />
-      )}
-      {readFailed ? (
-        <div role="alert" className="flex items-center gap-2 text-sm">
-          读取分组记录失败
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setRevision((r) => r + 1)}
-          >
-            重试
-          </Button>
-        </div>
-      ) : fills ? (
-        <PaperRecords
-          fills={fills}
-          ledger={ledger}
-          engine={engine}
-          marks={snapshot?.marks}
-          busy={busy}
-          onClosePosition={(p) =>
-            onTargetChange({ symbol: p.entry.symbol, entryId: p.entry.id })
-          }
-        />
-      ) : (
-        <p role="status" className="text-sm">
-          正在读取交易记录…
-        </p>
-      )}
+        {target && (
+          <OrderTicket
+            key={JSON.stringify([target.symbol, target.entryId])}
+            target={target}
+            marketSymbol={marketSymbol}
+            pluginId={pluginId}
+            groupId={groupId}
+            engine={engine}
+            closing={ledger.positions.find(
+              (p) => p.entry.id === target.entryId,
+            )}
+            mark={snapshot?.marks.get(activeSymbol)}
+            quoteFailed={snapshot?.failed}
+            ready={!!fills && !readFailed}
+            busy={busy}
+            onBusy={onBusy}
+            onChange={onTargetChange}
+            onFill={recordFill}
+            onReload={reload}
+          />
+        )}
+      </div>
+      <div className="min-w-0 @2xl/paper:flex-[3]">
+        {readFailed ? (
+          <div role="alert" className="flex items-center gap-2 text-sm">
+            读取分组记录失败
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setRevision((r) => r + 1)}
+            >
+              重试
+            </Button>
+          </div>
+        ) : fills ? (
+          <PaperRecords
+            fills={fills}
+            ledger={ledger}
+            engine={engine}
+            marks={snapshot?.marks}
+            busy={busy}
+            onClosePosition={(p) =>
+              onTargetChange({ symbol: p.entry.symbol, entryId: p.entry.id })
+            }
+          />
+        ) : (
+          <p role="status" className="text-sm">
+            正在读取交易记录…
+          </p>
+        )}
+      </div>
     </div>
   );
 }

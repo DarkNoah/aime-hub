@@ -271,10 +271,47 @@ test(
       barQueries = [],
       lastPrice = 7010.2,
       positionsGate = null;
+    const paperName = 'IM 临时策略';
     await page.route('**/api/plugins/vibe-quant/**', async (route) => {
       const url = new URL(route.request().url());
       if (url.pathname.endsWith('/paper-trading/groups'))
         return route.fulfill({ json: paperGroups });
+      if (url.pathname.endsWith('/paper-group/activity'))
+        return route.fulfill({
+          json: {
+            latest: 'fill-1',
+            strategies: [
+              {
+                id: 'script-1',
+                name: paperName,
+                signalSymbol: 'KQ.m@CFFEX.IM',
+                status: 'active',
+                description: '监听指数突破',
+                startsAt: new Date(start * 1000).toISOString(),
+              },
+            ],
+          },
+        });
+      if (url.pathname.endsWith('/groups/paper-group'))
+        return route.fulfill({
+          json: [
+            {
+              id: 'fill-1',
+              entryId: null,
+              strategyName: paperName,
+              symbol: 'CFFEX.MO2611-C-7000',
+              kind: 'option',
+              engine: 'tqsdk',
+              quantity: 1,
+              price: 100,
+              entryPrice: 100,
+              multiplier: 100,
+              side: 'long',
+              time: start,
+              quoteTime: start,
+            },
+          ],
+        });
       if (url.pathname.endsWith('/monitors/positions')) {
         queries.push(url.search);
         if (failed)
@@ -715,9 +752,31 @@ test(
     await sidebar.getByRole('region', { name: '买卖盘口' }).waitFor();
     await sidebar.getByRole('tab', { name: '持仓记录', exact: true }).click();
     const records = page.getByRole('region', { name: '模拟交易记录' });
+    const paperStrategies = records.getByRole('heading', { name: '分组策略' });
+    const paperHistory = records.getByRole('tab', { name: '成交记录 · 1' });
+    const paperPositions = records.getByRole('tab', { name: '当前持仓 · 1' });
     await records
-      .getByRole('tab', { name: '成交记录 · 0', selected: true })
+      .getByRole('tabpanel', { name: '成交记录 · 1' })
+      .getByText(paperName)
       .waitFor();
+    await paperPositions.click();
+    await records
+      .getByRole('tabpanel', { name: '当前持仓 · 1' })
+      .getByText(paperName)
+      .waitFor();
+    await records.getByRole('button', { name: '离场', exact: true }).click();
+    const orderTicket = records.getByRole('region', { name: '模拟下单' });
+    const [ticketBox, positionsBox] = await Promise.all([
+      orderTicket.boundingBox(),
+      paperPositions.boundingBox(),
+    ]);
+    assert(
+      ticketBox &&
+        positionsBox &&
+        ticketBox.x + ticketBox.width <= positionsBox.x,
+    );
+    await orderTicket.getByRole('button', { name: '收起下单' }).click();
+    await paperHistory.click();
     for (const width of [1280, 1024, 390]) {
       await page.setViewportSize({ width, height: 900 });
       const [tradeButton, replayButton, panel] = await Promise.all([
@@ -733,6 +792,18 @@ test(
       assert(tradeButton.x + tradeButton.width <= replayButton.x + 1);
       assert(Math.abs(tradeButton.y - replayButton.y) < 2);
       assert(panel.y >= replayButton.y + replayButton.height);
+      const [strategyBox, historyBox] = await Promise.all([
+        paperStrategies.boundingBox(),
+        paperHistory.boundingBox(),
+      ]);
+      assert(strategyBox && historyBox);
+      if (width === 390)
+        assert(historyBox.y >= strategyBox.y + strategyBox.height);
+      else
+        assert(
+          historyBox.x >= strategyBox.x + strategyBox.width,
+          `交易记录在分组策略右侧 · ${width}px`,
+        );
       assert(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth + 1,
