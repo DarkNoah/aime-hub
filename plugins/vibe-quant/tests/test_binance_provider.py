@@ -1,16 +1,67 @@
 import io
 import sys
+import threading
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
 from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'worker'))
-from binance_provider import BASE, FUTURES_BASE, Collector, catalog, request
+from binance_provider import BASE, FUTURES_BASE, Collector, RateLimits, catalog, request, run
 
 
 class BinanceTest(unittest.TestCase):
+    def test_slow_spot_trade_history_does_not_block_live_candles(self):
+        waiting = threading.Event()
+        second_bar = threading.Event()
+        minute_closes = []
+        def transport(url, proxy):
+            path = urlsplit(url)
+            if path.path.endswith('/aggTrades'):
+                waiting.set()
+                second_bar.wait(3)
+                return []
+            if path.path.endswith('/ticker/24hr'):
+                return []
+            params = parse_qs(path.query)
+            self.assertTrue(waiting.wait(1))
+            close = len(minute_closes) + 1
+            return [[int(params['startTime'][0]), 1, close, 1, close, 1, 0, 1]]
+
+        def emit(kind, **data):
+            for row in data.get('bars', []):
+                if row['duration'] == 60:
+                    minute_closes.append(row['close'])
+                    if len(minute_closes) == 2:
+                        second_bar.set()
+
+        def history(config, fetch, plans, market):
+            fetch('aggTrades', symbol='BTCUSDT')
+
+        with patch('sys.stdin', io.StringIO()), patch('binance_provider.emit', emit), \
+                patch('binance_provider.proxy_request', transport), \
+                patch('binance_provider.collect_indicators', history):
+            with self.assertRaisesRegex(RuntimeError, 'indicator worker exited'):
+                run(dict(symbols=['BINANCE.BTCUSDT'], historyBars=1, pollSeconds=.02,
+                         binanceProxyUrl='http://proxy.example'))
+        self.assertEqual(minute_closes[:2], [1, 2])
+
+    def test_rate_limit_covers_live_and_history_until_retry_after(self):
+        limits = RateLimits()
+        limited = HTTPError(BASE, 429, 'limited', {'Retry-After': '32'}, None)
+        with patch('binance_provider.time.monotonic', return_value=10) as clock, \
+                patch('binance_provider.time.sleep'), patch('binance_provider.emit'), \
+                patch('binance_provider.proxy_request', side_effect=[limited, []]) as send:
+            with self.assertRaises(HTTPError):
+                request('aggTrades', proxy_url='proxy', rate_limits=limits)
+            with self.assertRaises(URLError):
+                request('klines', proxy_url='proxy', rate_limits=limits)
+            self.assertEqual(send.call_count, 1)
+            clock.return_value = 42
+            self.assertEqual(request('klines', proxy_url='proxy', rate_limits=limits), [])
+
     def test_catalog_keeps_spot_and_linear_perpetual_rules_separate(self):
         spot = dict(symbol='BTCUSDT', status='TRADING', isSpotTradingAllowed=True,
                     quoteAsset='USDT', baseAsset='BTC', filters=[

@@ -44,7 +44,24 @@ def proxy_request(url, proxy_url):
     return json.loads(body)
 
 
-def request(path, *, proxy_url=None, base=BASE, **params):
+class RateLimits:
+    def __init__(self):
+        self.until = {}
+        self.lock = threading.Lock()
+
+    def check(self, base):
+        with self.lock:
+            if time.monotonic() < self.until.get(base, 0):
+                raise URLError('Binance 限流，等待恢复')
+
+    def defer(self, base, seconds):
+        with self.lock:
+            self.until[base] = max(self.until.get(base, 0), time.monotonic() + seconds)
+
+
+def request(path, *, proxy_url=None, base=BASE, rate_limits=None, **params):
+    if rate_limits:
+        rate_limits.check(base)
     url = base + path + '?' + urlencode(params)
     try:
         if proxy_url:
@@ -55,6 +72,8 @@ def request(path, *, proxy_url=None, base=BASE, **params):
         if base in (BASE, FUTURES_BASE) and error.code in (418, 429):
             # Keep the collector alive and respect the exchange's shared-IP cooldown.
             remaining = max(1, int(error.headers.get('Retry-After', 60)))
+            if rate_limits:
+                rate_limits.defer(base, remaining)
             while remaining > 0:
                 emit('status', state='error', message='Binance 限流，等待恢复', active=0)
                 wait = min(remaining, 30)
@@ -109,24 +128,20 @@ def catalog(fetch, pending):
     return not pending
 
 
-class Collector:
-    def __init__(self, history, fetch=request, trade_history=None):
-        self.history = history
-        self.fetch = fetch
-        self.cursors = {}
-        self.slow_refresh = {}
+def active_symbols(plan):
+    return [symbol for symbol in dict.fromkeys(plan['symbols'] + plan.get('paper', []))
+            if symbol.startswith('BINANCE.') and PAIR.fullmatch(symbol[8:].removesuffix(PERP))]
+
+
+class Indicators:
+    def __init__(self, history):
+        self.trade_history = history
         self.trades = {}
         self.option_minute = {}
-        self.trade_history = trade_history or history
         self.backfills = {}
 
     def configure(self, plan):
-        seeds = plan.get('barTimes', {})
-        self.cursors = {symbol: self.cursors.get(symbol, dict(seeds.get(symbol, {})))
-                        for symbol in dict.fromkeys(plan['symbols'] + plan.get('paper', []))
-                        if symbol.startswith('BINANCE.') and PAIR.fullmatch(symbol[8:].removesuffix(PERP))}
-        self.slow_refresh = {s: v for s, v in self.slow_refresh.items() if s in self.cursors}
-        active = PAIRS.intersection(self.cursors)
+        active = PAIRS.intersection(active_symbols(plan))
         self.trades = {s: v for s, v in self.trades.items() if s in active}
         self.backfills = {s: v for s, v in self.backfills.items() if s in active}
         self.option_minute = {s: m for s, m in self.option_minute.items() if s in active}
@@ -139,6 +154,20 @@ class Collector:
             self.trades[symbol] = TradeMinutes(symbol, start, seed)
             self.backfills[symbol] = historical_windows(symbol, oldest, start, plan.get('tradeHistory', {}).get(symbol, {}))
             self.option_minute[symbol] = plan.get('optionTimes', {}).get(symbol, 0) // 60
+
+
+class Collector:
+    def __init__(self, history, fetch=request):
+        self.history = history
+        self.fetch = fetch
+        self.cursors = {}
+        self.slow_refresh = {}
+
+    def configure(self, plan):
+        seeds = plan.get('barTimes', {})
+        self.cursors = {symbol: self.cursors.get(symbol, dict(seeds.get(symbol, {})))
+                        for symbol in active_symbols(plan)}
+        self.slow_refresh = {s: v for s, v in self.slow_refresh.items() if s in self.cursors}
 
     def candles(self, symbol, duration, now):
         perpetual = symbol.endswith(PERP)
@@ -206,32 +235,30 @@ class Collector:
         emit('data', quotes=quotes, bars=[], orderBooks=books)
 
 
-def run(config):
-    plans = Queue()
+def wait_messages(inbox, due):
+    timeout = max(0, min(30, due - time.monotonic()))
+    try:
+        yield inbox.get(timeout=timeout)
+        while True:
+            yield inbox.get_nowait()
+    except Empty:
+        return
 
-    def read_plans():
-        for line in sys.stdin:
-            plans.put(json.loads(line))
 
-    threading.Thread(target=read_plans, daemon=True).start()
-    fetch = partial(request, proxy_url=config.get('binanceProxyUrl'))
+def collect_indicators(config, fetch, plans, market):
     catalog_due = 0 if config.get('loadCatalog', True) else float('inf')
     pending_catalog = {False, True}
-    collector = Collector(config['historyBars'], fetch, config.get('tradeHistoryBars'))
+    collector = Indicators(config.get('tradeHistoryBars') or config['historyBars'])
     collector.configure(config)
     options = OptionChains(partial(fetch, base=OPTIONS_BASE))
     trade_due = {}
     backfill_due = {}
     option_errors = {}
-    next_poll = {}
+    last_error = None
     while True:
         now = time.monotonic()
         if now >= catalog_due:
             catalog_due = float('inf') if catalog(fetch, pending_catalog) else time.monotonic() + 60
-        next_poll = {symbol: next_poll.get(symbol, 0) for symbol in collector.cursors}
-        symbols = [symbol for symbol, due in next_poll.items() if due <= now]
-        active = len(next_poll)
-        failed = 0
         trade_due = {s: trade_due.get(s, 0) for s in collector.trades}
         backfill_due = {s: backfill_due.get(s, 0) for s, windows in collector.backfills.items() if windows}
         analytics_error = ''
@@ -270,31 +297,79 @@ def run(config):
                 reason = f'HTTP {error.code}' if isinstance(error, HTTPError) else '暂不可用'
                 option_errors[symbol] = f'{symbol[8:]} 期权行情{reason}，稍后重试'
         analytics_error = analytics_error or '；'.join(option_errors.values())
+        if analytics_error != last_error:
+            market.put(analytics_error)
+            last_error = analytics_error
+        due = min([catalog_due, *trade_due.values(), *backfill_due.values(),
+                   time.monotonic() + config['pollSeconds']])
+        for plan in wait_messages(plans, due):
+            collector.configure(plan)
+            trade_due = {s: t for s, t in trade_due.items() if s in collector.trades}
+            backfill_due = {s: t for s, t in backfill_due.items() if s in collector.backfills}
+            option_errors = {s: message for s, message in option_errors.items() if s in collector.trades}
+
+
+def collect_market(config, fetch, inbox):
+    collector = Collector(config['historyBars'], fetch)
+    collector.configure(config)
+    next_poll = {}
+    analytics_error = ''
+    while True:
+        now = time.monotonic()
+        next_poll = {s: next_poll.get(s, 0) for s in collector.cursors}
+        symbols = [s for s, due in next_poll.items() if due <= now]
+        active = len(next_poll)
+        failed = 0
         for start in range(0, len(symbols), 20):
             batch = symbols[start:start + 20]
+            deadline = time.monotonic() + config['pollSeconds']
+            for symbol in batch:
+                try:
+                    collector.candles(symbol, 60, int(time.time()))
+                except (URLError, ValueError, OSError):
+                    failed += 1
             failed += collector.quotes(batch)
             for symbol in batch:
                 now = int(time.time())
                 try:
-                    collector.candles(symbol, 60, now)
                     if collector.slow_refresh.get(symbol) != now // 60:
                         collector.candles(symbol, 3600, now)
                         collector.candles(symbol, 86400, now)
                         collector.slow_refresh[symbol] = now // 60
                 except (URLError, ValueError, OSError):
                     failed += 1
-                next_poll[symbol] = time.monotonic() + config['pollSeconds']
+                next_poll[symbol] = deadline
                 emit('status', state='syncing', message='Binance 行情采集中', active=active)
         emit('status', state='error' if failed or analytics_error else ('syncing' if active else 'idle'),
              message=analytics_error or ('部分 Binance 行情获取失败，正在重试' if failed else
                      ('Binance 行情采集中' if active else '等待 Binance 行情订阅')), active=active)
+        due = min(next_poll.values(), default=time.monotonic() + config['pollSeconds'])
+        for message in wait_messages(inbox, due):
+            if message is None:
+                raise RuntimeError('Binance indicator worker exited')
+            if isinstance(message, str):
+                analytics_error = message
+            else:
+                collector.configure(message)
+                next_poll = {s: t for s, t in next_poll.items() if s in collector.cursors}
+
+
+def run(config):
+    market, indicators = Queue(), Queue()
+    fetch = partial(request, proxy_url=config.get('binanceProxyUrl'), rate_limits=RateLimits())
+
+    def read_plans():
+        for line in sys.stdin:
+            plan = json.loads(line)
+            market.put(plan)
+            indicators.put(plan)
+
+    def analytics():
         try:
-            due = [*next_poll.values(), *trade_due.values(), *backfill_due.values()]
-            wait = max(0, min(due) - time.monotonic()) if due else config['pollSeconds']
-            plan = plans.get(timeout=min(wait, 30))
-            collector.configure(plan)
-            trade_due = {s: t for s, t in trade_due.items() if s in collector.trades}
-            while not plans.empty():
-                collector.configure(plans.get_nowait())
-        except Empty:
-            pass
+            collect_indicators(config, fetch, indicators, market)
+        finally:
+            market.put(None)
+
+    threading.Thread(target=read_plans, daemon=True).start()
+    threading.Thread(target=analytics, daemon=True).start()
+    collect_market(config, fetch, market)

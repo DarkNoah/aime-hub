@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'worker'))
 from binance_indicators import OptionChains, TradeMinutes, historical_windows
-from binance_provider import Collector
+from binance_provider import Indicators
 
 
 class BinanceIndicatorsTest(unittest.TestCase):
@@ -43,7 +43,7 @@ class BinanceIndicatorsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 resumed.poll(lambda *a, **kw: [trade(11, 122001, False)])
             self.assertEqual(resumed.last_id, 9)
-        collector = Collector(100)
+        collector = Indicators(100)
         collector.configure(dict(symbols=[symbol], paper=[symbol]))
         cursor = collector.trades[symbol]
         collector.configure(dict(symbols=[symbol, symbol], paper=[]))

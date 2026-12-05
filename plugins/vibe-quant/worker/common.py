@@ -2,6 +2,7 @@
 import json
 import math
 import sys
+import threading
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -9,11 +10,14 @@ TZ = ZoneInfo('Asia/Shanghai')
 DURATIONS = (60, 300, 900, 1800, 3600, 86400)
 STOCK_SESSIONS = {'day': [['09:30:00', '11:30:00'], ['13:00:00', '15:00:00']], 'night': []}
 WIRE = sys.stdout
+_WIRE_LOCK = threading.Lock()
 
 
 def emit(kind, **payload):
-    WIRE.write(json.dumps({'type': kind, **payload}, ensure_ascii=False, allow_nan=False) + '\n')
-    WIRE.flush()
+    line = json.dumps({'type': kind, **payload}, ensure_ascii=False, allow_nan=False) + '\n'
+    with _WIRE_LOCK:
+        WIRE.write(line)
+        WIRE.flush()
 
 
 def number(value):
