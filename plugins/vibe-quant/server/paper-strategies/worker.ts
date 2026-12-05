@@ -114,8 +114,8 @@ export class PaperStrategyWorker {
     const status = this.market.status().state;
     // Optional Binance analytics can fail while fresh market quotes still arrive.
     if (
-      status === 'starting' ||
-      (status === 'error' && this.market.config.engine !== 'binance')
+      (status === 'starting' || status === 'error') &&
+      this.market.config.engine !== 'binance'
     )
       return;
     await this.db.query(
@@ -174,7 +174,8 @@ export class PaperStrategyWorker {
   private async process(row: Registration) {
     const { market } = this;
     const lease = this.leases.get(row.id);
-    const remote = market.status().state === 'standby';
+    const demo = row.engine === 'binance' ? market.demo : undefined;
+    const remote = !!demo || market.status().state === 'standby';
     if (
       !remote &&
       row.cursor === market.feed.cursor &&
@@ -228,13 +229,15 @@ export class PaperStrategyWorker {
     let page;
     if (remote && cacheCursor) {
       if (now - Number(row.cursor!.slice(6)) > 90) check.gap = true;
-      const batch = await cachedBatch(
-        market.store,
-        row.engine,
-        symbols,
-        now,
-        Math.max(check.since ?? 0, +row.starts_at / 1000),
-      );
+      const batch = demo
+        ? await demo.batch(symbols)
+        : await cachedBatch(
+            market.store,
+            row.engine,
+            symbols,
+            now,
+            Math.max(check.since ?? 0, +row.starts_at / 1000),
+          );
       page = { cursor: batch.cursor, batches: [batch] };
     } else if (!remote && row.cursor) {
       page = market.feed.read(row.cursor, new Set(symbols));
@@ -273,6 +276,11 @@ export class PaperStrategyWorker {
       await this.commit(row, page.cursor, [], positions, check, null);
       return;
     }
+    if (row.engine === 'binance' && market.demo && check.lastOrders)
+      check.lastOrders = await market.demo.strategyResults(
+        row.group_id,
+        check.lastOrders,
+      );
     const { state, actions } = await runScript(row.source, {
       market: frame,
       state: check.state ?? {},
@@ -315,7 +323,10 @@ export class PaperStrategyWorker {
       prepared.push({
         action,
         symbol,
-        observation: await paperOrderQuote(market, row.engine, symbol),
+        observation:
+          row.engine === 'binance'
+            ? undefined
+            : await paperOrderQuote(market, row.engine, symbol),
       });
     }
     await this.commit(
@@ -376,20 +387,26 @@ export class PaperStrategyWorker {
             this.market,
             row.owner,
             row.group_id,
-            {
-              id: randomUUID(),
-              engine: row.engine,
-              symbol: held?.symbol ?? symbol!,
-              side:
-                row.engine === 'binance'
-                  ? action.type === 'enter'
-                    ? action.direction
-                    : held!.direction
-                  : 'long',
-              leverage: action.type === 'enter' ? action.leverage : undefined,
-              quantity: action.quantity ?? held!.quantity,
-              entryId: held?.entryId,
-            },
+            row.engine === 'binance' &&
+              action.type === 'exit' &&
+              action.quantity === undefined &&
+              held
+              ? { id: randomUUID(), entryId: held.entryId }
+              : {
+                  id: randomUUID(),
+                  engine: row.engine,
+                  symbol: held?.symbol ?? symbol!,
+                  side:
+                    row.engine === 'binance'
+                      ? action.type === 'enter'
+                        ? action.direction
+                        : held!.direction
+                      : 'long',
+                  leverage:
+                    action.type === 'enter' ? action.leverage : undefined,
+                  quantity: action.quantity ?? held!.quantity,
+                  entryId: held?.entryId,
+                },
             {
               id: row.id,
               name: row.name,
@@ -398,7 +415,11 @@ export class PaperStrategyWorker {
             },
             observation,
           );
-          results.push({ action, fill });
+          results.push(
+            'pending' in fill
+              ? { action, order_id: fill.id, status: 'pending' }
+              : { action, fill },
+          );
         } catch (e) {
           if (!(e instanceof TradeError)) throw e;
           results.push({ action, error: e.message });

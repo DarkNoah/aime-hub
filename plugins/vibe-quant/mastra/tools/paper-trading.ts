@@ -1,16 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import { createTool, type ToolExecutionContext } from '@mastra/core/tools';
 import { PluginTool, type PluginContext } from '@app/plugin-sdk/server';
 import { z } from 'zod';
 import { marketEngine } from '../../server/market-engines.js';
 import {
   orderSchema,
-  PaperQuoteUnavailable,
-  TradeError,
   recordPaperOrder,
 } from '../../server/paper-trading/orders.js';
-import { paperMarks } from '../../server/paper-trading/marks.js';
 import { readPaperPositions } from '../../server/paper-trading/positions.js';
 import { quantToolContext, type QuantDependencies } from './context.js';
 
@@ -70,114 +66,68 @@ export class PaperOrderTool extends PluginTool {
           '国内账户支持股票、期货、期权。加密账户支持 Binance USDT 现货和 USDT 永续。buy 买入或开多，short 开空（永续或国内期货），均传 symbol 和 quantity。close 传 entry_id 和可选 quantity，省略数量全平。',
         inputSchema,
         execute: (input, execution) =>
-          run(
-            execution,
-            async (
-              { paperMarket, binanceSubscriptions },
-              { userId },
-              signal,
-            ) => {
-              const group = z.uuid().parse(input.group_id);
-              const id =
-                input.order_id === undefined
-                  ? orderId(execution)
-                  : z.uuid().parse(input.order_id);
-              const close = input.action === 'close';
-              if (
-                close
-                  ? input.symbol !== undefined || input.leverage !== undefined
-                  : input.entry_id !== undefined
-              )
-                return {
-                  error: 'INVALID_ARGUMENTS',
-                  message: '开仓使用 symbol，离场使用 entry_id。',
-                };
-              const order = close
-                ? {
-                    id,
-                    entryId: z.uuid().parse(input.entry_id),
-                    quantity: orderSchema.shape.quantity
-                      .optional()
-                      .parse(input.quantity),
-                  }
-                : orderSchema.parse({
-                    id,
-                    engine: marketEngine(
-                      paperMarket.config,
-                      input.symbol?.trim(),
-                    ),
-                    symbol: input.symbol?.trim(),
-                    side: input.action === 'short' ? 'short' : 'long',
-                    leverage: input.leverage,
-                    quantity: input.quantity,
-                  });
-              const submit = () =>
-                context.database.transaction(async (tx) => {
-                  signal?.throwIfAborted();
-                  const recorded = await recordPaperOrder(
-                    tx,
-                    paperMarket,
-                    userId,
-                    group,
-                    order,
-                  );
-                  signal?.throwIfAborted();
-                  return recorded;
+          run(execution, async ({ paperMarket }, { userId }, signal) => {
+            const group = z.uuid().parse(input.group_id);
+            const id =
+              input.order_id === undefined
+                ? orderId(execution)
+                : z.uuid().parse(input.order_id);
+            const close = input.action === 'close';
+            if (
+              close
+                ? input.symbol !== undefined || input.leverage !== undefined
+                : input.entry_id !== undefined
+            )
+              return {
+                error: 'INVALID_ARGUMENTS',
+                message: '开仓使用 symbol，离场使用 entry_id。',
+              };
+            const order = close
+              ? {
+                  id,
+                  entryId: z.uuid().parse(input.entry_id),
+                  quantity: orderSchema.shape.quantity
+                    .optional()
+                    .parse(input.quantity),
+                }
+              : orderSchema.parse({
+                  id,
+                  engine: marketEngine(
+                    paperMarket.config,
+                    input.symbol?.trim(),
+                  ),
+                  symbol: input.symbol?.trim(),
+                  side: input.action === 'short' ? 'short' : 'long',
+                  leverage: input.leverage,
+                  quantity: input.quantity,
                 });
-              try {
-                return {
+            const submit = () =>
+              context.database.transaction(async (tx) => {
+                signal?.throwIfAborted();
+                const recorded = await recordPaperOrder(
+                  tx,
+                  paperMarket,
+                  userId,
+                  group,
+                  order,
+                );
+                signal?.throwIfAborted();
+                return recorded;
+              });
+            const result = await submit();
+            const outcome =
+              'pending' in result
+                ? await paperMarket.demo!.finish(result)
+                : result;
+            return 'pending' in outcome
+              ? {
                   group_id: group,
                   action: input.action,
-                  fill: await submit(),
-                };
-              } catch (error) {
-                if (
-                  !(error instanceof PaperQuoteUnavailable) ||
-                  !error.symbol.startsWith('BINANCE.') ||
-                  !binanceSubscriptions
-                )
-                  throw error;
-                // A chat order may be the first subscriber. Wait outside the account lock,
-                // then revalidate the position, cash, quote and idempotency in one transaction.
-                signal?.throwIfAborted();
-                const session = 'agent-order:' + randomUUID();
-                if (
-                  !(await binanceSubscriptions.retain(userId, session, [
-                    error.symbol,
-                  ]))
-                )
-                  throw new TradeError('SUBSCRIPTION_LIMIT');
-                try {
-                  const deadline = Date.now() + 30_000;
-                  while (Date.now() < deadline) {
-                    signal?.throwIfAborted();
-                    const [mark] = await paperMarks(
-                      paperMarket.store,
-                      'binance',
-                      [error.symbol],
-                    );
-                    if (
-                      mark &&
-                      mark.validUntil > Date.now() / 1000 &&
-                      (error.buy ? mark.buy : mark.sell) !== null
-                    )
-                      return {
-                        group_id: group,
-                        action: input.action,
-                        fill: await submit(),
-                      };
-                    await delay(1000, undefined, { signal });
-                  }
-                  throw error;
-                } finally {
-                  // The collector lease also expires if storage is temporarily unavailable.
-                  await binanceSubscriptions
-                    .release(userId, session)
-                    .catch(() => {});
+                  order_id: outcome.id,
+                  status: 'pending',
                 }
-              }
-            },
-          ),
+              : { group_id: group, action: input.action, fill: outcome };
+          }),
       }),
     );
   }
@@ -201,6 +151,7 @@ export class PaperPositionsTool extends PluginTool {
               userId,
               z.uuid().optional().parse(input.group_id),
               signal,
+              paperMarket.demo,
             ),
           ),
       }),

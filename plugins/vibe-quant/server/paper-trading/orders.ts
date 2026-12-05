@@ -3,17 +3,17 @@ import {
   marketEngines,
   type MarketSources,
 } from '../market-engines.js';
+import type { DemoBroker } from './demo-broker.js';
+import type { DemoPending } from '../../paper-trading.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { EntityManager } from 'typeorm';
 import {
   availablePaperCash,
   isPerpetual,
-  paperExecutionFee,
   paperMaxLeverage,
   paperQuantityUnit,
   validPaperSize,
-  withinPaperNotionalLimits,
   paperCurrency,
   executionPrice,
   paperCapitalRequired,
@@ -59,16 +59,8 @@ export class TradeError extends Error {
   }
 }
 
-export class PaperQuoteUnavailable extends TradeError {
-  constructor(
-    readonly symbol: string,
-    readonly buy: boolean,
-  ) {
-    super('PAPER_QUOTE_UNAVAILABLE');
-  }
-}
-
 export type PaperMarket = {
+  demo?: DemoBroker;
   config: MarketSources;
   state: Pick<StateStore, 'instrument'>;
   store: Pick<MarketStore, 'quotes' | 'orderBooks' | 'rows' | 'table'>;
@@ -107,7 +99,7 @@ export async function recordPaperOrder(
     | { id: string; entryId: string; quantity?: number },
   strategy?: { id: string; name: string; direction: 'long' | 'short' },
   observation?: Awaited<ReturnType<typeof paperOrderQuote>>,
-): Promise<PaperFill> {
+): Promise<PaperFill | DemoPending> {
   const { id, entryId } = input;
   const contract = 'symbol' in input ? input : undefined;
   const [owned] = await tx.query<
@@ -117,6 +109,15 @@ export async function recordPaperOrder(
     [groupId, owner],
   );
   if (!owned) throw new TradeError('PAPER_GROUP_MISSING', 404);
+  const cryptoAccount = owned.settings.accountType === 'crypto';
+  if (
+    cryptoAccount &&
+    owned.settings.execution === 'binance-demo' &&
+    market.demo
+  ) {
+    const existing = await market.demo.existing(tx, groupId, id, input);
+    if (existing) return existing;
+  }
   const [prior] = await tx.query<{ fill: PaperFill }[]>(
     `SELECT ${fillColumns} FROM ${fills} WHERE group_id=$1 AND id=$2`,
     [groupId, id],
@@ -143,7 +144,23 @@ export async function recordPaperOrder(
     ? ledger.positions.find(({ entry }) => entry.id === entryId)
     : undefined;
   const target = contract ?? position?.entry;
-  const quantity = input.quantity ?? position?.remaining;
+  let quantity = input.quantity ?? position?.remaining;
+  if (
+    cryptoAccount &&
+    settings.execution === 'binance-demo' &&
+    position &&
+    input.quantity === undefined &&
+    market.demo
+  ) {
+    const step = (await market.demo.instrument(position.entry.symbol))
+      ?.cryptoRules?.step;
+    if (!step) throw new TradeError('PAPER_UNTRADEABLE');
+    quantity = Number(
+      (
+        Math.floor(Number((position.remaining / step).toPrecision(15))) * step
+      ).toPrecision(15),
+    );
+  }
   if (!target || quantity === undefined)
     throw new TradeError('PAPER_POSITION_CHANGED');
   const { engine, symbol, side } = target;
@@ -172,6 +189,40 @@ export async function recordPaperOrder(
       (strategy && position.entry.strategyName !== strategy.name))
   )
     throw new TradeError('PAPER_POSITION_CHANGED');
+  if (crypto) {
+    if (!market.demo || settings.execution !== 'binance-demo')
+      throw new TradeError('DEMO_ACCOUNT_REQUIRED');
+    if (
+      !/^BINANCE\.[A-Z0-9]+USDT(?:-PERP)?$/.test(symbol) ||
+      (side === 'short' && !perpetual) ||
+      !(quantity > 0) ||
+      !Number.isFinite(quantity)
+    )
+      throw new TradeError('PAPER_INVALID_ORDER');
+    if (entryId && !position?.entry.exchangeOrderId)
+      throw new TradeError('DEMO_LEGACY_POSITION');
+    const origin = position?.entry;
+    return market.demo.enqueue(
+      tx,
+      groupId,
+      id,
+      input,
+      {
+        symbol,
+        name: origin?.name ?? symbol,
+        side,
+        quantity,
+        entryId: entryId ?? null,
+        entryPrice: origin?.entryPrice,
+        ...(perpetual && { leverage }),
+        ...(input.quantity === undefined && { closeAll: true }),
+        strategyId: strategy?.id ?? origin?.strategyId,
+        strategyName: strategy?.name ?? origin?.strategyName,
+        signalDirection: strategy?.direction ?? origin?.signalDirection,
+      },
+      position?.remaining,
+    );
+  }
   const { instrument, mark } =
     observation ?? (await paperOrderQuote(market, engine, symbol));
   if (
@@ -182,7 +233,7 @@ export async function recordPaperOrder(
     throw new TradeError('PAPER_UNTRADEABLE');
   const stock = instrument.kind === 'stock';
   if (
-    (side === 'short' && instrument.kind !== 'future' && !perpetual) ||
+    (side === 'short' && instrument.kind !== 'future') ||
     !validPaperSize(instrument, quantity)
   )
     throw new TradeError('PAPER_INVALID_ORDER');
@@ -206,31 +257,26 @@ export async function recordPaperOrder(
     price === null ||
     closing?.lots.some(({ entry }) => mark.executionTime < entry.quoteTime)
   )
-    throw new PaperQuoteUnavailable(symbol, (side === 'long') !== !!entryId);
+    throw new TradeError('PAPER_QUOTE_UNAVAILABLE');
   const multiplier =
-    closing?.cost.multiplier ??
-    (stock || crypto ? 1 : instrument.volumeMultiple);
+    closing?.cost.multiplier ?? (stock ? 1 : instrument.volumeMultiple);
   if (!multiplier || !Number.isFinite(multiplier) || multiplier <= 0)
     throw new TradeError('PAPER_MULTIPLIER_MISSING');
   const notional = price * quantity * multiplier;
-  if (!withinPaperNotionalLimits(instrument, notional, !!entryId))
-    throw new TradeError('PAPER_NOTIONAL_LIMIT');
   const fee = paperFee(
-    paperExecutionFee(settings, symbol, !!entryId),
+    entryId ? settings.exitFee : settings.entryFee,
     notional,
-    crypto,
   );
   if (!Number.isFinite(notional) || !Number.isFinite(fee))
     throw new TradeError('PAPER_INVALID_ORDER');
   if (
     !entryId &&
-    paperCapitalRequired(instrument.kind, notional, fee, leverage) >
+    paperCapitalRequired(instrument.kind, notional, fee) >
       availablePaperCash(settings.initialCapital, ledger)
   )
     throw new TradeError('PAPER_INSUFFICIENT_FUNDS');
   const opened = closing?.lots[0].entry;
   const details = {
-    ...(perpetual && { leverage }),
     ...(input.quantity === undefined && { closeAll: true }),
     ...(opened?.strategyName && {
       strategyName: opened.strategyName,

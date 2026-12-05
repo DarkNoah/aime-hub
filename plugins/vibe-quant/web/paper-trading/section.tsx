@@ -14,6 +14,7 @@ import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import type {
   PaperFill,
+  DemoCredentials,
   PaperAccount,
   PaperAccountSettings,
 } from '../../paper-trading';
@@ -145,7 +146,11 @@ export function PaperTradingSection({
       onBusy(false);
     }
   }
-  async function saveAccount(name: string, settings: PaperAccountSettings) {
+  async function saveAccount(
+    name: string,
+    settings: PaperAccountSettings,
+    credentials?: DemoCredentials,
+  ) {
     if (!form || !name || busy || !list) return;
     onBusy(true);
     try {
@@ -158,13 +163,17 @@ export function PaperTradingSection({
           '/paper-trading/groups/' + account.id,
           {
             method: 'PATCH',
-            body: JSON.stringify({
-              entryFee,
-              exitFee,
-              slippageTicks,
-              leverage,
-              perpetualFeePct,
-            }),
+            body: JSON.stringify(
+              settings.accountType === 'crypto'
+                ? { leverage, credentials }
+                : {
+                    entryFee,
+                    exitFee,
+                    slippageTicks,
+                    leverage,
+                    perpetualFeePct,
+                  },
+            ),
           },
         );
         setList(
@@ -177,13 +186,23 @@ export function PaperTradingSection({
             },
         );
         setForm(undefined);
-        toast.success('已保存手续费和滑点');
+        toast.success('已保存交易设置');
         return;
       }
       const created = await pluginRequest<PaperAccount>(
         pluginId,
         '/paper-trading/groups',
-        { method: 'POST', body: JSON.stringify({ name, settings }) },
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            name,
+            settings:
+              settings.accountType === 'crypto'
+                ? { accountType: 'crypto', leverage: settings.leverage }
+                : settings,
+            credentials,
+          }),
+        },
       );
       setList(
         (current) =>
@@ -196,6 +215,25 @@ export function PaperTradingSection({
       if (code === 'PAPER_GROUP_MISSING') {
         removeAccount();
         toast.error('交易账户已不存在');
+      } else if (code.startsWith('DEMO_')) {
+        toast.error(
+          (
+            {
+              DEMO_ACCOUNT_REQUIRED: '请填写 Binance Demo API 密钥',
+              DEMO_REGION_UNAVAILABLE:
+                'Binance Demo 对当前服务所在地区返回了访问限制',
+              DEMO_CLOCK_UNSYNCED:
+                'Binance Demo 拒绝了签名时间，请检查服务器时钟',
+              DEMO_CONNECTION_UNAVAILABLE: '服务暂时无法连接 Binance Demo',
+              DEMO_KEY_VALIDATION_FAILED:
+                '无法验证 Binance Demo 密钥，请检查网络、密钥及权限',
+              DEMO_ACCOUNT_ALREADY_BOUND: '该 Binance Demo 账户已有绑定',
+              DEMO_ACCOUNT_MISMATCH: '请使用原 Binance Demo 账户的密钥',
+              DEMO_LEGACY_HISTORY:
+                '此账户含本地历史记录，请新建账户绑定 Binance Demo',
+            } as Record<string, string>
+          )[code] ?? 'Binance Demo 连接失败',
+        );
       } else if (code === 'PAPER_GROUP_NAME_EXISTS') {
         toast.error('已有同名账户');
       } else {

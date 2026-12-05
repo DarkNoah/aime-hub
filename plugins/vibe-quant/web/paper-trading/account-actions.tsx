@@ -42,6 +42,7 @@ export function AccountActions({
 }) {
   const [action, setAction] = useState<'clear' | 'delete'>();
   const trigger = useRef<HTMLButtonElement>(null);
+  const crypto = account.settings.accountType === 'crypto';
   const clearing = action === 'clear';
   const label = clearing ? '清空记录' : '删除账户';
   async function confirm() {
@@ -66,6 +67,11 @@ export function AccountActions({
       if (error instanceof Error && error.message === 'PAPER_GROUP_MISSING') {
         onDeleted();
         toast.error('交易账户已不存在');
+      } else if (
+        error instanceof Error &&
+        error.message === 'DEMO_ORDER_IN_PROGRESS'
+      ) {
+        toast.error('账户有委托等待 Binance 确认，请在确认后重试');
       } else {
         toast.error(label + '失败，请重试');
       }
@@ -90,7 +96,7 @@ export function AccountActions({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={onEdit}>
-            <Settings2 /> 编辑手续费和滑点
+            <Settings2 /> {crypto ? 'Binance Demo 设置' : '编辑手续费和滑点'}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => setAction('clear')}>
@@ -120,9 +126,13 @@ export function AccountActions({
           <DialogHeader>
             <DialogTitle>{label}</DialogTitle>
             <DialogDescription className="break-words">
-              {clearing
-                ? `将清空「${account.name}」的全部成交和持仓，可用资金恢复为初始资金。已启用的策略会继续交易。`
-                : `将永久删除「${account.name}」及其全部成交、持仓和账户策略。`}
+              {account.settings.execution === 'binance-demo'
+                ? clearing
+                  ? '清空本应用保存的成交批次，Binance Demo 仍保留账户余额和持仓。清空前可先在本应用平仓。'
+                  : '删除本应用的账户、密钥、策略和成交记录。Binance Demo 的余额与持仓仍可在交易所查看。'
+                : clearing
+                  ? `将清空「${account.name}」的全部成交和持仓，可用资金恢复为初始资金。已启用的策略会继续交易。`
+                  : `将永久删除「${account.name}」及其全部成交、持仓和账户策略。`}
               此操作无法撤销。
             </DialogDescription>
           </DialogHeader>

@@ -56,7 +56,6 @@ import {
 import { VoiceLibrary } from '@/components/audio/voice-library';
 import { ChatGoal } from './chat-goal';
 import type { GeneratedAsset } from '@aime/shared/assets';
-import type { WorkspaceFileReference } from '@aime/shared/files';
 import { workspaceAttachmentParts } from '@aime/shared/chat-attachments';
 import { useAssetAttachments } from '@/components/generated-assets/context';
 import { assetsApi } from '@/components/generated-assets/api';
@@ -209,14 +208,12 @@ export function ChatComposer({
   const [assetAttachments, setAssetAttachments] = useState<GeneratedAsset[]>(
     [],
   );
-  const [workspaceAttachments, setWorkspaceAttachments] = useState<
-    WorkspaceFileReference[]
-  >([]);
   const uploads = useChatUploads(async () => {
     if (threadId) return threadId;
     if (ensureUploadThread) return ensureUploadThread(settings);
     throw new ChatApiError('THREAD_NOT_FOUND');
   });
+  const { workspaceAttachments, setWorkspaceAttachments } = uploads;
   const [goalDraft, setGoalDraft] = useState(false);
   const [closingGoal, setClosingGoal] = useState(false);
   const [commandsOpen, setCommandsOpen] = useState(false);
@@ -431,7 +428,7 @@ export function ChatComposer({
       <div className="pointer-events-auto">
         {queue}
         <WorkspaceFileDropZone
-          disabled={pending || !!unavailable || !!stopping}
+          disabled={pending || !!unavailable || !!stopping || drawingOpen}
           onAdd={(reference) => {
             if (pendingRef.current) return;
             if (
@@ -459,7 +456,8 @@ export function ChatComposer({
             className="relative [&_[data-slot=input-group]]:rounded-2xl [&_[data-slot=input-group]]:bg-card"
             multiple
             onFilesAdded={(files) => {
-              if (pendingRef.current || unavailable || stopping) return;
+              if (pendingRef.current || unavailable || stopping || drawingOpen)
+                return;
               retryId.current = null;
               uploads.queue.add(
                 files,
@@ -630,7 +628,7 @@ export function ChatComposer({
               uploadedCount={uploads.items.length + workspaceAttachments.length}
               assets={assetAttachments}
               onChange={setAssetAttachments}
-              disabled={pending || !!unavailable || !!stopping}
+              disabled={pending || !!unavailable || !!stopping || drawingOpen}
             />
             <WorkspaceAttachments
               references={workspaceAttachments}
@@ -811,7 +809,7 @@ export function ChatComposer({
         <DrawingDialog
           image={editingImage}
           initialSnapshot={editingDrawing?.drawing}
-          onCancel={() => {
+          onClose={() => {
             setDrawingOpen(false);
             setEditingDrawing(null);
             setEditingImage(undefined);
@@ -819,29 +817,34 @@ export function ChatComposer({
           onRestoreFocus={() =>
             composer.current?.querySelector('textarea')?.focus()
           }
-          onComplete={(file, snapshot) => {
+          onComplete={async (file, snapshot, destination, signal) => {
             if (pendingRef.current || unavailable || stopping) {
               toast.error(t('assets.composerUnavailable'));
               return false;
             }
-            const added = editingDrawing
-              ? uploads.queue.replaceDrawing(editingDrawing.id, file, snapshot)
-              : editingImage
-                ? uploads.queue.add(
-                    [file],
-                    assetAttachments.length + workspaceAttachments.length,
+            if (destination === 'workspace') {
+              if (
+                !(await uploads.saveDrawing(
+                  file,
+                  signal,
+                  editingDrawing?.id,
+                  assetAttachments.length,
+                ))
+              )
+                return false;
+            } else {
+              const reserved =
+                assetAttachments.length + workspaceAttachments.length;
+              const added = editingDrawing
+                ? uploads.queue.replaceDrawing(
+                    editingDrawing.id,
+                    file,
                     snapshot,
                   )
-                : uploads.queue.addInlineImage(
-                    file,
-                    assetAttachments.length + workspaceAttachments.length,
-                    snapshot,
-                  );
-            if (added) {
-              retryId.current = null;
-              setDrawingOpen(false);
-              setEditingDrawing(null);
-              setEditingImage(undefined);
+                : editingImage
+                  ? uploads.queue.add([file], reserved, snapshot)
+                  : uploads.queue.addInlineImage(file, reserved, snapshot);
+              if (!added) return false;
               toast.success(
                 t(
                   editingImage
@@ -852,7 +855,8 @@ export function ChatComposer({
                 ),
               );
             }
-            return added;
+            retryId.current = null;
+            return true;
           }}
         />
       )}

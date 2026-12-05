@@ -13,17 +13,23 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
+export type DrawingDestination = 'message' | 'workspace';
 export type DrawingDialogProps = {
   image?: ImageEditSource;
   initialSnapshot?: TLEditorSnapshot;
-  onComplete: (file: File, snapshot: TLEditorSnapshot) => boolean;
-  onCancel: () => void;
+  onComplete: (
+    file: File,
+    snapshot: TLEditorSnapshot,
+    destination: DrawingDestination,
+    signal: AbortSignal,
+  ) => Promise<boolean>;
+  onClose: () => void;
   onRestoreFocus: () => void;
 };
 
 export function DrawingDialog({
   onComplete,
-  onCancel,
+  onClose,
   onRestoreFocus,
   initialSnapshot,
   image,
@@ -58,7 +64,7 @@ export function DrawingDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onCancel();
+        if (!open) onClose();
       }}
     >
       <DialogContent
@@ -103,6 +109,7 @@ export function DrawingDialog({
             image={image}
             initialSnapshot={initialSnapshot}
             onComplete={onComplete}
+            onClose={onClose}
             actionsContainer={actionsContainer}
           />
         ) : (

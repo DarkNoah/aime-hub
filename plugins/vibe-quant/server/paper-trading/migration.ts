@@ -67,3 +67,31 @@ export class PaperCryptoQuantities1796515201000 implements MigrationInterface {
     );
   }
 }
+
+export const demoAccounts = 'plugin_vibe_quant_demo_accounts';
+export const demoOrders = 'plugin_vibe_quant_demo_orders';
+
+export class BinanceDemoOrders1796515202000 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(
+      "UPDATE plugin_vibe_quant_paper_strategies SET stopped_at=now(),notice='切换 Binance Demo 后请重新注册策略' WHERE engine='binance' AND stopped_at IS NULL",
+    );
+    await db.query(`CREATE TABLE ${demoAccounts} (
+      group_id uuid PRIMARY KEY REFERENCES plugin_vibe_quant_paper_groups ON DELETE CASCADE,
+      exchange_uid text NOT NULL UNIQUE, credentials text NOT NULL)`);
+    await db.query(`CREATE TABLE ${demoOrders} (
+      group_id uuid NOT NULL REFERENCES ${demoAccounts} ON DELETE CASCADE, id uuid NOT NULL,
+      sequence bigint GENERATED ALWAYS AS IDENTITY, request jsonb NOT NULL, intent jsonb NOT NULL, state text NOT NULL DEFAULT 'queued',
+      due timestamptz NOT NULL DEFAULT now(), claim uuid, reason text, hidden boolean NOT NULL DEFAULT false, misses integer NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY(group_id,id))`);
+    await db.query(
+      `CREATE INDEX demo_account_queue ON ${demoOrders}(group_id,sequence) WHERE state IN ('queued','sent')`,
+    );
+    await db.query(
+      `CREATE INDEX demo_due_orders ON ${demoOrders}(due) WHERE state IN ('queued','sent')`,
+    );
+  }
+  async down(db: QueryRunner) {
+    await db.query(`DROP TABLE ${demoOrders}, ${demoAccounts}`);
+  }
+}

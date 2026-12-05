@@ -158,6 +158,7 @@ const plugins = new PluginService(
     if (!rowCount) throw new Error('USER_UNAVAILABLE');
     await threads.runPluginMessage(userId, threadId, messageId, prompt);
   },
+  env.BETTER_AUTH_SECRET,
 );
 await syncPluginSkills(workspaceRoot);
 const disposePluginSkills = registerPluginSkillAccess(

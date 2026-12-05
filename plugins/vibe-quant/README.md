@@ -390,7 +390,7 @@ K 线工具 `market_bars` 复用标的对应引擎的行情存储及主连修复
 
 模拟账户支持两个手动交易工具。
 
-- `paper_order` 指定 `group_id`。立即买入传 `action="buy"`、实际标的 `symbol` 和 `quantity`。离场传 `action="close"` 和持仓的 `entry_id`，可传 `quantity` 部分离场，省略则全部离场。重试同一笔委托可复用 `order_id`（UUID）。国内股票按股、期货与期权按手。加密账户用 USDT 结算。现货使用 `BINANCE.BTCUSDT`，USDT 永续使用 `BINANCE.BTCUSDT-PERP`，数量按基础币填写。永续支持 `short` 开空和委托参数 `leverage`（模拟范围 1–20）。手续费按完整名义成交额计收，保证金按开仓杠杆锁定。
+- `paper_order` 指定 `group_id`。立即买入传 `action="buy"`、实际标的 `symbol` 和 `quantity`。离场传 `action="close"` 和持仓的 `entry_id`，可传 `quantity` 部分离场，省略则全部离场。重试同一笔委托可复用 `order_id`（UUID）。国内股票按股、期货与期权按手。加密账户连接 Binance Demo Trading。创建时填写本人 Demo 账户的 HMAC API Key 和 Secret，支持在账户设置中轮换同一账户的密钥。现货使用 `BINANCE.BTCUSDT`，USDT 永续使用 `BINANCE.BTCUSDT-PERP`，数量按基础币填写。永续支持 `short` 和 `leverage`（界面范围 1–20，交易所校验合约限额）。现货与永续分别读取模拟钱包。市价、成交数量和手续费以交易所回报为准。待确认委托沿用同一订单 ID 查询。清空应用记录或删除本地绑定不会重置 Binance 账户。原本地加密账户保留历史，已有记录的账户通过新建绑定开始 Demo 交易。
 - `paper_positions` 默认查询模拟交易页选中的个人账户，可传 `group_id` 指定其他个人模拟账户。返回每笔持仓的成本均价、剩余数量、最新报价及时间、浮动盈亏和收益率，以及账户权益、可用资金、已实现盈亏和累计手续费。金额单位见 `currency`（CNY 或 USDT），`return_pct` 为百分数。缺少持仓估值时，对应盈亏和账户总估值为 `null`。
 
 临时模拟策略通过 `paper_strategy_guide` 读取脚本接口，`paper_strategy_list` 查询账户与当前注册，`paper_strategy_create` 绑定指定账户和创建线程，`paper_strategy_stop` 立即停止。脚本监听缓存行情、提交方向信号，国内账户由 SDK 智能选约，加密账户直接交易信号指定的现货或永续，成交与持仓计入账户。完整示例见 [临时模拟交易脚本](sdk/PAPER-SCRIPTS.md)。

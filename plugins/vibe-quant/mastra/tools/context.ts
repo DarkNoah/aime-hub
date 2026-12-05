@@ -15,7 +15,6 @@ import type { ChartExtrasRequest } from '../../server/chart-image/context.js';
 import type { ChartImageExtras } from '../../chart-image.js';
 
 import type { PaperStrategyStore } from '../../server/paper-strategies/store.js';
-import type { StrategySubscriptions } from '../../server/sdk/subscriptions.js';
 import {
   TradeError,
   type PaperMarket,
@@ -23,7 +22,6 @@ import {
 
 export interface QuantDependencies {
   paperMarket: PaperMarket;
-  binanceSubscriptions?: Pick<StrategySubscriptions, 'retain' | 'release'>;
   paper?: PaperStrategyStore;
   chartExtras: (request: ChartExtrasRequest) => Promise<ChartImageExtras>;
   market: Pick<MarketStore, 'bars'>;

@@ -2053,7 +2053,24 @@ test(
         };
       else if (path === 'paper-trading/groups') {
         if (request.method() === 'POST') {
-          account = { id: 'crypto-account', ...request.postDataJSON() };
+          const { settings, name, credentials } = request.postDataJSON();
+          assert.deepEqual(settings, { accountType: 'crypto', leverage: 5 });
+          assert.deepEqual(credentials, {
+            apiKey: 'fixture-api-key',
+            apiSecret: 'fixture-api-secret',
+          });
+          account = {
+            id: 'crypto-account',
+            name,
+            settings: {
+              ...settings,
+              execution: 'binance-demo',
+              initialCapital: 0,
+              slippageTicks: 0,
+              entryFee: { mode: 'percent', value: 0 },
+              exitFee: { mode: 'percent', value: 0 },
+            },
+          };
           json = account;
         } else
           json = {
@@ -2064,6 +2081,19 @@ test(
       } else if (path.endsWith('/activity'))
         json = { latest: fills.at(-1)?.id ?? null, strategies: [] };
       else if (path === 'paper-trading/groups/crypto-account') json = fills;
+      else if (path.endsWith('/demo'))
+        json = {
+          wallet: {
+            spot: [{ asset: 'USDT', free: '5000', locked: '0' }],
+            futures: {
+              available: '2500',
+              wallet: '2700',
+              unrealized: '3',
+              positions: [],
+            },
+          },
+          orders: [],
+        };
       else if (path === 'paper-trading/instruments') {
         assert.equal(url.searchParams.get('accountType'), 'crypto');
         json = { items: pairs, nextCursor: null };
@@ -2107,18 +2137,17 @@ test(
     assert.match(await dialog.getByLabel('账户类型').innerText(), /加密货币/);
     await dialog.getByLabel('账户名称').fill('加密账户');
     await dialog.getByLabel('永续默认杠杆（倍）').fill('5');
-    await dialog.getByLabel('现货买入手续费（%）').fill('0.08');
+    assert.equal(await dialog.getByLabel('现货买入手续费（%）').count(), 0);
+    await dialog
+      .getByLabel('Demo API Key', { exact: true })
+      .fill('fixture-api-key');
+    await dialog
+      .getByLabel('Demo API Secret', { exact: true })
+      .fill('fixture-api-secret');
     await dialog.getByRole('button', { name: '创建账户' }).click();
     await dialog.waitFor({ state: 'hidden' });
-    assert.deepEqual(account.settings, {
-      accountType: 'crypto',
-      initialCapital: 10000,
-      leverage: 5,
-      perpetualFeePct: 0.05,
-      entryFee: { mode: 'percent', value: 0.08 },
-      exitFee: { mode: 'percent', value: 0.1 },
-      slippageTicks: 0,
-    });
+    assert.equal(account.settings.execution, 'binance-demo');
+    await records.getByText('现货可用 USDT · 5000').waitFor();
     const ticket = records.getByRole('region', { name: '模拟下单' });
     await ticket.getByRole('button', { name: '做空' }).click();
     const size = ticket.getByLabel('开仓数量（BTC）');

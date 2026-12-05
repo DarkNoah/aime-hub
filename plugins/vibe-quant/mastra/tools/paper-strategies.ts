@@ -59,7 +59,22 @@ export function createPaperStrategyTools(
               paper.groups(userId),
               paper.list(userId, input.group_id, input.include_stopped),
             ]);
-            return { groups, strategies };
+            return {
+              groups: groups.map((g) =>
+                g.settings.execution === 'binance-demo'
+                  ? {
+                      ...g,
+                      settings: {
+                        accountType: 'crypto',
+                        execution: 'binance-demo',
+                        leverage: g.settings.leverage,
+                      },
+                      wallet_tool: 'paper_positions',
+                    }
+                  : g,
+              ),
+              strategies,
+            };
           }),
       }),
     ),

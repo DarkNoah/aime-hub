@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createPortal } from 'react-dom';
-import { Check, LoaderCircle } from 'lucide-react';
+import { Check, FolderDown, LoaderCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   Tldraw,
@@ -18,7 +18,7 @@ import { MAX_IMAGE_BYTES } from '@aime/shared/threads';
 import { FILE_UPLOAD_MAX_SIZE } from '@aime/shared/files';
 import { Button } from '@/components/ui/button';
 import { useTheme } from '@/components/theme/context';
-import type { DrawingDialogProps } from './drawing-dialog';
+import type { DrawingDestination, DrawingDialogProps } from './drawing-dialog';
 import {
   drawingImageId,
   insertDrawingImage,
@@ -32,16 +32,20 @@ const components: TLComponents = { MainMenu: null, PageMenu: null };
 
 export function DrawingCanvas({
   onComplete,
+  onClose,
   initialSnapshot,
   image,
   actionsContainer,
-}: Pick<DrawingDialogProps, 'onComplete' | 'initialSnapshot' | 'image'> & {
+}: Pick<
+  DrawingDialogProps,
+  'onComplete' | 'onClose' | 'initialSnapshot' | 'image'
+> & {
   actionsContainer: HTMLElement | null;
 }) {
   const { t, i18n } = useTranslation();
   const { resolvedTheme } = useTheme();
   const [editor, setEditor] = useState<Editor>();
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<DrawingDestination | null>(null);
   const [imageStatus, setImageStatus] = useState<'loading' | 'ready' | 'error'>(
     image ? 'loading' : 'ready',
   );
@@ -91,7 +95,7 @@ export function DrawingCanvas({
     });
   }, [editor, resolvedTheme, i18n.language]);
 
-  async function complete() {
+  async function complete(destination: DrawingDestination) {
     if (!editor || active.current || imageStatus !== 'ready') return;
     editor.complete();
     const ids = [...editor.getCurrentPageShapeIds()];
@@ -99,7 +103,7 @@ export function DrawingCanvas({
     const snapshot = getSnapshot(editor.store);
     const controller = new AbortController();
     active.current = controller;
-    setExporting(true);
+    setExporting(destination);
     editor.updateInstanceState({ isReadonly: true });
     try {
       // Bound raster dimensions before encoding even a very spread-out canvas.
@@ -120,6 +124,10 @@ export function DrawingCanvas({
             (bounds?.h ?? 1) + (imageBounds ? 0 : 64),
           ),
       );
+      const byteLimit =
+        destination === 'workspace' || imageBounds
+          ? FILE_UPLOAD_MAX_SIZE
+          : MAX_IMAGE_BYTES;
       for (let attempt = 0; attempt < 6; attempt++) {
         const { blob } = await editor.toImage(ids, {
           format: 'png',
@@ -130,11 +138,8 @@ export function DrawingCanvas({
           scale,
         });
         controller.signal.throwIfAborted();
-        if (
-          blob.size > 0 &&
-          blob.size <= (imageBounds ? FILE_UPLOAD_MAX_SIZE : MAX_IMAGE_BYTES)
-        ) {
-          onComplete(
+        if (blob.size > 0 && blob.size <= byteLimit) {
+          const added = await onComplete(
             new File(
               [blob],
               `${imageBounds ? 'annotated' : 'drawing'}-${Date.now()}.png`,
@@ -143,12 +148,15 @@ export function DrawingCanvas({
               },
             ),
             snapshot,
+            destination,
+            controller.signal,
           );
+          if (added && !controller.signal.aborted) onClose();
           return;
         }
         scale *= 0.65;
       }
-      throw new Error('Drawing exceeds the inline image limit');
+      throw new Error('Drawing exceeds the export limit');
     } catch {
       if (!controller.signal.aborted)
         toast.error(t('chat.drawing.exportFailed'));
@@ -156,7 +164,7 @@ export function DrawingCanvas({
       if (!controller.signal.aborted) {
         editor.updateInstanceState({ isReadonly: false });
         active.current = null;
-        setExporting(false);
+        setExporting(null);
       }
     }
   }
@@ -200,17 +208,41 @@ export function DrawingCanvas({
       )}
       {actionsContainer &&
         createPortal(
-          <Button
-            type="button"
-            size="sm"
-            className="rounded-full shadow-sm"
-            disabled={!hasShapes || exporting || imageStatus !== 'ready'}
-            aria-busy={exporting}
-            onClick={() => void complete()}
-          >
-            {exporting ? <LoaderCircle className="animate-spin" /> : <Check />}
-            {t('chat.drawing.complete')}
-          </Button>,
+          <div className="flex items-center gap-2">
+            {!image && !editor?.getShape(drawingImageId) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="rounded-full shadow-sm"
+                disabled={!hasShapes || !!exporting}
+                aria-busy={exporting === 'workspace'}
+                onClick={() => void complete('workspace')}
+              >
+                {exporting === 'workspace' ? (
+                  <LoaderCircle className="animate-spin" />
+                ) : (
+                  <FolderDown />
+                )}
+                {t('chat.drawing.saveToWorkspace')}
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              className="rounded-full shadow-sm"
+              disabled={!hasShapes || !!exporting || imageStatus !== 'ready'}
+              aria-busy={exporting === 'message'}
+              onClick={() => void complete('message')}
+            >
+              {exporting === 'message' ? (
+                <LoaderCircle className="animate-spin" />
+              ) : (
+                <Check />
+              )}
+              {t('chat.drawing.complete')}
+            </Button>
+          </div>,
           actionsContainer,
         )}
     </div>

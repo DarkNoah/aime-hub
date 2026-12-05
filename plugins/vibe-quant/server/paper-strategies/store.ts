@@ -98,14 +98,23 @@ export class PaperStrategyStore {
     );
     if (!row) throw new StrategyError('PAPER_STRATEGY_NOT_FOUND', 404);
     const positions = await strategyPositions(this.db, row.groupId, row.name);
-    const quotes = await this.market().store.quotes(row.engine, [
+    const symbols = [
       ...new Set([
         row.signalSymbol,
         ...row.symbols,
         ...positions.map((p) => p.symbol),
       ]),
-    ]);
-    return { ...row, positions, quotes };
+    ];
+    const market = this.market();
+    const demo = row.engine === 'binance' ? market.demo : undefined;
+    const quotes = demo
+      ? await demo.quotes(symbols)
+      : await market.store.quotes(row.engine, symbols);
+    const lastOrders =
+      demo && Array.isArray(row.lastOrders)
+        ? await demo.strategyResults(row.groupId, row.lastOrders)
+        : row.lastOrders;
+    return { ...row, positions, quotes, lastOrders };
   }
 
   async create(
@@ -121,13 +130,16 @@ export class PaperStrategyStore {
       throw new StrategyError('PAPER_INVALID_TIME_WINDOW');
     const spec = await inspectScript(input.source);
     spec.symbols = [...new Set([spec.signalSymbol, ...spec.symbols])];
-    const { config, state } = this.market();
+    const { config, state, demo } = this.market();
     const engine = marketEngine(config, spec.signalSymbol);
     if (!marketEngines(config).includes(engine))
       throw new StrategyError('PAPER_ENGINE_CHANGED');
     for (const symbol of spec.symbols) {
       signal?.throwIfAborted();
-      const item = await state.instrument(engine, symbol);
+      const item =
+        engine === 'binance' && demo
+          ? await demo.instrument(symbol)
+          : await state.instrument(engine, symbol);
       if (
         !item ||
         (engine === 'binance') !== symbol.startsWith('BINANCE.') ||
@@ -144,6 +156,8 @@ export class PaperStrategyStore {
       if (!group) throw new StrategyError('PAPER_GROUP_MISSING', 404);
       if ((group.settings.accountType === 'crypto') !== (engine === 'binance'))
         throw new StrategyError('PAPER_ACCOUNT_TYPE_MISMATCH');
+      if (engine === 'binance' && group.settings.execution !== 'binance-demo')
+        throw new StrategyError('DEMO_ACCOUNT_REQUIRED');
       signal?.throwIfAborted();
       await tx.query(
         `UPDATE ${registrations} SET stopped_at=ends_at WHERE group_id=$1 AND name=$2 AND stopped_at IS NULL AND ends_at<=now()`,

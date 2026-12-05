@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ArrowUp, X } from 'lucide-react';
 import { MAX_CHAT_FILES } from '@aime/shared/threads';
+import { workspaceReferencePath } from '@aime/shared/files';
 import {
   roomAgentMention,
   type GroupChatAgent,
@@ -20,6 +21,7 @@ import {
 import { ChatCommandTextarea } from '@/components/chat/chat-command-textarea';
 import { ComposerAttachmentMenu } from '@/components/chat/composer-attachment-menu';
 import { ComposerAttachments } from '@/components/chat/composer-attachments';
+import { WorkspaceAttachments } from '@/components/chat/workspace-attachments';
 import { DrawingDialog } from '@/components/chat/drawing-dialog';
 import { useChatUploads } from '@/components/chat/use-chat-uploads';
 import type { ChatUpload } from '@/components/chat/chat-uploads';
@@ -80,6 +82,7 @@ export function RoomComposer({
     if (!fileThreadId) throw new Error('Room workspace is unavailable');
     return fileThreadId;
   });
+  const { workspaceAttachments, setWorkspaceAttachments } = uploads;
   const mentionMembers = [
     ...agents,
     ...a2aMembers.filter((member) => !member.revokedAt),
@@ -149,7 +152,10 @@ export function RoomComposer({
 
   function openDrawing() {
     if (busy.current || !fileThreadId || capturing) return;
-    if (uploads.queue.getSnapshot().length >= MAX_CHAT_FILES) {
+    if (
+      uploads.queue.getSnapshot().length + workspaceAttachments.length >=
+      MAX_CHAT_FILES
+    ) {
       toast.error(t('assets.limit', { count: MAX_CHAT_FILES }));
       return;
     }
@@ -166,7 +172,7 @@ export function RoomComposer({
         multiple
         onFilesAdded={(files) => {
           if (busy.current || !fileThreadId || drawingOpen) return;
-          uploads.queue.add(files);
+          uploads.queue.add(files, workspaceAttachments.length);
         }}
         onSubmit={async ({ text: draft }) => {
           const attached = uploads.queue.getSnapshot();
@@ -175,13 +181,19 @@ export function RoomComposer({
             capturing ||
             drawingOpen ||
             attached.some((item) => item.status !== 'done' || !item.path) ||
-            (!draft.trim() && !attached.length)
+            (!draft.trim() && !attached.length && !workspaceAttachments.length)
           )
             throw new Error('Unavailable');
-          const files = attached.map((item) => ({
-            path: `./${item.path}`,
-            name: item.file.name,
-          }));
+          const files = [
+            ...attached.map((item) => ({
+              path: `./${item.path}`,
+              name: item.file.name,
+            })),
+            ...workspaceAttachments.map((reference) => ({
+              path: workspaceReferencePath(reference),
+              name: reference.path.split('/').at(-1)!,
+            })),
+          ];
           const body =
             draft.trim() || files.map((file) => file.name).join(', ');
           const signature = JSON.stringify({ text: body, replyToId, files });
@@ -195,6 +207,7 @@ export function RoomComposer({
           try {
             await onSend(attempt.id, body, replyToId, files);
             uploads.queue.commit();
+            setWorkspaceAttachments([]);
             clear(draft);
             retry.current = null;
           } catch (cause) {
@@ -234,6 +247,15 @@ export function RoomComposer({
             setDrawingOpen(true);
           }}
         />
+        <WorkspaceAttachments
+          references={workspaceAttachments}
+          disabled={pending}
+          onRemove={(reference) =>
+            setWorkspaceAttachments((previous) =>
+              previous.filter((item) => item !== reference),
+            )
+          }
+        />
         <PromptInputBody>
           <ChatCommandTextarea
             inputRef={textarea}
@@ -268,7 +290,9 @@ export function RoomComposer({
               capturing ||
               drawingOpen ||
               uploads.blocked ||
-              (!text.trim() && !uploads.items.length)
+              (!text.trim() &&
+                !uploads.items.length &&
+                !workspaceAttachments.length)
             }
             status={pending ? 'submitted' : 'ready'}
             aria-label={t('groupChat.send')}
@@ -281,20 +305,23 @@ export function RoomComposer({
       {drawingOpen && (
         <DrawingDialog
           initialSnapshot={editingDrawing?.drawing}
-          onCancel={() => {
+          onClose={() => {
             setDrawingOpen(false);
             setEditingDrawing(null);
           }}
           onRestoreFocus={() => textarea.current?.focus()}
-          onComplete={(file, snapshot) => {
+          onComplete={async (file, snapshot, destination, signal) => {
             if (busy.current || !fileThreadId) return false;
-            // Room attachments are durable workspace files, including drawings.
+            if (destination === 'workspace')
+              return uploads.saveDrawing(file, signal, editingDrawing?.id);
             const added = editingDrawing
               ? uploads.queue.replaceDrawing(editingDrawing.id, file, snapshot)
-              : uploads.queue.add([file], 0, snapshot);
-            if (added) {
-              setDrawingOpen(false);
-              setEditingDrawing(null);
+              : uploads.queue.add(
+                  [file],
+                  workspaceAttachments.length,
+                  snapshot,
+                );
+            if (added)
               toast.success(
                 t(
                   editingDrawing
@@ -302,7 +329,6 @@ export function RoomComposer({
                     : 'chat.drawing.added',
                 ),
               );
-            }
             return added;
           }}
         />

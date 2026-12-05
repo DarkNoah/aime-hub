@@ -28,6 +28,7 @@ import type {
   ToolDependencies,
   ToolRegistryOptions,
 } from '@app/plugin-sdk/tools';
+import { SecretBox } from '../../lib/secret-box.js';
 import { PluginLifecycle } from './lifecycle.js';
 import { createPluginRuntime, type PluginRuntimeOptions } from './runtime.js';
 import { PluginAccessService } from './access.js';
@@ -79,6 +80,7 @@ export class PluginService {
     notifications?: (pluginId: string) => PluginNotifications,
     resolveTextModel?: PluginContext['resolveTextModel'],
     triggerThread?: PluginContext['triggerThread'],
+    encryptionSecret?: string,
   ) {
     this.access = new PluginAccessService(database);
     const ids = new Set<string>();
@@ -91,6 +93,9 @@ export class PluginService {
       const server = definition.createServer({
         id,
         database,
+        secrets: encryptionSecret
+          ? new SecretBox(encryptionSecret, `plugin:${id}:credentials:v1`)
+          : undefined,
         web,
         resolveTextModel,
         notifications: notifications?.(id),

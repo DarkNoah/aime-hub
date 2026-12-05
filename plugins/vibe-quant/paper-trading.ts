@@ -37,6 +37,7 @@ export const paperMaxLeverage = 20;
 export interface PaperAccountSettings {
   /** Absent on existing domestic accounts. */
   accountType?: PaperAccountType;
+  execution?: 'binance-demo';
   leverage?: number;
   perpetualFeePct?: number;
   initialCapital: number;
@@ -118,7 +119,35 @@ export interface PaperAccount {
   name: string;
   settings: PaperAccountSettings;
 }
+export interface DemoCredentials {
+  apiKey: string;
+  apiSecret: string;
+}
+export interface DemoWallet {
+  spot: { asset: string; free: string; locked: string }[] | null;
+  futures: {
+    available: string;
+    wallet: string;
+    unrealized: string;
+    positions: {
+      symbol: string;
+      positionSide: string;
+      positionAmt: string;
+      entryPrice: string;
+      markPrice: string;
+      unRealizedProfit: string;
+    }[];
+  } | null;
+}
+export interface DemoPending {
+  pending: true;
+  id: string;
+  groupId: string;
+}
 export interface PaperFill {
+  exchangeOrderId?: string;
+  commissions?: { asset: string; amount: number }[];
+  baseCommission?: number;
   strategyId?: string;
   strategyName?: string;
   signalDirection?: PaperSide;
@@ -198,7 +227,8 @@ export function paperCapitalRequired(
   );
 }
 export function entryFeeShare(entry: PaperFill, quantity: number) {
-  return (entry.fee ?? 0) * (quantity / entry.quantity);
+  const acquired = entry.quantity - (entry.baseCommission ?? 0);
+  return acquired > 0 ? (entry.fee ?? 0) * (quantity / acquired) : 0;
 }
 export function availablePaperCash(
   initialCapital: number,
@@ -273,7 +303,12 @@ export function paperLedger(fills: PaperFill[]) {
     const fee = fill.fee ?? 0;
     fees += fee;
     if (fill.entryId === null) {
-      lots.set(fill.id, { entry: fill, remaining: fill.quantity });
+      lots.set(fill.id, {
+        entry: fill,
+        remaining: fill.baseCommission
+          ? cryptoPrecision(fill.quantity - fill.baseCommission)
+          : fill.quantity,
+      });
       basis += fill.price * fill.quantity * fill.multiplier;
     } else {
       let closePnl = 0;

@@ -98,61 +98,76 @@ export function PaperRecords({
   const start = Math.max(0, fills.length - page * 20);
   return (
     <section className="min-w-0 space-y-3">
-      <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/60 p-3 text-xs @sm/paper:grid-cols-3">
-        <div>
-          <dt className="text-muted-foreground">初始资金（{currency}）</dt>
-          <dd className="mt-1 text-base font-semibold tabular-nums">
-            {money(settings.initialCapital)}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">账户权益（{currency}）</dt>
-          <dd className="mt-1 text-base font-semibold tabular-nums">
-            {money(total === null ? null : settings.initialCapital + total)}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">可用资金（{currency}）</dt>
-          <dd className="mt-1 text-base font-semibold tabular-nums">
-            {money(availableCash)}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">已实现盈亏（{currency}）</dt>
-          <dd className="mt-1 text-base font-semibold tabular-nums">
-            {signedValue(realized, money)}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">浮动盈亏（{currency}）</dt>
-          <dd className="mt-1 text-base font-semibold tabular-nums">
-            {signedValue(floating, money)}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">账户收益率</dt>
-          <dd className="mt-1 text-base font-semibold tabular-nums">
-            {percent(total === null ? null : total / settings.initialCapital)}
-          </dd>
-        </div>
-      </dl>
-      <p className="text-xs text-muted-foreground">
-        {crypto ? '现货买入手续费' : '入场手续费'} {feeText(settings.entryFee)}{' '}
-        · {crypto ? '现货卖出手续费' : '离场手续费'} {feeText(settings.exitFee)}{' '}
-        · 累计手续费 {money(ledger.fees)} {currency} · 滑点{' '}
-        {settings.slippageTicks} 跳
-      </p>
-      <p className="text-xs text-muted-foreground">
-        {crypto ? (
-          `现货全额买入。USDT 永续按开仓杠杆占用保证金，默认 ${settings.leverage}×，开平仓手续费 ${settings.perpetualFeePct}%。手续费按成交额折算为 USDT。模拟账本暂未计入永续资金费和自动强平。`
-        ) : (
-          <>
-            股票与期权按成交额全额占用资金，期货按开仓名义金额的{' '}
-            {paperFutureMarginRate * 100}%
-            占用模拟保证金。账户收益率按扣费后的总盈亏除以初始资金计算。
-          </>
-        )}
-      </p>
+      {settings.execution !== 'binance-demo' && (
+        <>
+          <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/60 p-3 text-xs @sm/paper:grid-cols-3">
+            <div>
+              <dt className="text-muted-foreground">初始资金（{currency}）</dt>
+              <dd className="mt-1 text-base font-semibold tabular-nums">
+                {money(settings.initialCapital)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">账户权益（{currency}）</dt>
+              <dd className="mt-1 text-base font-semibold tabular-nums">
+                {money(total === null ? null : settings.initialCapital + total)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">可用资金（{currency}）</dt>
+              <dd className="mt-1 text-base font-semibold tabular-nums">
+                {money(availableCash)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">
+                已实现盈亏（{currency}）
+              </dt>
+              <dd className="mt-1 text-base font-semibold tabular-nums">
+                {signedValue(realized, money)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">浮动盈亏（{currency}）</dt>
+              <dd className="mt-1 text-base font-semibold tabular-nums">
+                {signedValue(floating, money)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">账户收益率</dt>
+              <dd className="mt-1 text-base font-semibold tabular-nums">
+                {percent(
+                  total === null ? null : total / settings.initialCapital,
+                )}
+              </dd>
+            </div>
+          </dl>
+          <p className="text-xs text-muted-foreground">
+            {crypto ? '现货买入手续费' : '入场手续费'}{' '}
+            {feeText(settings.entryFee)} ·{' '}
+            {crypto ? '现货卖出手续费' : '离场手续费'}{' '}
+            {feeText(settings.exitFee)} · 累计手续费 {money(ledger.fees)}{' '}
+            {currency} · 滑点 {settings.slippageTicks} 跳
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {crypto ? (
+              `现货全额买入。USDT 永续按开仓杠杆占用保证金，默认 ${settings.leverage}×，开平仓手续费 ${settings.perpetualFeePct}%。手续费按成交额折算为 USDT。模拟账本暂未计入永续资金费和自动强平。`
+            ) : (
+              <>
+                股票与期权按成交额全额占用资金，期货按开仓名义金额的{' '}
+                {paperFutureMarginRate * 100}%
+                占用模拟保证金。账户收益率按扣费后的总盈亏除以初始资金计算。
+              </>
+            )}
+          </p>
+        </>
+      )}
+      {settings.execution === 'binance-demo' && (
+        <p className="text-xs text-muted-foreground">
+          以下为本应用的成交批次。批次盈亏计入 USDT
+          和基础币手续费，其他币种手续费按原币显示。资金费体现在永续钱包中。
+        </p>
+      )}
       <Tabs defaultValue="history">
         <TabsList>
           <TabsTrigger value="history">成交记录 · {fills.length}</TabsTrigger>
@@ -202,7 +217,11 @@ export function PaperRecords({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={busy || entry.engine !== engine}
+                  disabled={
+                    busy ||
+                    entry.engine !== engine ||
+                    (crypto && !entry.exchangeOrderId)
+                  }
                   title={
                     entry.engine !== engine
                       ? '请切回 ' + entry.engine + ' 行情源'
@@ -250,8 +269,12 @@ export function PaperRecords({
                       <p className="text-muted-foreground">
                         {dateTime(f.time)} · {f.quantity}{' '}
                         {paperQuantityUnit(f.kind, f.symbol)} ×{' '}
-                        {priceText(f.price)} · 手续费 {money(f.fee ?? 0)}{' '}
-                        {currency}
+                        {priceText(f.price)} · 手续费{' '}
+                        {f.commissions
+                          ? f.commissions
+                              .map((c) => money(c.amount) + ' ' + c.asset)
+                              .join(' + ') || '0'
+                          : money(f.fee ?? 0) + ' ' + currency}
                       </p>
                       {f.entryId && (
                         <p>

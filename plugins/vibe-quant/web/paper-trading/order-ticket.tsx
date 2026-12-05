@@ -3,7 +3,9 @@ import { randomUUID } from '@aime/shared/uuid';
 import { pluginRequest, PluginRequestError } from '@app/plugin-sdk/web';
 import { Badge, Button, Input, Label } from '@app/plugin-ui';
 import { toast } from 'sonner';
-import type { Engine } from '../../shared';
+import { useMarketSearch } from '../use-market-search';
+import type { DemoPending } from '../../paper-trading';
+import type { Engine, Instrument } from '../../shared';
 import {
   entryFeeShare,
   executionPrice,
@@ -33,6 +35,16 @@ import { useMarketView } from '../use-market-view';
 import { priceText } from './records';
 
 const messages: Record<string, string> = {
+  DEMO_RECORD_CLEARED: '该历史委托的本地记录已清空',
+  DEMO_ORDER_NOT_FOUND: 'Binance Demo 已确认未收到该笔委托，可重新下单',
+  PAPER_SIGNAL_EXPIRED: '委托已过期，可核对行情后重新下单',
+  DEMO_CANCELED: 'Binance Demo 已撤销该笔委托',
+  DEMO_EXPIRED: '该笔委托已在 Binance Demo 过期',
+  DEMO_EXPIRED_IN_MATCH: '该笔委托已在 Binance Demo 撮合时过期',
+  DEMO_REJECTED: 'Binance Demo 已拒绝该笔委托',
+  DEMO_ORDER_IN_PROGRESS: '账户已有委托等待 Binance 确认',
+  DEMO_OPPOSITE_POSITION: '单向持仓模式下请先平掉反向持仓',
+  DEMO_ACCOUNT_REQUIRED: '请先绑定 Binance Demo 账户',
   PAPER_QUOTE_UNAVAILABLE: '当前合约暂无可成交的实时报价',
   PAPER_POSITION_CHANGED: '可离场数量已变化，请核对最新持仓',
   PAPER_MULTIPLIER_MISSING: '合约乘数尚未同步',
@@ -61,7 +73,7 @@ export function OrderTicket({
   closing,
   mark,
   quoteFailed,
-  ready,
+  fills,
   busy,
   onBusy,
   onChange,
@@ -77,7 +89,7 @@ export function OrderTicket({
   closing?: PaperPosition;
   mark?: PaperMark;
   quoteFailed?: boolean;
-  ready: boolean;
+  fills?: PaperFill[];
   busy: boolean;
   onBusy: (value: boolean) => void;
   onChange: (target: PaperOrderTarget | null) => void;
@@ -96,11 +108,29 @@ export function OrderTicket({
   useEffect(() => {
     ticket.current?.scrollIntoView({ block: 'nearest' });
   }, [target]);
-  const activeSymbol = engine ? symbol : '';
-  const view = useMarketView(pluginId, activeSymbol, 0, engine, 'paper');
-  const item = view?.view?.instrument;
-  const stock = item?.kind === 'stock';
   const crypto = account.settings.accountType === 'crypto';
+  const demo = account.settings.execution === 'binance-demo';
+  const activeSymbol = engine ? symbol : '';
+  const view = useMarketView(
+    pluginId,
+    crypto ? '' : activeSymbol,
+    0,
+    engine,
+    'paper',
+  );
+  const catalog = useMarketSearch<Instrument>(
+    pluginId,
+    demo && symbol.startsWith('BINANCE.')
+      ? '/paper-trading/instruments?accountType=crypto&q=' +
+          encodeURIComponent(symbol)
+      : null,
+    0,
+    0,
+  );
+  const item = crypto
+    ? catalog.items.find((i) => i.symbol === symbol)
+    : view?.view?.instrument;
+  const stock = item?.kind === 'stock';
   const perpetual = isPerpetual(symbol);
   const currency = paperCurrency(account.settings);
   const [leverageInput, setLeverage] = useState<string>();
@@ -118,10 +148,17 @@ export function OrderTicket({
         symbol,
       )
     : '手';
+  const closeSize =
+    closing && demo
+      ? Number(
+          (
+            Math.floor(Number((closing.remaining / step).toPrecision(15))) *
+            step
+          ).toPrecision(15),
+        )
+      : closing?.remaining;
   const size =
-    quantity === undefined
-      ? (closing?.remaining ?? defaultSize)
-      : Number(quantity);
+    quantity === undefined ? (closeSize ?? defaultSize) : Number(quantity);
   const now = Date.now() / 1000;
   const { settings } = account;
   const price = executionPrice(
@@ -140,7 +177,7 @@ export function OrderTicket({
   const notional =
     price !== null && multiplier && size > 0 ? price * size * multiplier : null;
   const fee =
-    notional === null
+    demo || notional === null
       ? null
       : paperFee(
           paperExecutionFee(settings, symbol, !!closeId),
@@ -152,10 +189,13 @@ export function OrderTicket({
       ? paperCapitalRequired(item.kind, notional, fee, leverage)
       : null;
   function orderIssue() {
+    if (crypto && !demo)
+      return '旧加密账户仅保留本地记录，请先绑定 Binance Demo';
     if (!engine) return '等待行情引擎连接';
     if (symbol && crypto !== symbol.startsWith('BINANCE.'))
       return '请选择与标的市场匹配的模拟账户，或切换交易标的';
     if (!activeSymbol) return '请选择交易标的';
+    if (catalog.error && demo) return 'Binance Demo 交易对目录暂不可用';
     if (view?.error) return '行情连接失败，正在重试';
     if (!item) return '正在读取合约…';
     if (view?.view?.mode === 'history') return '此标的仅有历史行情';
@@ -165,8 +205,8 @@ export function OrderTicket({
     if (closeId && !closing) return '该笔持仓已平仓';
     if (closing && stock && shanghaiDay(now) <= shanghaiDay(closing.entry.time))
       return '股票当日买入，下一交易日起可卖出';
-    if (quoteFailed) return '读取行情失败，正在重试';
-    if (price === null)
+    if (!demo && quoteFailed) return '读取行情失败，正在重试';
+    if (!demo && price === null)
       return settings.slippageTicks
         ? '等待可按账户滑点成交的实时报价'
         : '等待可成交的实时报价';
@@ -179,17 +219,18 @@ export function OrderTicket({
     )
       return '请核对永续杠杆倍数';
     if (
+      !demo &&
       notional !== null &&
       !withinPaperNotionalLimits(item, notional, !!closing)
     )
       return '请核对交易对的最小或最大成交额';
-    if (required !== null && required > availableCash)
+    if (!demo && required !== null && required > availableCash)
       return messages.PAPER_INSUFFICIENT_FUNDS;
     return '';
   }
   const blocked = orderIssue();
   async function submit() {
-    if (pending.current || blocked || !ready) return;
+    if (pending.current || blocked || !fills) return;
     pending.current = true;
     onBusy(true);
     const order = {
@@ -201,10 +242,13 @@ export function OrderTicket({
       entryId: closeId,
     };
     const payload = JSON.stringify(order);
-    if (attempt.current?.payload !== payload)
+    if (
+      attempt.current?.payload !== payload ||
+      fills.some((f) => f.id === attempt.current?.id)
+    )
       attempt.current = { payload, id: randomUUID() };
     try {
-      const fill = await pluginRequest<PaperFill>(
+      const fill = await pluginRequest<PaperFill | DemoPending>(
         pluginId,
         '/paper-trading/groups/' + account.id + '/orders',
         {
@@ -215,6 +259,11 @@ export function OrderTicket({
           }),
         },
       );
+      if ('pending' in fill) {
+        toast.info('委托已提交，正在核对 Binance Demo 回报');
+        onReload();
+        return;
+      }
       attempt.current = undefined;
       onFill(fill);
       if (closing) onChange({ symbol });
@@ -223,10 +272,17 @@ export function OrderTicket({
       );
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
-      if (error instanceof PluginRequestError && messages[code])
+      if (
+        error instanceof PluginRequestError &&
+        (messages[code] || code.startsWith('DEMO_EXCHANGE_'))
+      )
         attempt.current = undefined;
       toast.error(
-        messages[code] ?? '成交状态待核实，请查看成交记录或重试同一笔交易',
+        messages[code] ||
+          (code.startsWith('DEMO_EXCHANGE_')
+            ? 'Binance Demo 拒绝委托，错误码 ' + code.slice(14)
+            : '') ||
+          '成交状态待核实，请查看成交记录或重试同一笔交易',
       );
       onReload();
     } finally {
@@ -359,7 +415,7 @@ export function OrderTicket({
                 min={step}
                 step={step}
                 max={closing?.remaining}
-                value={quantity ?? closing?.remaining ?? defaultSize}
+                value={quantity ?? closeSize ?? defaultSize}
                 disabled={busy}
                 onChange={(e) => setQuantity(e.target.value)}
               />
@@ -380,7 +436,7 @@ export function OrderTicket({
               </Label>
             )}
             <Button
-              disabled={!!blocked || !ready || busy}
+              disabled={!!blocked || !fills || busy}
               onClick={() => void submit()}
             >
               {busy
@@ -422,9 +478,11 @@ export function OrderTicket({
           )}
           <p role="status" className="text-xs text-muted-foreground">
             {blocked ||
-              (engine === 'tdx' || crypto
-                ? '按实时对手价模拟成交'
-                : '按提交时的最新价模拟成交')}
+              (demo
+                ? '由 Binance Demo 按市价撮合'
+                : engine === 'tdx' || crypto
+                  ? '按实时对手价模拟成交'
+                  : '按提交时的最新价模拟成交')}
             {!blocked && ' · 参考成交价 ' + priceText(price)}
             {fee !== null &&
               ' · 预计手续费 ' +

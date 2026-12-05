@@ -1,5 +1,7 @@
+import { demoExchangeFixture } from './demo-exchange-fixture.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { BinanceDemo } from '../server/paper-trading/binance-demo.js';
 import test from 'node:test';
 import { Hono } from 'hono';
 import { DataSource } from 'typeorm';
@@ -12,7 +14,6 @@ import type { PaperMarket } from '../server/paper-trading/orders.js';
 import {
   availablePaperCash,
   defaultPaperSettings,
-  defaultCryptoSettings,
   executionPrice,
   paperCloseLots,
   paperFee,
@@ -28,6 +29,7 @@ import {
   PaperAccountSelection1796515200000,
   PaperAccounts1796428800000,
   PaperTrading1796256000000,
+  BinanceDemoOrders1796515202000,
   PaperCryptoQuantities1796515201000,
 } from '../server/paper-trading/migration.js';
 import {
@@ -42,6 +44,59 @@ const future = 'CFFEX.IM2612',
   option = 'CFFEX.MO2612-P-7000',
   stock = 'SSE.600000';
 const now = Date.parse('2026-12-03T10:00:00+08:00') / 1000;
+test('a terminal partially filled Demo order reconciles across overlapping trade pages', async () => {
+  const time = Date.now();
+  const orderId = '9007199254741001';
+  const id = 9007199254740999n;
+  const trades = Array.from({ length: 1001 }, (_, i) => ({
+    id: String(id + BigInt(i)),
+    orderId,
+    qty: '0.001',
+    quoteQty: '10',
+    price: '10000',
+    commission: '0.000001',
+    commissionAsset: 'BNB',
+    time,
+  }));
+  const api = new BinanceDemo(async (url) => {
+    assert.equal(url.pathname, '/api/v3/myTrades');
+    if (url.searchParams.has('fromId'))
+      assert.equal(url.searchParams.get('fromId'), String(id + 1000n));
+    return {
+      status: 200,
+      text: JSON.stringify(
+        url.searchParams.has('fromId')
+          ? trades.slice(1000)
+          : trades.slice(0, 1000),
+      ),
+    };
+  });
+  const result = await api.receipt(
+    { apiKey: 'fixture', apiSecret: 'fixture' },
+    {
+      symbol: 'BINANCE.BTCUSDT',
+      name: 'Bitcoin',
+      side: 'long',
+      quantity: 2,
+      entryId: null,
+    },
+    'demo-order',
+    {
+      orderId,
+      symbol: 'BTCUSDT',
+      clientOrderId: 'demo-order',
+      status: 'EXPIRED',
+      executedQty: '1.001',
+    },
+    new Date(time),
+  );
+  assert.equal(result?.exchangeOrderId, orderId);
+  assert.equal(result?.quantity, 1.001);
+  assert.ok(Math.abs(result!.price - 10000) < 1e-8);
+  assert.equal(result?.commissions[0].asset, 'BNB');
+  assert.ok(Math.abs(result!.commissions[0].amount - 0.001001) < 1e-12);
+});
+
 test('percentage fees round half a cent up on each fill', () => {
   assert.equal(paperFee({ mode: 'percent', value: 50 }, 2.01), 1.01);
 });
@@ -337,6 +392,7 @@ test(
         await new PaperStrategies1796342400000().up(runner);
         await new PaperFillEvents1796428801000().up(runner);
         await new PaperCryptoQuantities1796515201000().up(runner);
+        await new BinanceDemoOrders1796515202000().up(runner);
         await new PaperAccountSelection1796515200000().up(runner);
       } finally {
         await runner.release();
@@ -411,12 +467,7 @@ test(
             database: db,
             assertEnabled: async () => {},
           } as PluginContext;
-          let binanceSubscriptions: QuantDependencies['binanceSubscriptions'];
-          const get = () =>
-            ({
-              paperMarket: market,
-              binanceSubscriptions,
-            }) as QuantDependencies;
+          const get = () => ({ paperMarket: market }) as QuantDependencies;
           const registered = createQuantMastra(context, get).tools;
           const tool = async (id: string) => {
             const definition = registered.find(
@@ -542,211 +593,236 @@ test(
           );
           prices.set(option, 100);
           await t.test(
-            'Binance spot and perpetual HTTP and agent orders share market-specific fees and collateral',
+            'Binance Demo manual and AI orders use exchange executions and reconcile lost replies once',
             async () => {
               market.config.binanceEnabled = true;
-              const spot = 'BINANCE.BTCUSDT',
+              const fx = demoExchangeFixture(db);
+              market.demo = fx.broker;
+              const settings = { accountType: 'crypto', leverage: 5 },
+                spot = 'BINANCE.BTCUSDT',
                 perp = spot + '-PERP';
-              const domesticInstrument = market.state.instrument;
-              const domesticQuotes = market.store.quotes;
-              market.state.instrument = async (engine, symbol) =>
-                engine === 'binance'
-                  ? ({
-                      symbol,
-                      kind: 'crypto',
-                      priceTick: 0.1,
-                      expired: false,
-                      cryptoRules: {
-                        min: 0.001,
-                        max: 100,
-                        step: 0.001,
-                        minNotional: symbol === spot ? 50 : 90,
-                      },
-                    } as Instrument)
-                  : domesticInstrument(engine, symbol);
-              market.store.quotes = async (engine, symbols) =>
-                engine === 'binance'
-                  ? symbols.map((symbol) => ({
-                      ...quote(symbol, 20000, Date.now() / 1000 - age),
-                      ask: 20001,
-                      bid: 19999,
-                    }))
-                  : domesticQuotes(engine, symbols);
-              const crypto = await (
+              assert.equal(
+                (await req('/groups', { name: 'Unbound', settings })).status,
+                409,
+              );
+              const group = await (
                 await req('/groups', {
-                  name: 'Binance',
-                  settings: {
-                    ...defaultCryptoSettings,
-                    initialCapital: 100,
-                    leverage: 5,
-                  },
+                  name: 'Demo',
+                  settings,
+                  credentials: fx.credentials,
                 })
               ).json();
-              const url = '/groups/' + crypto.id + '/orders';
-              const payload = {
+              assert.equal(group.settings.execution, 'binance-demo');
+              assert.ok(
+                !JSON.stringify(await (await req('/groups')).json()).includes(
+                  fx.credentials.apiKey,
+                ),
+              );
+              assert.equal(
+                (
+                  await req('/groups', {
+                    name: 'Duplicate',
+                    settings,
+                    credentials: fx.credentials,
+                  })
+                ).status,
+                409,
+              );
+              const url = '/groups/' + group.id + '/orders';
+              const orderBody = {
                 id: randomUUID(),
-                symbol: spot,
                 engine: 'binance',
                 side: 'long',
+                symbol: spot,
                 quantity: 0.003,
               };
-              const opened = await (await req(url, payload)).json();
-              assert.deepEqual(
-                [opened.quantity, opened.price, opened.fee],
-                [0.003, 20001, 0.060003],
-              );
+              fx.behavior.baseFee = true;
+              const entry = await (await req(url, orderBody)).json();
+              assert.equal(entry.exchangeOrderId, '100');
+              assert.equal(entry.price, 20003);
+              assert.deepEqual(entry.commissions, [
+                { asset: 'BTC', amount: 0.000003 },
+              ]);
               assert.equal(
-                (await call(positions, { group_id: crypto.id })).available_cash,
-                39.936997,
+                (await (await req(url, orderBody)).json()).id,
+                entry.id,
               );
-              const tryOrder = async (change: object) =>
-                (
-                  await (
-                    await req(url, { ...payload, id: randomUUID(), ...change })
-                  ).json()
-                ).code;
-              assert.equal(
-                await tryOrder({ side: 'short' }),
-                'PAPER_INVALID_ORDER',
-              );
-              assert.equal(
-                await tryOrder({ leverage: 2 }),
-                'PAPER_INVALID_ORDER',
-              );
-              assert.equal(
-                await tryOrder({ quantity: 0.0015 }),
-                'PAPER_INVALID_ORDER',
-              );
-              assert.equal(
-                await tryOrder({ quantity: 0.001 }),
-                'PAPER_NOTIONAL_LIMIT',
-              );
-              assert.equal(
-                await tryOrder({ symbol: stock, engine: 'tqsdk' }),
-                'PAPER_ACCOUNT_TYPE_MISMATCH',
-              );
+              assert.equal(fx.placed.size, 1);
+              const held = await call(positions, { group_id: group.id });
+              assert.equal(held.positions[0].quantity, 0.002997);
+              assert.deepEqual(held.commissions, [
+                { asset: 'BTC', amount: 0.000003 },
+              ]);
+              assert.equal(held.exchange.wallet.spot[0].free, '5000');
+              assert.equal(held.exchange.wallet.futures.available, '3000');
               assert.equal(
                 (
-                  await call(order, {
-                    action: 'buy',
-                    symbol: spot,
-                    group_id: legacyId,
-                    quantity: 0.001,
+                  await req(url, {
+                    ...orderBody,
+                    id: randomUUID(),
+                    side: 'short',
                   })
-                ).error,
-                'PAPER_ACCOUNT_TYPE_MISMATCH',
+                ).status,
+                409,
               );
-              const shortOrder = {
-                group_id: crypto.id,
+              fx.behavior.baseFee = false;
+              fx.behavior.loseReply = true;
+              const short = {
                 action: 'short',
                 symbol: perp,
                 quantity: 0.005,
-                leverage: 10,
+                leverage: 7,
+                group_id: group.id,
                 order_id: randomUUID(),
               };
-              const short = (await call(order, shortOrder)).fill;
-              assert.deepEqual(
-                [short.side, short.price, short.leverage, short.fee],
-                ['short', 19999, 10, 0.0499975],
-              );
-              assert.equal((await call(order, shortOrder)).fill.id, short.id);
-              assert.equal(
-                (await call(order, { ...shortOrder, leverage: 2 })).error,
-                'PAPER_ORDER_CONFLICT',
-              );
-              const held = await call(positions, { group_id: crypto.id });
-              assert.equal(held.currency, 'USDT');
-              assert.equal(held.available_cash, 29.8874995);
-              const edited = await app.request('/groups/' + crypto.id, {
-                method: 'PATCH',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({
-                  entryFee: { mode: 'percent', value: 0.08 },
-                  exitFee: { mode: 'percent', value: 0.09 },
-                  slippageTicks: 2,
-                  perpetualFeePct: 0.04,
-                  leverage: 3,
-                }),
-              });
-              assert.equal(edited.status, 200);
-              assert.equal(
-                (await edited.json()).settings.accountType,
-                'crypto',
-              );
-              const exit = await call(order, {
-                group_id: crypto.id,
-                action: 'close',
-                entry_id: short.id,
-                quantity: 0.002,
-              });
-              assert.deepEqual(
-                [
-                  exit.fill.side,
-                  exit.fill.price,
-                  exit.fill.leverage,
-                  exit.fill.fee,
-                ],
-                ['short', 20001.2, 10, 0.01600096],
-              );
+              const waiting = await call(order, short);
+              assert.equal(waiting.status, 'pending');
               assert.equal(
                 (
-                  await call(order, {
-                    group_id: crypto.id,
-                    action: 'close',
-                    entry_id: short.id,
+                  await app.request('/groups/' + group.id + '/fills', {
+                    method: 'DELETE',
                   })
-                ).fill.quantity,
-                0.003,
+                ).status,
+                409,
               );
-              assert.equal(
-                (
-                  await call(order, {
-                    group_id: crypto.id,
-                    action: 'close',
-                    entry_id: opened.id,
-                  })
-                ).fill.price,
-                19998.8,
+              await db.query(
+                'UPDATE plugin_vibe_quant_demo_orders SET due=now() WHERE id=$1',
+                [short.order_id],
               );
-              age = 180;
-              assert.equal(await tryOrder({}), 'PAPER_QUOTE_UNAVAILABLE');
-              let released = '';
-              let retained = '';
-              binanceSubscriptions = {
-                async retain(_owner, id, symbols) {
-                  assert.deepEqual(symbols, [perp]);
-                  retained = id;
-                  age = 0;
-                  return true;
-                },
-                async release(_owner, id) {
-                  released = id;
-                },
-              };
-              const cold = await call(order, {
-                ...shortOrder,
-                leverage: undefined,
-                order_id: randomUUID(),
-              });
-              assert.equal(cold.fill.leverage, 3);
-              assert.ok(retained);
-              assert.equal(released, retained);
+              const filled = await call(order, short);
+              assert.equal(filled.fill.exchangeOrderId, '101');
+              assert.equal(filled.fill.leverage, 7);
+              assert.equal(fx.placed.size, 2);
               assert.ok(
-                (
-                  await call(order, {
-                    group_id: crypto.id,
-                    action: 'close',
-                    entry_id: cold.fill.id,
-                  })
-                ).fill.id,
+                fx.requests.some(
+                  (r) => r.path.endsWith('/order') && r.method === 'GET',
+                ),
               );
-              binanceSubscriptions = undefined;
-              assert.deepEqual(
-                (await call(positions, { group_id: crypto.id })).positions,
-                [],
+              assert.ok(
+                fx.requests.some(
+                  (r) =>
+                    r.path.endsWith('/leverage') &&
+                    r.params.get('leverage') === '7',
+                ),
               );
-              market.state.instrument = domesticInstrument;
-              market.store.quotes = domesticQuotes;
+              const closed = await call(order, {
+                group_id: group.id,
+                action: 'close',
+                entry_id: filled.fill.id,
+              });
+              assert.equal(closed.fill.quantity, 0.005);
+              assert.ok(
+                fx.requests.some(
+                  (r) =>
+                    r.params.get('reduceOnly') === 'true' &&
+                    r.params.get('side') === 'BUY',
+                ),
+              );
+              fx.behavior.reject = true;
+              const refused = await call(order, {
+                action: 'buy',
+                group_id: group.id,
+                symbol: spot,
+                quantity: 0.001,
+              });
+              assert.equal(refused.error, 'DEMO_EXCHANGE_-1013');
+              assert.equal(
+                (await (await req('/groups/' + group.id)).json()).length,
+                3,
+              );
+              // Simulate process death after committing "sent", before dispatching the POST.
+              fx.behavior.reject = false;
+              const missing = randomUUID();
+              await db.query(
+                `INSERT INTO plugin_vibe_quant_demo_orders(group_id,id,intent,request,state,created_at) VALUES($1,$2,$3,$3,'sent',now()-interval '5 minutes')`,
+                [
+                  group.id,
+                  missing,
+                  { symbol: spot, side: 'long', quantity: 0.001 },
+                ],
+              );
+              for (let attempt = 0; attempt < 3; attempt++) {
+                await db.query(
+                  'UPDATE plugin_vibe_quant_demo_orders SET due=now() WHERE id=$1',
+                  [missing],
+                );
+                await fx.broker.process();
+              }
+              const [absent] = await db.query(
+                'SELECT state,reason FROM plugin_vibe_quant_demo_orders WHERE id=$1',
+                [missing],
+              );
+              assert.deepEqual(absent, {
+                state: 'rejected',
+                reason: 'DEMO_ORDER_NOT_FOUND',
+              });
+              assert.equal(fx.placed.size, 3);
+              fx.behavior.hedge = true;
+              const hedge = await call(order, {
+                ...short,
+                order_id: randomUUID(),
+              });
+              assert.ok(hedge.fill.exchangeOrderId);
+              const exit = await call(order, {
+                action: 'close',
+                group_id: group.id,
+                entry_id: hedge.fill.id,
+              });
+              assert.ok(exit.fill.exchangeOrderId);
+              const lastHedge = fx.requests
+                .filter((r) => r.method === 'POST' && r.path.endsWith('/order'))
+                .at(-1)!;
+              assert.equal(lastHedge.params.get('positionSide'), 'SHORT');
+              assert.equal(lastHedge.params.get('side'), 'BUY');
+              assert.ok(!lastHedge.params.has('reduceOnly'));
+              assert.equal(
+                (await req('/groups/' + group.id + '/demo', undefined, 'bob'))
+                  .status,
+                404,
+              );
+              assert.ok(
+                (await fx.broker.snapshot('alice', group.id)).orders.length,
+              );
+              const cleared = await app.request(
+                '/groups/' + group.id + '/fills',
+                { method: 'DELETE', headers: { user: 'alice' } },
+              );
+              assert.equal(cleared.status, 200);
+              const afterClear = await fx.broker.snapshot('alice', group.id);
+              assert.deepEqual(afterClear.orders, []);
+              assert.equal(afterClear.wallet?.spot?.[0].free, '5000');
+              assert.equal((await req(url, orderBody)).status, 409);
+              assert.equal(fx.placed.size, 5);
+              // Independent orders can queue behind an ambiguous acknowledgement.
+              fx.behavior.loseReply = true;
+              const first = { ...orderBody, id: randomUUID() },
+                second = { ...orderBody, id: randomUUID() };
+              assert.equal((await req(url, first)).status, 202);
+              assert.equal((await req(url, second)).status, 202);
+              assert.equal(fx.placed.size, 6);
+              await db.query(
+                'UPDATE plugin_vibe_quant_demo_orders SET due=now() WHERE id=$1',
+                [first.id],
+              );
+              await fx.broker.process();
+              assert.equal(
+                (await (await req(url, second)).json()).exchangeOrderId,
+                '106',
+              );
+              assert.equal(fx.placed.size, 7);
+              // Closing more than one lot's confirmed net quantity is refused even while the first exit is pending.
+              fx.behavior.loseReply = true;
+              const partial = {
+                ...orderBody,
+                id: randomUUID(),
+                quantity: 0.002,
+                entryId: second.id,
+              };
+              assert.equal((await req(url, partial)).status, 202);
+              assert.equal(
+                (await req(url, { ...partial, id: randomUUID() })).status,
+                409,
+              );
             },
           );
         },

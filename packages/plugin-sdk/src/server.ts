@@ -57,6 +57,11 @@ export interface PluginContext {
   readonly runtime: PluginRuntimeContext;
   /** Shared, initialized host connection. Do not initialize or destroy it. */
   readonly database: DataSource;
+  /** Server-only authenticated encryption, isolated by plugin and record. */
+  readonly secrets?: {
+    seal(value: string, context: string): string;
+    open(value: string, context: string): string;
+  };
   readonly web?: PluginWebServices;
   /** Server-only resolution of an explicitly selected, enabled text model. */
   readonly resolveTextModel?: (

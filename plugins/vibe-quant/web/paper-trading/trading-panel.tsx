@@ -11,6 +11,7 @@ import {
 import { PositionSubscription, usePaperMarks } from './quotes';
 import { OrderTicket, type PaperOrderTarget } from './order-ticket';
 import { RegisteredStrategies } from './registered-strategies';
+import { DemoWalletPanel } from './demo-wallet';
 import { PaperRecords } from './records';
 const emptyFills: PaperFill[] = [];
 
@@ -95,6 +96,7 @@ export function TradingPanel({
   return (
     <div className="flex min-w-0 flex-col gap-4 @2xl/paper:flex-row @2xl/paper:items-start">
       {engine &&
+        account.settings.accountType !== 'crypto' &&
         held
           .filter((s) => s !== activeSymbol)
           .map((s) => (
@@ -126,7 +128,7 @@ export function TradingPanel({
             )}
             mark={snapshot?.marks.get(activeSymbol)}
             quoteFailed={snapshot?.failed}
-            ready={!!fills && !readFailed}
+            fills={readFailed ? undefined : fills}
             busy={busy}
             onBusy={onBusy}
             onChange={onTargetChange}
@@ -136,6 +138,13 @@ export function TradingPanel({
         )}
       </div>
       <div className="min-w-0 @2xl/paper:flex-[3]">
+        {account.settings.execution === 'binance-demo' && (
+          <DemoWalletPanel
+            pluginId={pluginId}
+            path={path}
+            revision={revision}
+          />
+        )}
         {readFailed ? (
           <div role="alert" className="flex items-center gap-2 text-sm">
             读取账户记录失败

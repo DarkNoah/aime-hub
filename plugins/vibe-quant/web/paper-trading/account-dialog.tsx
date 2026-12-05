@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { toast } from 'sonner';
 import {
   Button,
   Dialog,
@@ -8,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
+  PasswordInput,
   Label,
   ScrollArea,
   Select,
@@ -24,6 +26,7 @@ import {
   type PaperAccount,
   type PaperAccountSettings,
   type PaperFeeRule,
+  type DemoCredentials,
 } from '../../paper-trading';
 
 function FeeField({
@@ -79,7 +82,11 @@ export function AccountDialog({
   initialType?: PaperAccountType;
   busy: boolean;
   onClose: () => void;
-  onSave: (name: string, settings: PaperAccountSettings) => void;
+  onSave: (
+    name: string,
+    settings: PaperAccountSettings,
+    credentials?: DemoCredentials,
+  ) => void;
 }) {
   const [type, setType] = useState<PaperAccountType>(
     account?.settings.accountType ?? initialType ?? 'domestic',
@@ -98,7 +105,11 @@ export function AccountDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {account ? '编辑手续费和滑点' : '创建模拟交易账户'}
+            {account
+              ? crypto
+                ? 'Binance Demo 设置'
+                : '编辑手续费和滑点'
+              : '创建模拟交易账户'}
           </DialogTitle>
           <DialogDescription className="break-words">
             {account
@@ -118,15 +129,27 @@ export function AccountDialog({
                   : 'fixed',
               value: Number(form.get(field)),
             });
+            if (crypto) {
+              const apiKey = String(form.get('apiKey') ?? '').trim(),
+                apiSecret = String(form.get('apiSecret') ?? '').trim();
+              if (!!apiKey !== !!apiSecret) {
+                toast.error('请同时填写 Demo API Key 和 Secret');
+                return;
+              }
+              onSave(
+                account?.name ?? String(form.get('name')).trim(),
+                {
+                  ...defaultCryptoSettings,
+                  leverage: Number(form.get('leverage')),
+                },
+                apiKey ? { apiKey, apiSecret } : undefined,
+              );
+              return;
+            }
             onSave(account?.name ?? String(form.get('name')).trim(), {
               initialCapital:
                 account?.settings.initialCapital ??
                 Number(form.get('initialCapital')),
-              ...(crypto && {
-                accountType: 'crypto' as const,
-                leverage: Number(form.get('leverage')),
-                perpetualFeePct: Number(form.get('perpetualFeePct')),
-              }),
               entryFee: fee('entryFee'),
               exitFee: fee('exitFee'),
               slippageTicks: Number(form.get('slippageTicks')),
@@ -171,54 +194,44 @@ export function AccountDialog({
                       </SelectContent>
                     </Select>
                   </div>
-                  <Label className="grid gap-2">
-                    初始资金（{crypto ? 'USDT' : '元'}）
-                    <Input
-                      key={type}
-                      name="initialCapital"
-                      type="number"
-                      required
-                      min="0.01"
-                      step="0.01"
-                      defaultValue={settings.initialCapital}
-                    />
-                  </Label>
+                  {!crypto && (
+                    <Label className="grid gap-2">
+                      初始资金（元）
+                      <Input
+                        key={type}
+                        name="initialCapital"
+                        type="number"
+                        required
+                        min="0.01"
+                        step="0.01"
+                        defaultValue={settings.initialCapital}
+                      />
+                    </Label>
+                  )}
                 </>
               )}
               {crypto ? (
                 <>
-                  {(
-                    [
-                      [
-                        'entryFee',
-                        '现货买入手续费（%）',
-                        settings.entryFee.value,
-                      ],
-                      [
-                        'exitFee',
-                        '现货卖出手续费（%）',
-                        settings.exitFee.value,
-                      ],
-                      [
-                        'perpetualFeePct',
-                        '永续开平仓手续费（%）',
-                        settings.perpetualFeePct,
-                      ],
-                    ] as const
-                  ).map(([field, label, value]) => (
-                    <Label key={field} className="grid gap-2">
-                      {label}
-                      <Input
-                        name={field}
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="any"
-                        required
-                        defaultValue={value}
-                      />
-                    </Label>
-                  ))}
+                  <p className="text-xs text-muted-foreground">
+                    在 Binance Demo Trading 的 API 管理中创建 HMAC
+                    密钥并启用交易权限。余额、撮合和手续费由模拟交易所提供。
+                    {account?.settings.execution === 'binance-demo' &&
+                      '更换同一账户的密钥时请填写以下两项，留空保留现有连接。'}
+                  </p>
+                  <Label htmlFor="demo-api-key">Demo API Key</Label>
+                  <PasswordInput
+                    id="demo-api-key"
+                    name="apiKey"
+                    autoComplete="off"
+                    required={account?.settings.execution !== 'binance-demo'}
+                  />
+                  <Label htmlFor="demo-api-secret">Demo API Secret</Label>
+                  <PasswordInput
+                    id="demo-api-secret"
+                    name="apiSecret"
+                    autoComplete="new-password"
+                    required={account?.settings.execution !== 'binance-demo'}
+                  />
                   <Label className="grid gap-2">
                     永续默认杠杆（倍）
                     <Input
@@ -246,20 +259,24 @@ export function AccountDialog({
                   />
                 </>
               )}
-              <Label className="grid gap-2">
-                滑点（最小跳动数）
-                <Input
-                  name="slippageTicks"
-                  type="number"
-                  required
-                  min="0"
-                  step="1"
-                  defaultValue={settings.slippageTicks}
-                />
-              </Label>
-              <p className="text-xs text-muted-foreground">
-                每跳等于合约的最小价格变动。买入上调成交价，卖出下调成交价。
-              </p>
+              {!crypto && (
+                <>
+                  <Label className="grid gap-2">
+                    滑点（最小跳动数）
+                    <Input
+                      name="slippageTicks"
+                      type="number"
+                      required
+                      min="0"
+                      step="1"
+                      defaultValue={settings.slippageTicks}
+                    />
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    每跳等于合约的最小价格变动。买入上调成交价，卖出下调成交价。
+                  </p>
+                </>
+              )}
             </fieldset>
           </ScrollArea>
           <DialogFooter className="mt-4">

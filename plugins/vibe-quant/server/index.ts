@@ -1,3 +1,9 @@
+import {
+  BinanceDemo,
+  demoTransport,
+  DemoReject,
+} from './paper-trading/binance-demo.js';
+import { DemoBroker } from './paper-trading/demo-broker.js';
 import type { Engine } from '../shared.js';
 import {
   futuresEngine,
@@ -90,7 +96,18 @@ export default function createServer(context: PluginContext): PluginServer {
   let feed: StrategyFeed;
   const paperFeeds = new Map<Engine, StrategyFeed>();
   const paperWorkers: PaperStrategyWorker[] = [];
+  const demo = new DemoBroker(
+    context.database,
+    context.secrets,
+    () => new BinanceDemo(demoTransport(config.binanceProxyUrl)),
+    async (owner) => {
+      if (!config.binanceEnabled) throw new DemoReject('PAPER_ENGINE_CHANGED');
+      await context.assertEnabled(owner);
+    },
+    () => config.maxSubscriptions,
+  );
   const paperMarket = () => ({
+    demo,
     config,
     state,
     store,
@@ -226,6 +243,7 @@ export default function createServer(context: PluginContext): PluginServer {
     });
   });
   const stop = async () => {
+    await demo.stop();
     await Promise.all(
       paperWorkers.splice(0).map((worker) => worker.shutdown()),
     );
@@ -250,7 +268,6 @@ export default function createServer(context: PluginContext): PluginServer {
     ...createQuantMastra(context, () => ({
       market: store,
       paperMarket: paperMarket(),
-      binanceSubscriptions: sessions.get('binance'),
       paper,
       chartExtras: (request) => readChartExtras(store, config, trades, request),
       factors,
@@ -328,6 +345,8 @@ export default function createServer(context: PluginContext): PluginServer {
         collectors.set(engine, collector);
         collector.start();
       }
+      // Previously submitted Demo orders still need reconciliation when the market is disabled.
+      demo.start();
       subscriptions = sessions.get(config.engine)!;
       for (const [engine, paperFeed] of paperFeeds) {
         if (!context.triggerThread) break;
@@ -335,11 +354,12 @@ export default function createServer(context: PluginContext): PluginServer {
           context.database,
           {
             config: { ...config, engine },
+            demo,
             state,
             store,
             assertAccess: (owner) => context.assertEnabled(owner),
             feed: paperFeed,
-            subscriptions: sessions.get(engine)!,
+            subscriptions: engine === 'binance' ? demo : sessions.get(engine)!,
             status: () => collectors.get(engine)!.getStatus(),
             select: async (
               owner,

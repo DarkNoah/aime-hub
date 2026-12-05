@@ -1,3 +1,4 @@
+import { demoExchangeFixture } from './demo-exchange-fixture.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -31,6 +32,7 @@ import {
 import {
   PaperAccounts1796428800000,
   PaperTrading1796256000000,
+  BinanceDemoOrders1796515202000,
   PaperCryptoQuantities1796515201000,
 } from '../server/paper-trading/migration.js';
 import {
@@ -374,6 +376,7 @@ test(
         await new PaperAccounts1796428800000().up(runner);
         await new PaperFillEvents1796428801000().up(runner);
         await new PaperCryptoQuantities1796515201000().up(runner);
+        await new BinanceDemoOrders1796515202000().up(runner);
       } finally {
         await runner.release();
       }
@@ -739,39 +742,33 @@ test(
       await t.test(
         'Binance scripts trade the signal pair, open a fractional short and close its remaining lot',
         async () => {
+          const fx = demoExchangeFixture(db);
+          fx.behavior.hedge = true;
           const cryptoId = randomUUID();
           await db.query(
             `INSERT INTO ${groups}(id,user_id,name,settings) VALUES($1,'alice','crypto',$2)`,
-            [cryptoId, defaultCryptoSettings],
+            [cryptoId, { ...defaultCryptoSettings, execution: 'binance-demo' }],
+          );
+          await db.transaction((tx) =>
+            fx.broker.bind(tx, 'alice', cryptoId, fx.credentials),
           );
           const btc = 'BINANCE.BTCUSDT';
           const binance: RunnerMarket = {
             ...market,
+            demo: fx.broker,
             config: { engine: 'binance' },
             feed: new StrategyFeed(50, true),
+            subscriptions: fx.broker,
+            status: () => ({ ...market.status(), state: 'starting' }),
             state: {
-              async instrument(_, symbol) {
-                return {
-                  symbol,
-                  kind: 'crypto',
-                  priceTick: 0.01,
-                  cryptoRules: {
-                    step: 0.001,
-                    min: 0.001,
-                    max: 100,
-                    minNotional: 5,
-                  },
-                } as Instrument;
+              async instrument() {
+                throw Error('Demo requires its own catalog');
               },
             },
             store: {
               ...market.store,
-              async quotes(_, symbols) {
-                return symbols.map((s) => ({
-                  ...quote(s, 50000),
-                  bid: 49999,
-                  ask: 50001,
-                }));
+              async quotes() {
+                throw Error('Demo requires its own market data');
               },
             },
             select: async () => {
@@ -804,13 +801,13 @@ test(
                 registration,
               );
               await worker.cycle();
-              const tick = (price: number) =>
-                binance.feed.publish({
-                  quotes: [quote(symbol, price)],
-                  bars: [],
-                });
-              tick(50000);
+              const tick = async (price: number) => {
+                fx.behavior.lastPrice = price;
+                await new Promise((resolve) => setTimeout(resolve, 2100));
+              };
+              await tick(50000);
               await worker.cycle();
+              await fx.broker.process();
               const opened = await store.detail('alice', created.id);
               assert.deepEqual(
                 opened.positions.map((p) => [
@@ -820,8 +817,16 @@ test(
                 ]),
                 [[symbol, direction, 0.003]],
               );
-              tick(50001);
+              assert.ok(
+                (
+                  opened.lastOrders as { fill: { exchangeOrderId: string } }[]
+                )[0].fill.exchangeOrderId,
+              );
+              assert.equal(opened.quotes[0].last, 50000);
+              assert.ok(fx.requests.some((r) => r.path.endsWith('/klines')));
+              await tick(50001);
               await worker.cycle();
+              await fx.broker.process();
               assert.deepEqual(
                 (await store.detail('alice', created.id)).positions,
                 [],

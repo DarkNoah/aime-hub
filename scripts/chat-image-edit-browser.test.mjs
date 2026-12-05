@@ -45,6 +45,7 @@ import {createRoot} from 'react-dom/client';
 import {Toaster} from 'sonner';
 import {ChatConversation} from '/src/components/chat/chat-conversation';
 import {ChatComposer} from '/src/components/chat/chat-composer';
+import {RoomComposer} from '/src/pages/group-chats/components/room-composer';
 import {ChatMessageAttachments} from '/src/components/chat/chat-message-attachments';
 import {ChatToolAttachments} from '/src/components/chat/chat-tool-attachments';
 import {PersonalChatSettingsProvider} from '/src/components/chat/personal-chat-settings-provider';
@@ -59,6 +60,7 @@ ctx.fillStyle='#166534'; ctx.fillRect(60,60,160,100); ctx.font='28px sans-serif'
 window.original=canvas.toDataURL('image/png'); window.sent=[];
 function App(){
   const [source,setSource]=React.useState(window.original); window.setSource=setSource;
+  if (location.search === '?room') return <RoomComposer roomId="fixture-room" userId="fixture-user" fileThreadId="fixture-thread" agents={[]} onCancelReply={()=>{}} onSend={async(id,text,reply,files)=>{window.sent.push(files)}}/>;
   return <div style={{height:'100dvh',maxWidth:900,margin:'auto'}}><ChatConversation composer={<ChatComposer threadId="fixture-thread" onSend={async(input)=>{window.sent.push(input)}}/>}>
     <ChatMessageAttachments attachments={[{id:'source',type:'file',mediaType:'image/png',filename:'source.png',url:source}]}/>
     <ChatToolAttachments tools={[{type:'dynamic-tool',toolName:'custom_tool',toolCallId:'image',state:'output-available',input:{},output:{file_path:'outputs/images/tool.png',content:[{type:'image',mimeType:'image/png',data:window.original.split(',')[1]}]}}]}/>
@@ -366,8 +368,14 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><ThemeProvi
       );
 
       // A source that can be displayed but cannot be fetched is a recoverable error.
+      const original = await page.evaluate(() => window.original.split(',')[1]);
       await page.route('**/retry-image.png', (route) =>
-        route.fulfill({ status: 503, body: 'unavailable' }),
+        route.request().resourceType() === 'image'
+          ? route.fulfill({
+              contentType: 'image/png',
+              body: Buffer.from(original, 'base64'),
+            })
+          : route.fulfill({ status: 503, body: 'unavailable' }),
       );
       await page.evaluate(() => window.setSource('/retry-image.png'));
       await sourceEdit.click();
@@ -376,7 +384,6 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><ThemeProvi
         .filter({ hasText: '无法加载图片进行编辑' })
         .waitFor();
       assert.ok(await complete.isDisabled());
-      const original = await page.evaluate(() => window.original.split(',')[1]);
       await page.unroute('**/retry-image.png');
       await page.route('**/retry-image.png', (route) =>
         route.fulfill({
@@ -404,6 +411,127 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><ThemeProvi
         uploaded.length,
         3,
         'failed upload retries and keeps its drawing',
+      );
+      await page.getByRole('button', { name: /^移除 annotated-/ }).click();
+      const drawing = page.getByRole('dialog', { name: '绘图', exact: true });
+      const save = drawing.getByRole('button', { name: '保存到工作目录' });
+      async function drawStroke() {
+        const canvas = drawing.locator('.tl-canvas');
+        await canvas.waitFor();
+        assert.ok(await save.isDisabled());
+        const box = await canvas.boundingBox();
+        await page.mouse.move(
+          box.x + box.width * 0.35,
+          box.y + box.height * 0.45,
+        );
+        await page.mouse.down();
+        await page.mouse.move(
+          box.x + box.width * 0.65,
+          box.y + box.height * 0.55,
+          { steps: 12 },
+        );
+        await page.mouse.up();
+        await drawing.locator('.tl-shape[data-shape-type="draw"]').waitFor();
+      }
+      await t.test(
+        '/draw saves a PNG and sends a workspace path attachment',
+        async () => {
+          const input = page.locator('textarea');
+          const references = page.getByLabel('引用的文件和文件夹');
+          async function startDrawing() {
+            await input.fill('/draw 保留草稿');
+            await input.press('Enter');
+            await drawStroke();
+          }
+          await startDrawing();
+          failNextUpload = true;
+          await save.click();
+          await page.getByText(/^drawing-.* 上传失败$/).waitFor();
+          assert.ok(await save.isEnabled());
+          assert.equal(await references.count(), 0);
+          await save.click();
+          await drawing.waitFor({ state: 'hidden' });
+          const first = uploaded.at(-1);
+          assert.match(first.path, /^drawing-\d+\.png$/);
+          assert.equal(first.data.subarray(1, 4).toString(), 'PNG');
+          await references
+            .getByTitle('./' + first.path, { exact: true })
+            .waitFor();
+          assert.equal(await input.inputValue(), '保留草稿');
+          const removedFiles = [];
+          await page.route('**/api/rpc/files/mutate', async (route) => {
+            removedFiles.push(route.request().postData());
+            await route.continue();
+          });
+          await references
+            .getByRole('button', { name: '移除 ' + first.path })
+            .click();
+          await references.waitFor({ state: 'hidden' });
+          assert.deepEqual(removedFiles, []);
+
+          routes['files/list'] = {
+            entries: [
+              {
+                name: '.uploads',
+                path: '.uploads',
+                kind: 'directory',
+                isMount: true,
+              },
+            ],
+            truncated: false,
+          };
+          await startDrawing();
+          await complete.click();
+          const inline = page.getByRole('button', {
+            name: /^编辑绘图：drawing-/,
+          });
+          await inline.click();
+          await save.click();
+          await drawing.waitFor({ state: 'hidden' });
+          assert.equal(await inline.count(), 0);
+          const saved = uploaded.at(-1);
+          assert.match(saved.path, /^\.uploads\/drawing-\d+\.png$/);
+          await references
+            .getByTitle('./' + saved.path, { exact: true })
+            .waitFor();
+          await page
+            .getByRole('button', { name: '发送消息', exact: true })
+            .click();
+          await page.waitForFunction(() => window.sent.length === 2);
+          const payload = await page.evaluate(() => window.sent.at(-1));
+          assert.deepEqual(payload.parts, [
+            { type: 'text', text: '保留草稿' },
+            {
+              type: 'text',
+              text: `<attachment path="./${saved.path}" mimeType="image/png"></attachment>`,
+            },
+          ]);
+          await references.waitFor({ state: 'hidden' });
+        },
+      );
+      await t.test(
+        'room drawings can be sent by path without message text',
+        async () => {
+          await page.goto(new URL('?room', page.url()).href);
+          await page
+            .getByRole('button', { name: '添加附件', exact: true })
+            .click();
+          await page
+            .getByRole('menuitem', { name: '绘图', exact: true })
+            .click();
+          await drawStroke();
+          await save.click();
+          await drawing.waitFor({ state: 'hidden' });
+          const { path: savedPath } = uploaded.at(-1);
+          assert.equal(await page.locator('textarea').inputValue(), '');
+          await page
+            .getByRole('button', { name: '发送消息', exact: true })
+            .click();
+          await page.waitForFunction(() => window.sent.length === 1);
+          assert.deepEqual(await page.evaluate(() => window.sent[0]), [
+            { path: './' + savedPath, name: path.basename(savedPath) },
+          ]);
+        },
       );
       assert.deepEqual(errors, []);
     } catch (error) {
