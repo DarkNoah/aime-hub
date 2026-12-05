@@ -1,3 +1,9 @@
+import type { Engine } from '../shared.js';
+import {
+  futuresEngine,
+  marketEngine,
+  marketEngines,
+} from './market-engines.js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type {
@@ -55,10 +61,35 @@ export default function createServer(context: PluginContext): PluginServer {
   let store: MarketStore;
   let state: StateStore;
   let products: ProductSyncStore;
-  let worker: SyncWorker | undefined;
+  const collectors = new Map<Engine, SyncWorker>();
+  const sessions = new Map<Engine, StrategySubscriptions>();
+  const collectorStatus = (engine: Engine = config.engine) => {
+    const collector = collectors.get(engine);
+    if (collector) return collector.getStatus();
+    return {
+      ...collectors.get(config.engine)!.getStatus(),
+      engine,
+      state: 'idle' as const,
+      message: '该行情源已停用',
+      active: 0,
+      subscriptions: 0,
+      tickValidation: undefined,
+    };
+  };
+  const source = (symbol?: string) => {
+    const engine = marketEngine(config, symbol);
+    return {
+      config: { ...config, engine },
+      store,
+      state,
+      feed,
+      subscriptions: sessions.get(engine)!,
+      status: () => collectorStatus(engine),
+    };
+  };
   let feed: StrategyFeed;
-  let paperFeed: StrategyFeed;
-  let paperWorker: PaperStrategyWorker | undefined;
+  const paperFeeds = new Map<Engine, StrategyFeed>();
+  const paperWorkers: PaperStrategyWorker[] = [];
   const paper = new PaperStrategyStore(context.database, () => ({
     config,
     state,
@@ -132,14 +163,7 @@ export default function createServer(context: PluginContext): PluginServer {
   api.onError((_error, c) =>
     c.json({ code: 'MARKET_SERVICE_UNAVAILABLE' }, 503),
   );
-  const sdkApi = strategyDataRoutes(() => ({
-    config,
-    store,
-    state,
-    feed,
-    subscriptions,
-    status: () => worker!.getStatus(),
-  }));
+  const sdkApi = strategyDataRoutes(source);
   api.route('/sdk', sdkApi);
   api.route(
     '/',
@@ -152,7 +176,10 @@ export default function createServer(context: PluginContext): PluginServer {
   api.route(
     '/product-sync',
     productSyncRoutes(
-      () => ({ config, products }),
+      () => ({
+        config: { ...config, engine: futuresEngine(config) },
+        products,
+      }),
       (userId, symbol, mode, signal) =>
         readOptionPreview(
           products,
@@ -175,7 +202,8 @@ export default function createServer(context: PluginContext): PluginServer {
       subscriptions,
       monitors,
       trades,
-      status: () => worker!.getStatus(),
+      status: collectorStatus,
+      subscriptionsFor: (engine) => sessions.get(engine),
     })),
   );
   api.get('/ticks/validation', async (c) => {
@@ -185,27 +213,26 @@ export default function createServer(context: PluginContext): PluginServer {
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
     if (!(await state.owns(c.get('userId'), symbol.data)))
       return c.json({ code: 'NOT_IN_WATCHLIST' }, 404);
-    if (config.engine !== 'tqsdk')
+    const engine = marketEngine(config, symbol.data);
+    if (engine !== 'tqsdk')
       return c.json({ code: 'TICK_ENGINE_UNSUPPORTED' }, 400);
     let sourceSymbol = symbol.data;
     if (sourceSymbol.startsWith('KQ.m@')) {
-      const [quote] = await store.quotes(config.engine, [sourceSymbol]);
+      const [quote] = await store.quotes(engine, [sourceSymbol]);
       if (!quote?.underlying)
         return c.json({ code: 'TICK_UNDERLYING_UNAVAILABLE' }, 409);
       sourceSymbol = quote.underlying;
     }
     return c.json({
       requestedSymbol: symbol.data,
-      ...(await store.validateTickVolumes(
-        config.engine,
-        sourceSymbol,
-        day.data,
-      )),
+      ...(await store.validateTickVolumes(engine, sourceSymbol, day.data)),
     });
   });
   const stop = async () => {
-    await paperWorker?.shutdown();
-    paperWorker = undefined;
+    await Promise.all(
+      paperWorkers.splice(0).map((worker) => worker.shutdown()),
+    );
+    paperFeeds.clear();
     await factorService?.stop();
     await replays.stop();
     await signals?.stop();
@@ -217,8 +244,9 @@ export default function createServer(context: PluginContext): PluginServer {
     newsWorker = undefined;
     await backtests?.stop();
     backtests = undefined;
-    await worker?.stop();
-    worker = undefined;
+    await Promise.all([...collectors.values()].map((worker) => worker.stop()));
+    collectors.clear();
+    sessions.clear();
   };
   return {
     api,
@@ -239,15 +267,20 @@ export default function createServer(context: PluginContext): PluginServer {
       state = new StateStore(config);
       await state.initialize();
       await migrateState(context, state);
-      const count = (await state.subscriptions(config.engine)).length;
-      if (count > config.maxSubscriptions)
+      const engines = marketEngines(config);
+      const counts = await Promise.all(
+        engines.map(
+          async (engine) => (await state.subscriptions(engine)).length,
+        ),
+      );
+      if (counts.some((count) => count > config.maxSubscriptions))
         throw new Error(
           '当前启用的自选数量超过订阅上限，请先提高上限或暂停多余订阅',
         );
       store = new MarketStore(config);
       await store.initialize();
       products = new ProductSyncStore(config);
-      if (config.engine === 'tqsdk') await products.initialize();
+      if (engines.includes('tqsdk')) await products.initialize();
       trades = new TradeService(config);
       await trades.initialize();
       records = new StrategyStore(config);
@@ -268,32 +301,48 @@ export default function createServer(context: PluginContext): PluginServer {
       if (config.newsEnabled && !context.web)
         throw new Error('资讯采集需要宿主 web_fetch 服务，请升级宿主后重试');
       feed = new StrategyFeed();
-      paperFeed = new StrategyFeed(100_000, true);
-      subscriptions = new StrategySubscriptions(config);
-      worker = new SyncWorker(
-        context,
-        config,
-        store,
-        state,
-        undefined,
-        (batch) => {
-          feed.publish(batch);
-          paperFeed.publish(batch);
-        },
-        products,
-      );
-      worker.start();
-      if (context.triggerThread) {
-        paperWorker = new PaperStrategyWorker(
+
+      for (const engine of engines) {
+        const scoped = { ...config, engine };
+        if (engine !== 'binance')
+          paperFeeds.set(engine, new StrategyFeed(100_000, true));
+        sessions.set(engine, new StrategySubscriptions(scoped, config));
+        const collector = new SyncWorker(
+          context,
+          scoped,
+          store,
+          state,
+          engine === 'binance'
+            ? async () =>
+                context.runtime.platform === 'win32' ? 'python' : 'python3'
+            : undefined,
+          (batch) => {
+            const routed = (row: { symbol: string }) =>
+              marketEngine(config, row.symbol) === engine;
+            feed.publish({
+              quotes: batch.quotes.filter(routed),
+              bars: batch.bars.filter(routed),
+            });
+            paperFeeds.get(engine)?.publish(batch);
+          },
+          engine === 'tqsdk' ? products : undefined,
+        );
+        collectors.set(engine, collector);
+        collector.start();
+      }
+      subscriptions = sessions.get(config.engine)!;
+      for (const [engine, paperFeed] of paperFeeds) {
+        if (!context.triggerThread) break;
+        const paperWorker = new PaperStrategyWorker(
           context.database,
           {
-            config,
+            config: { ...config, engine },
             state,
             store,
             assertAccess: (owner) => context.assertEnabled(owner),
             feed: paperFeed,
-            subscriptions,
-            status: () => worker!.getStatus(),
+            subscriptions: sessions.get(engine)!,
+            status: () => collectors.get(engine)!.getStatus(),
             select: async (
               owner,
               signalSymbol,
@@ -302,10 +351,10 @@ export default function createServer(context: PluginContext): PluginServer {
               time,
               signal,
             ) => {
-              if (config.engine !== 'tqsdk') return null;
+              if (engine !== 'tqsdk') return null;
               let source = signalSymbol;
               if (source.startsWith('KQ.m@')) {
-                const [main] = await store.quotes(config.engine, [source]);
+                const [main] = await store.quotes(engine, [source]);
                 if (!main?.underlying || Math.abs(main.time - time) > 90)
                   return null;
                 source = main.underlying;
@@ -325,6 +374,7 @@ export default function createServer(context: PluginContext): PluginServer {
           },
           context.triggerThread,
         );
+        paperWorkers.push(paperWorker);
         paperWorker.start();
       }
       signals = new SignalWorker(
@@ -342,7 +392,7 @@ export default function createServer(context: PluginContext): PluginServer {
           bridge.route('/', sdkApi);
           return bridge.request(`http://monitor${path}`, init);
         },
-        () => worker!.getStatus(),
+        (symbol) => source(symbol).status(),
         undefined,
         () => config,
       );

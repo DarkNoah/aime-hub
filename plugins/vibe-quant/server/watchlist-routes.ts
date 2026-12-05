@@ -1,14 +1,15 @@
+import { marketEngine, marketEngines, readByEngine } from './market-engines.js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
-import type { QuantConfig } from './config.js';
+import type { MarketSources } from './market-engines.js';
 import type { StateStore } from './state-store.js';
 import type { MarketStore } from './clickhouse.js';
 import { searchTerms, supports, symbolSchema } from './symbols.js';
 
 export function watchlistRoutes(
   get: () => {
-    config: Pick<QuantConfig, 'engine'>;
+    config: MarketSources;
     state: Pick<
       StateStore,
       | 'search'
@@ -28,23 +29,32 @@ export function watchlistRoutes(
     const kind = searchTerms(query).continuous
       ? 'continuous'
       : (c.req.query('kind') ?? 'all');
-    if (!['all', 'stock', 'future', 'option', 'continuous'].includes(kind))
+    if (
+      !['all', 'stock', 'future', 'option', 'continuous', 'crypto'].includes(
+        kind,
+      )
+    )
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
     if (c.req.query('paged') !== '1')
-      return c.json(await state.search(config.engine, query, kind));
+      return c.json(await state.search(marketEngines(config), query, kind));
     const token = c.req.query('cursor');
     const match = token?.match(/^([012]):([A-Za-z0-9_.@-]{1,100})$/);
     if (token && !match) return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const page = await state.searchPage(
-      config.engine,
+      marketEngines(config),
       query,
       kind,
       match ? { rank: Number(match[1]), symbol: match[2] } : undefined,
       true,
     );
-    const saved = await store.storedSymbols(
-      config.engine,
-      page.items.map((item) => item.symbol),
+    const saved = new Set(
+      await readByEngine(
+        config,
+        page.items.map((item) => item.symbol),
+        async (source, symbols) => [
+          ...(await store.storedSymbols(source, symbols)),
+        ],
+      ),
     );
     return c.json({
       items: page.items.map((item) => ({
@@ -65,17 +75,19 @@ export function watchlistRoutes(
       .safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const { symbol } = input.data;
-    const instrument = await state.viewInstrument(config.engine, symbol);
+    const engine = marketEngine(config, symbol);
+    const instrument = await state.viewInstrument(engine, symbol);
     if (!instrument) return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
     const owner = c.get('userId');
-    const live = supports(config.engine, instrument);
+    const live =
+      marketEngines(config).includes(engine) && supports(engine, instrument);
     if (live && (await state.setWatch(owner, symbol, true, 'add')) === 'ok')
       return c.json({ ...instrument, enabled: true }, 201);
 
     // A stored contract can be viewed even at the live quota or after expiry.
     if (
       instrument.localHistory ||
-      (await store.storedSymbols(config.engine, [symbol])).has(symbol)
+      (await store.storedSymbols(engine, [symbol])).has(symbol)
     ) {
       await state.setWatch(owner, symbol, false, 'add');
       return c.json({ ...instrument, enabled: false }, 201);
@@ -93,8 +105,13 @@ export function watchlistRoutes(
     if (!symbol.success || !input.success)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
     if (input.data.enabled) {
-      const instrument = await state.instrument(config.engine, symbol.data);
-      if (!instrument || !supports(config.engine, instrument))
+      const engine = marketEngine(config, symbol.data);
+      const instrument = await state.instrument(engine, symbol.data);
+      if (
+        !instrument ||
+        !marketEngines(config).includes(engine) ||
+        !supports(engine, instrument)
+      )
         return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
     }
     const result = await state.setWatch(

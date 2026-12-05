@@ -69,6 +69,8 @@ export function useMarketBars({
   const [view, setView] = useState(() => emptyView(identity));
   const session = useRef<Session | null>(null);
   const focus = useRef(initialTime);
+  const crypto = symbol.startsWith('BINANCE.');
+  const minuteLimit = crypto ? 1440 : BAR_PAGE_SIZE;
 
   function commit(active: Session, changes: Partial<BarsView>) {
     if (active.disposed) return;
@@ -110,9 +112,9 @@ export function useMarketBars({
           const [data, daily] = await Promise.all([
             request<Bar[]>(
               active,
-              `${active.url}&limit=${intraday ? 1000 : BAR_PAGE_SIZE}`,
+              `${active.url}&limit=${intraday ? minuteLimit : BAR_PAGE_SIZE}`,
             ),
-            intraday
+            intraday && !crypto
               ? request<Bar[]>(active, active.dailyUrl)
               : Promise.resolve([] as Bar[]),
           ]);
@@ -164,6 +166,8 @@ export function useMarketBars({
     barsPath,
     initialTime,
     live,
+    crypto,
+    minuteLimit,
   ]);
 
   function current() {
@@ -241,7 +245,7 @@ export function useMarketBars({
     const end = daily.bars.find((bar) => bar.time > day.time)?.time;
     const minutes = await request<Bar[]>(
       active,
-      `${active.url}&after=${day.time - 1}&limit=1000`,
+      `${active.url}&after=${day.time - 1}&limit=${minuteLimit}`,
     );
     const bars = minutes.filter((bar) => end === undefined || bar.time < end);
     return {

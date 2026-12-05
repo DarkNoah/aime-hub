@@ -154,7 +154,7 @@ export function OrderTicket({
     pending.current = true;
     onBusy(true);
     const order = {
-      engine,
+      engine: view?.view?.engine ?? engine,
       symbol: activeSymbol,
       quantity: size,
       side,

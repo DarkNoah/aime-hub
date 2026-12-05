@@ -61,9 +61,15 @@ export class LiveMarket {
       const underlying = values?.get(symbol)?.quote?.underlying;
       if (underlying) retained.add(underlying);
     }
-    if (values)
-      for (const symbol of values.keys())
-        if (!retained.has(symbol)) values.delete(symbol);
+    if (!values) return false;
+    let removed = false;
+    for (const symbol of values.keys()) {
+      if (!retained.has(symbol)) {
+        values.delete(symbol);
+        removed = true;
+      }
+    }
+    return removed;
   }
 
   quotes(engine: Engine, symbols: string[], saved: Quote[]) {

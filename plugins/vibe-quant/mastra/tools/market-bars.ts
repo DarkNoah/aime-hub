@@ -1,3 +1,4 @@
+import { marketEngine } from '../../server/market-engines.js';
 import { createTool } from '@mastra/core/tools';
 import { PluginTool, type PluginContext } from '@app/plugin-sdk/server';
 import { z } from 'zod';
@@ -69,7 +70,7 @@ export class MarketBarsTool extends PluginTool {
         id: 'plugin_vibe_quant_market_bars',
         title: '查询 K 线行情',
         description:
-          '按标的、周期、北京时间日期范围分页查询当前引擎已采集的 K 线（OHLC、成交量和可用的成交额）。默认最近 100 根；只查某天填 start_date，跨日再填 end_date。按 next_cursor 翻页，保持标的、日期、周期和排序不变。日期按 K 线起始时间筛选，不代表期货交易日；不会自动下载或补齐缺失行情。',
+          '按标的、周期、北京时间日期范围分页查询对应引擎已采集的 K 线（OHLC、成交量和可用的成交额）。默认最近 100 根；只查某天填 start_date，跨日再填 end_date。按 next_cursor 翻页，保持标的、日期、周期和排序不变。日期按 K 线起始时间筛选，不代表期货交易日；不会自动下载或补齐缺失行情。',
         inputSchema,
         execute: (input, execution) =>
           run(execution, async ({ market, config }, _actor, signal) => {
@@ -77,6 +78,7 @@ export class MarketBarsTool extends PluginTool {
               ...input,
               symbol: input.symbol.trim(),
             });
+            const engine = marketEngine(config, query.symbol);
             const start = query.start_date
               ? Date.parse(`${query.start_date}T00:00:00+08:00`) / 1000
               : undefined;
@@ -98,7 +100,7 @@ export class MarketBarsTool extends PluginTool {
             let before =
               end === undefined
                 ? undefined
-                : derivedPeriod(query.duration)
+                : derivedPeriod(query.duration, undefined, engine)
                   ? nextPeriodStart(end - 1, query.duration)
                   : end;
             if (query.cursor !== undefined) {
@@ -108,23 +110,18 @@ export class MarketBarsTool extends PluginTool {
             const rows =
               before !== undefined && after !== undefined && after >= before
                 ? []
-                : await market.bars(
-                    config.engine,
-                    query.symbol,
-                    query.duration,
-                    {
-                      after,
-                      before,
-                      order: query.order,
-                      limit: query.limit + 1,
-                    },
-                  );
+                : await market.bars(engine, query.symbol, query.duration, {
+                    after,
+                    before,
+                    order: query.order,
+                    limit: query.limit + 1,
+                  });
             signal?.throwIfAborted();
             const ordered = forward ? rows : [...rows].reverse();
             const bars = ordered.slice(0, query.limit);
             const hasMore = ordered.length > query.limit;
             return {
-              engine: config.engine,
+              engine: engine,
               symbol: query.symbol,
               duration: query.duration,
               timezone: 'Asia/Shanghai',

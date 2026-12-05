@@ -1,5 +1,6 @@
-export type InstrumentKind = 'stock' | 'future' | 'option' | 'continuous';
-export type Engine = 'tqsdk' | 'tushare' | 'tdx';
+export type InstrumentKind =
+  'stock' | 'future' | 'option' | 'continuous' | 'crypto';
+export type Engine = 'tqsdk' | 'tushare' | 'tdx' | 'binance';
 export interface Instrument {
   symbol: string;
   name: string;
@@ -60,7 +61,7 @@ export interface Bar {
   low: number;
   close: number;
   volume: number;
-  /** Per-candle turnover in yuan; absent/null when the source or stored history lacks it. */
+  /** Per-candle turnover in the quote currency; absent/null when the source or stored history lacks it. */
   amount?: number | null;
   /** TqSdk close_oi at the end of this minute, when supplied. */
   openInterest?: number | null;
@@ -154,4 +155,5 @@ export const KIND_LABELS: Record<InstrumentKind, string> = {
   future: '期货',
   option: '期权合约',
   continuous: '主连',
+  crypto: '加密货币现货',
 };

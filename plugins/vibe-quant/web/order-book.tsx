@@ -1,4 +1,5 @@
 import { Badge } from '@app/plugin-ui';
+import { pricePrecision } from './readout-format';
 import type { OrderBook } from '../shared';
 
 const time = (value: number) =>
@@ -26,10 +27,7 @@ export function OrderBookPanel({
   const hasPrices =
     book &&
     [...book.bidPrices, ...book.askPrices].some((value) => value != null);
-  const precision = Math.min(
-    8,
-    Math.max(2, (String(priceTick).split('.')[1] ?? '').length),
-  );
+  const precision = Math.max(2, pricePrecision(priceTick));
   const formatPrice = (value: number | null | undefined) =>
     value == null
       ? '—'
@@ -40,7 +38,9 @@ export function OrderBookPanel({
   const formatVolume = (value: number | null | undefined) =>
     value == null
       ? '—'
-      : value.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+      : value.toLocaleString('zh-CN', {
+          maximumFractionDigits: symbol.startsWith('BINANCE.') ? 8 : 2,
+        });
 
   return (
     <section aria-label="买卖盘口" className="min-w-0">

@@ -8,6 +8,7 @@ import {
   type Tick,
 } from '../shared.js';
 import type { QuantConfig } from './config.js';
+import { ReadCache } from './read-cache.js';
 import { LiveMarket } from './live-market.js';
 import { readContractSpans } from './contract-spans.js';
 import { symbolsWithBars } from './symbols.js';
@@ -24,12 +25,35 @@ import {
 /** Only identifiers validated by parseConfig are interpolated; values use CH parameters. */
 export class MarketStore extends ClickHouseClient {
   private readonly live = new LiveMarket();
+  private readonly readCaches = new Map<
+    Engine,
+    {
+      bars: ReadCache<Bar[]>;
+      quotes: ReadCache<Quote[]>;
+      books: ReadCache<OrderBook[]>;
+    }
+  >();
+  private cache(engine: Engine) {
+    let cache = this.readCaches.get(engine);
+    if (!cache) {
+      cache = {
+        bars: new ReadCache(1000, 64),
+        quotes: new ReadCache(1000, 128),
+        books: new ReadCache(1000, 128),
+      };
+      this.readCaches.set(engine, cache);
+    }
+    return cache;
+  }
   observeQuotes(engine: Engine, quotes: Quote[]) {
-    if (engine === 'tqsdk') this.live.update(engine, quotes, [], []);
+    if (!quotes.length) return;
+    this.cache(engine).quotes.clear();
+    this.live.update(engine, quotes, [], []);
   }
 
-  clearLive() {
-    this.live.retainSymbols(this.config.engine, []);
+  clearLive(engine = this.config.engine) {
+    this.readCaches.delete(engine);
+    this.live.retainSymbols(engine, []);
   }
 
   constructor(config: QuantConfig) {
@@ -85,6 +109,7 @@ export class MarketStore extends ClickHouseClient {
     ticks: Tick[] = [],
   ) {
     if (this.config.clickhouseReadOnly) {
+      this.readCaches.delete(engine);
       this.live.update(engine, quotes, bars, orderBooks);
       return;
     }
@@ -120,6 +145,10 @@ export class MarketStore extends ClickHouseClient {
           body,
         );
       }
+      const cache = this.cache(engine);
+      if (table === 'bars' || table === 'ticks') cache.bars.clear();
+      if (table === 'quotes') cache.quotes.clear();
+      if (table === 'order_books') cache.books.clear();
     }
   }
   private inputSchema(table: 'quotes' | 'bars' | 'order_books' | 'ticks') {
@@ -135,7 +164,26 @@ export class MarketStore extends ClickHouseClient {
     return `'${prefix}, ${columns[table]}, version UInt64'`;
   }
   retainSymbols(engine: Engine, symbols: string[]) {
-    this.live.retainSymbols(engine, symbols);
+    if (this.live.retainSymbols(engine, symbols))
+      this.readCaches.delete(engine);
+  }
+  async latestBarTimes(engine: Engine, symbols: string[]) {
+    const times: Record<string, Record<string, number>> = {};
+    if (!symbols.length) return times;
+    const rows = await this.rows<{
+      symbol: string;
+      duration: number;
+      latest: number;
+    }>(
+      `SELECT symbol, duration, toFloat64(max(time)) AS latest FROM ${this.table('bars')}
+       WHERE engine = {engine:String} AND duration IN (60,3600,86400)
+         AND symbol IN (SELECT arrayJoin(JSONExtract({symbols:String}, 'Array(String)')))
+       GROUP BY symbol, duration`,
+      { engine, symbols: JSON.stringify(symbols) },
+    );
+    for (const row of rows)
+      (times[row.symbol] ??= {})[row.duration] = row.latest;
+    return times;
   }
   async storedSymbols(engine: Engine, symbols: string[]): Promise<Set<string>> {
     return symbolsWithBars(this, engine, symbols);
@@ -180,6 +228,16 @@ export class MarketStore extends ClickHouseClient {
     return validateTickVolumes(this, engine, symbol, tradingDay);
   }
   async quotes(engine: Engine, symbols: string[]): Promise<Quote[]> {
+    const unique = [...new Set(symbols)].sort();
+    if (!unique.length) return [];
+    return this.cache(engine).quotes.read(JSON.stringify(unique), () =>
+      this.readQuotes(engine, unique),
+    );
+  }
+  private async readQuotes(
+    engine: Engine,
+    symbols: string[],
+  ): Promise<Quote[]> {
     const now = Date.now() / 1000;
     const hits = this.live
       .quotes(engine, symbols, [])
@@ -199,6 +257,16 @@ export class MarketStore extends ClickHouseClient {
     return this.live.quotes(engine, symbols, [...hits, ...saved]);
   }
   async orderBooks(engine: Engine, symbols: string[]): Promise<OrderBook[]> {
+    const unique = [...new Set(symbols)].sort();
+    if (!unique.length) return [];
+    return this.cache(engine).books.read(JSON.stringify(unique), () =>
+      this.readOrderBooks(engine, unique),
+    );
+  }
+  private async readOrderBooks(
+    engine: Engine,
+    symbols: string[],
+  ): Promise<OrderBook[]> {
     if (!symbols.length) return [];
     const params: Record<string, string> = { engine };
     // Locate one immutable primary key per symbol before reading depth arrays.
@@ -287,8 +355,49 @@ export class MarketStore extends ClickHouseClient {
       singleThread = false,
       rebuildTicks = true,
     } = typeof query === 'number' ? { before: query } : query;
+    const key = JSON.stringify([
+      symbol,
+      duration,
+      before,
+      after,
+      pageSize,
+      order,
+      singleThread,
+      rebuildTicks,
+    ]);
+    return this.cache(engine).bars.read(key, () =>
+      this.readBars(engine, symbol, duration, {
+        before,
+        after,
+        pageSize,
+        order,
+        singleThread,
+        rebuildTicks,
+      }),
+    );
+  }
+  private async readBars(
+    engine: Engine,
+    symbol: string,
+    duration: number,
+    {
+      before,
+      after,
+      pageSize,
+      order,
+      singleThread,
+      rebuildTicks,
+    }: {
+      before?: number;
+      after?: number;
+      pageSize: number;
+      order?: 'asc' | 'desc';
+      singleThread: boolean;
+      rebuildTicks: boolean;
+    },
+  ) {
     const forward = order ? order === 'asc' : after !== undefined;
-    const period = derivedPeriod(duration, pageSize);
+    const period = derivedPeriod(duration, pageSize, engine);
     const sourceDuration = period?.source ?? duration;
     const limit = period?.limit ?? pageSize;
     const boundary =
@@ -354,7 +463,7 @@ export class MarketStore extends ClickHouseClient {
     const limit = BAR_JUMP_RADIUS + 1;
     const [left, right] = await Promise.all([
       this.bars(engine, symbol, duration, {
-        before: derivedPeriod(duration)
+        before: derivedPeriod(duration, undefined, engine)
           ? nextPeriodStart(time, duration)
           : time + 1,
         limit,
@@ -368,7 +477,7 @@ export class MarketStore extends ClickHouseClient {
     const containsTime =
       previous &&
       time <
-        (derivedPeriod(duration)
+        (derivedPeriod(duration, undefined, engine)
           ? nextPeriodStart(previous.time, duration)
           : previous.time + duration);
     const usePrevious =

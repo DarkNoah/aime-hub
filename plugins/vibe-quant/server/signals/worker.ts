@@ -82,7 +82,7 @@ export class SignalWorker {
     private monitors: MonitorStore,
     private records: StrategyStore,
     private market: MarketRequest,
-    private status: () => SyncStatus,
+    private status: (symbol?: string) => SyncStatus,
     private preparePython = ensurePython,
     private config?: () => QuantConfig,
   ) {}
@@ -177,7 +177,7 @@ export class SignalWorker {
             !row.deleted &&
             (!row.service_id || row.service_id === this.monitors.serviceId) &&
             (row.config.simulation_engine === 'tqsdk' ||
-              row.engine === this.status().engine),
+              row.engine === this.status(row.config.symbol).engine),
         )
         .map((row) => [row.id, row]),
     );
@@ -195,7 +195,7 @@ export class SignalWorker {
           return;
         }
         if (
-          this.status().state === 'standby' &&
+          this.status(row!.config.symbol).state === 'standby' &&
           row!.config.simulation_engine !== 'tqsdk'
         ) {
           this.pause(run, '行情采集由其他服务接管，等待恢复实时计算');
@@ -215,7 +215,7 @@ export class SignalWorker {
     );
     for (let row of candidates.values()) {
       if (
-        this.status().state === 'standby' &&
+        this.status(row.config.symbol).state === 'standby' &&
         row.config.simulation_engine !== 'tqsdk'
       )
         continue;

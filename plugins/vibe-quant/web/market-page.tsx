@@ -23,6 +23,7 @@ import {
 import { toast } from 'sonner';
 import {
   KIND_LABELS,
+  type Engine,
   type Instrument,
   type InstrumentKind,
   type OrderBook,
@@ -47,6 +48,7 @@ import {
   readChartPeriod,
   type ChartPeriod,
 } from './chart-period';
+import { pricePrecision } from './readout-format';
 import { OrderBookPanel } from './order-book';
 import { useStrategyHints } from './signals/use-strategy-hints';
 import { useStrategyVisibility } from './signals/use-strategy-visibility';
@@ -63,12 +65,12 @@ import {
   type MarketViewTarget,
 } from '../market-navigation';
 
-const price = (value?: number | null) =>
+const price = (value?: number | null, tick?: number) =>
   value == null
     ? '—'
     : value.toLocaleString('zh-CN', {
         minimumFractionDigits: 2,
-        maximumFractionDigits: 3,
+        maximumFractionDigits: tick ? Math.max(2, pricePrecision(tick)) : 3,
       });
 const quantity = (value?: number | null) =>
   value == null
@@ -121,6 +123,7 @@ export function MarketPage({
   }, [navigateToSearch]);
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [orderBooks, setOrderBooks] = useState<OrderBook[]>([]);
+  const [engines, setEngines] = useState<Engine[]>([]);
   const [status, setStatus] = useState<SyncStatus>();
   const [basisReferences, setBasisReferences] = useState(
     defaultBasisReferences,
@@ -148,13 +151,14 @@ export function MarketPage({
     (status || reconnecting)
       ? selected
       : '';
-  const lookup = useMarketView(pluginId, viewSymbol, retry, status?.engine);
+  const lookup = useMarketView(pluginId, viewSymbol, retry);
   const view = lookup?.view;
   const [preferredPeriod, setPreferredPeriod] = useState(readChartPeriod);
   const preferredDuration =
     preferredPeriod === 'intraday' ? 60 : preferredPeriod;
   const sourceDuration =
-    derivedPeriod(preferredDuration)?.source ?? preferredDuration;
+    derivedPeriod(preferredDuration, undefined, status?.engine)?.source ??
+    preferredDuration;
   const available = view?.availableDurations;
   const period =
     chartTarget?.duration !== undefined
@@ -208,7 +212,7 @@ export function MarketPage({
   }
   const hints = useStrategyHints(
     pluginId,
-    readableSymbol,
+    selected.startsWith('BINANCE.') ? '' : readableSymbol,
     status?.engine,
     marketBars.bars[0]?.time,
     marketBars.bars.length
@@ -261,7 +265,7 @@ export function MarketPage({
       });
     return () => controller.abort();
   }, [pluginId, retry]);
-  const snapshotSymbol = view && !watched ? selected : '';
+  const snapshotSymbol = chartTarget?.monitor ? '' : selected;
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -269,6 +273,7 @@ export function MarketPage({
       try {
         const data = await pluginRequest<{
           status: SyncStatus;
+          engines: Engine[];
           quotes: Quote[];
           orderBooks: OrderBook[];
           basisReferences?: Record<string, string>;
@@ -283,6 +288,7 @@ export function MarketPage({
           setQuotes(data.quotes);
           setOrderBooks(data.orderBooks ?? []);
           setStatus(data.status);
+          setEngines(data.engines);
           setBasisReferences(data.basisReferences ?? defaultBasisReferences);
           setReconnecting(false);
         }
@@ -383,7 +389,8 @@ export function MarketPage({
   function openPaperTrading(symbol = marketSymbol) {
     if (!paperBusy) setPaperTicket({ symbol });
   }
-  const tradeButton = (
+  const crypto = item?.kind === 'crypto';
+  const tradeButton = !crypto && (
     <Button
       size="sm"
       variant={paperTicket ? 'secondary' : 'outline'}
@@ -446,7 +453,7 @@ export function MarketPage({
               <Badge variant="secondary">{list.length}</Badge>
             </h2>
           </div>
-          {status?.engine === 'tqsdk' && (
+          {engines.includes('tqsdk') && (
             <div className="shrink-0 px-4 pb-2">
               <ProductSyncPicker
                 key={pluginId}
@@ -501,7 +508,7 @@ export function MarketPage({
                           className={`shrink-0 text-right tabular-nums ${changeColor}`}
                         >
                           <span className="block text-sm">
-                            {price(q?.last)}
+                            {price(q?.last, entry.priceTick)}
                           </span>
                           <span className="mt-1 block text-xs">
                             {d == null
@@ -575,7 +582,7 @@ export function MarketPage({
                     <Badge variant="outline">{viewLabel}</Badge>
                     {currentQuote?.last != null && (
                       <span className="tabular-nums">
-                        {price(currentQuote.last)}
+                        {price(currentQuote.last, item.priceTick)}
                       </span>
                     )}
                     {currentQuote?.time != null && (
@@ -614,18 +621,20 @@ export function MarketPage({
               <MarketChartPanel
                 replayLeadingAction={tradeButton}
                 chartClassName="min-h-[440px] lg:min-h-[560px] xl:min-h-0"
-                toolbarActions={(replay) => (
-                  <StrategyHints
-                    key={`${status?.engine}:${selected}`}
-                    pluginId={pluginId}
-                    instrument={item}
-                    hints={hints}
-                    onJumpToEntry={marketBars.navigate}
-                    onEditParameters={setParameterMonitor}
-                    onRemove={removeMonitor}
-                    replay={replay}
-                  />
-                )}
+                toolbarActions={(replay) =>
+                  !crypto && (
+                    <StrategyHints
+                      key={`${status?.engine}:${selected}`}
+                      pluginId={pluginId}
+                      instrument={item}
+                      hints={hints}
+                      onJumpToEntry={marketBars.navigate}
+                      onEditParameters={setParameterMonitor}
+                      onRemove={removeMonitor}
+                      replay={replay}
+                    />
+                  )
+                }
                 strategyHints={hints.items}
                 paperFills={chartFills}
                 hiddenStrategyIds={strategyVisibility.hiddenStrategyIds}
@@ -683,11 +692,12 @@ export function MarketPage({
                 footprintAvailable={
                   !chartTarget?.monitor &&
                   item.kind !== 'option' &&
+                  !crypto &&
                   item.assetClass !== 'index' &&
                   (!selected.startsWith('KQ.') || selected.startsWith('KQ.m@'))
                 }
                 volumeProfileSource={
-                  chartTarget?.monitor
+                  chartTarget?.monitor || crypto
                     ? undefined
                     : {
                         pluginId,
@@ -753,12 +763,36 @@ export function MarketPage({
                   className="grid grid-cols-2 gap-x-4 gap-y-4 border-b p-4 text-xs sm:grid-cols-3 xl:grid-cols-2"
                 >
                   {[
-                    ['今开', price(currentQuote?.open)],
-                    ['最高', price(currentQuote?.high)],
-                    ['最低', price(currentQuote?.low)],
-                    ['昨收', price(currentQuote?.preClose)],
-                    ['成交量', quantity(currentQuote?.volume)],
-                    ['持仓量', quantity(currentQuote?.openInterest)],
+                    [
+                      crypto ? '24 小时开盘' : '今开',
+                      price(currentQuote?.open, item.priceTick),
+                    ],
+                    [
+                      crypto ? '24 小时最高' : '最高',
+                      price(currentQuote?.high, item.priceTick),
+                    ],
+                    [
+                      crypto ? '24 小时最低' : '最低',
+                      price(currentQuote?.low, item.priceTick),
+                    ],
+                    ...(crypto
+                      ? []
+                      : [
+                          [
+                            '昨收',
+                            price(currentQuote?.preClose, item.priceTick),
+                          ],
+                        ]),
+                    [
+                      crypto ? '24 小时成交量' : '成交量',
+                      quantity(currentQuote?.volume),
+                    ],
+                    crypto
+                      ? [
+                          '24 小时成交额（USDT）',
+                          quantity(currentQuote?.amount),
+                        ]
+                      : ['持仓量', quantity(currentQuote?.openInterest)],
                   ].map(([label, value]) => (
                     <div key={label} className="min-w-0">
                       <dt className="text-muted-foreground">{label}</dt>
@@ -780,7 +814,7 @@ export function MarketPage({
       </div>
       <PaperTradingSection
         pluginId={pluginId}
-        engine={status?.engine}
+        engine={status?.engine === 'binance' ? engines[0] : status?.engine}
         ticket={paperTicket}
         marketSymbol={marketSymbol || selected}
         onTicketChange={setPaperTicket}
@@ -825,25 +859,38 @@ export function MarketPage({
             <DialogTitle>搜索行情</DialogTitle>
             <DialogDescription>
               点击标的查看行情，点击「加入自选」可持续关注。
-              {status?.engine &&
-                status.engine !== 'tqsdk' &&
-                '当前引擎支持沪深股票与指数。'}
             </DialogDescription>
           </DialogHeader>
           <div className="relative">
             <Search className="absolute top-3 left-3 size-4 text-muted-foreground" />
             <Input
               autoFocus
-              aria-label="股票或合约代码"
+              aria-label="行情代码或名称"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="000852 / IM2610 / MOxxx / IM主连"
+              placeholder={
+                engines.includes('binance')
+                  ? '000852 / IM主连 / BTC / ETH'
+                  : '000852 / IM2610 / IM主连'
+              }
               className="pl-9"
             />
           </div>
           <div className="flex flex-wrap gap-1" aria-label="行情分类">
-            {(['all', 'stock', 'future', 'option', 'continuous'] as const).map(
-              (value) => (
+            {(
+              [
+                'all',
+                'stock',
+                'future',
+                'option',
+                'continuous',
+                'crypto',
+              ] as const
+            )
+              .filter(
+                (value) => value !== 'crypto' || engines.includes('binance'),
+              )
+              .map((value) => (
                 <Button
                   key={value}
                   size="sm"
@@ -853,8 +900,7 @@ export function MarketPage({
                 >
                   {value === 'all' ? '全部' : KIND_LABELS[value]}
                 </Button>
-              ),
-            )}
+              ))}
           </div>
           <ScrollArea className="h-[340px]">
             {search.loading ? (

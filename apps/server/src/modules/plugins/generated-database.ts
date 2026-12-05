@@ -18,9 +18,9 @@ export const pluginDatabases: {
       configFields: [
         {
           key: 'engine',
-          label: '数据引擎',
+          label: '股票与指数行情源',
           description:
-            'TqSdk 支持股票、期货、期权、主连；Tushare 和通达信支持股票、指数。',
+            '选择股票与指数的数据源。期货、主连和期权使用已配置账号的 TqSdk，可与 Binance 同时运行。',
           group: '数据引擎',
           required: true,
           type: 'select',
@@ -30,6 +30,15 @@ export const pluginDatabases: {
             { value: 'tdx', label: '通达信' },
           ],
           default: 'tqsdk',
+        },
+        {
+          key: 'binanceEnabled',
+          label: '启用 Binance 现货行情',
+          description: '采集 USDT 现货交易对，全天运行，无需 API Key。',
+          group: '数据引擎',
+          required: false,
+          type: 'boolean',
+          default: true,
         },
         {
           key: 'basisSpotReferences',
@@ -209,7 +218,7 @@ export const pluginDatabases: {
         {
           key: 'pollSeconds',
           label: '轮询引擎间隔（秒）',
-          description: 'Tushare/通达信适用；TqSdk 使用实时推送。',
+          description: 'Binance、Tushare 和通达信适用；TqSdk 使用实时推送。',
           group: '同步策略',
           required: false,
           type: 'number',
@@ -235,7 +244,6 @@ export const pluginDatabases: {
           description:
             'TqSdk 最近 Tick 窗口，持续增量保存；超过窗口的断线缺口无法自动补齐。开启“不写入行情数据”时不采集 Tick。',
           group: '同步策略',
-          visibleWhen: { field: 'engine', equals: 'tqsdk' },
           required: false,
           type: 'number',
           default: 10000,
@@ -245,7 +253,7 @@ export const pluginDatabases: {
         },
         {
           key: 'maxSubscriptions',
-          label: '最大合并订阅数量',
+          label: '每个引擎的最大合并订阅数量',
           group: '同步策略',
           required: false,
           type: 'number',

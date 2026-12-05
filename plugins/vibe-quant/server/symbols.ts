@@ -26,7 +26,10 @@ export function supports(engine: Engine, instrument: Instrument) {
   return (
     !instrument.historyOnly &&
     !instrument.expired &&
-    (engine === 'tqsdk' || instrument.kind === 'stock')
+    (engine === 'binance'
+      ? instrument.kind === 'crypto'
+      : instrument.kind !== 'crypto' &&
+        (engine === 'tqsdk' || instrument.kind === 'stock'))
   );
 }
 
@@ -46,13 +49,16 @@ export function historicalInstrument(
     name: symbol,
     exchange,
     product: code.match(/^[A-Za-z]+/)?.[0] ?? '',
-    kind: symbol.startsWith('KQ.')
-      ? 'continuous'
-      : option
-        ? 'option'
-        : isEquityExchange
-          ? 'stock'
-          : 'future',
+    kind:
+      exchange === 'BINANCE'
+        ? 'crypto'
+        : symbol.startsWith('KQ.')
+          ? 'continuous'
+          : option
+            ? 'option'
+            : isEquityExchange
+              ? 'stock'
+              : 'future',
     priceTick: 0.01,
     underlying: '',
     expired: false,

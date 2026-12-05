@@ -1,3 +1,4 @@
+import { marketEngine, marketEngines } from '../market-engines.js';
 import { strategyVersionName } from '../../strategy-version.js';
 import { isDeepStrictEqual } from 'node:util';
 import { Hono } from 'hono';
@@ -120,7 +121,7 @@ export function signalRoutes(
     const available = (await monitors.list(c.get('userId'))).filter(
       (row) =>
         !row.deleted &&
-        (row.config.display_engine ?? row.engine) === config.engine,
+        marketEngines(config).includes(row.config.display_engine ?? row.engine),
     );
     const selected = new Set(c.req.queries('strategy') ?? []);
     const rows = selected.size
@@ -212,7 +213,7 @@ export function signalRoutes(
     const rows = (await monitors.list(owner)).filter(
       (row) =>
         (row.config.display_symbol ?? row.config.symbol) === symbol &&
-        (row.config.display_engine ?? row.engine) === config.engine,
+        marketEngines(config).includes(row.config.display_engine ?? row.engine),
     );
     return c.json(
       await Promise.all(
@@ -266,6 +267,7 @@ export function signalRoutes(
       : await records.primaryVersion(owner, strategyId);
     if (version.strategy_id !== strategyId)
       throw new StrategyError('VERSION_NOT_FOUND', 404);
+    const engine = marketEngine(config, parsed.data.symbol);
     const native = parsed.data.simulation_engine === 'tqsdk';
     if (parsed.data.option_execution) {
       if (
@@ -274,7 +276,7 @@ export function signalRoutes(
           parsed.data.execution_model !== 'actual_contract')
       )
         throw new StrategyError('INVALID_MONITOR_CONFIG');
-      if (!(await hasOptionProduct(state, config.engine, parsed.data.symbol)))
+      if (!(await hasOptionProduct(state, engine, parsed.data.symbol)))
         delete parsed.data.option_execution;
     }
     if (native && !actualFuture.test(parsed.data.symbol))
@@ -297,7 +299,7 @@ export function signalRoutes(
       throw new StrategyError('INVALID_MONITOR_CONFIG');
     const item = native
       ? null
-      : await state.instrument(config.engine, parsed.data.symbol);
+      : await state.instrument(engine, parsed.data.symbol);
     const executionModel = native
       ? 'actual_contract'
       : monitorExecutionModel(parsed.data);
@@ -306,12 +308,13 @@ export function signalRoutes(
       (!item ||
         item.expired ||
         item.kind === 'option' ||
+        item.kind === 'crypto' ||
         (isIndexSymbol(item.symbol) &&
           executionModel !== 'points' &&
           !parsed.data.option_execution) ||
         (executionModel === 'continuous_price' &&
           (item.kind !== 'continuous' || !item.symbol.startsWith('KQ.m@'))) ||
-        !supports(config.engine, item) ||
+        !supports(engine, item) ||
         (item.kind === 'continuous' && !item.symbol.startsWith('KQ.m@')))
     )
       throw new StrategyError('UNSUPPORTED_INSTRUMENT');
@@ -354,7 +357,10 @@ export function signalRoutes(
         ...(parsed.data.display_symbol || native
           ? {
               display_symbol: parsed.data.display_symbol ?? parsed.data.symbol,
-              display_engine: config.engine,
+              display_engine: marketEngine(
+                config,
+                parsed.data.display_symbol ?? parsed.data.symbol,
+              ),
             }
           : {}),
         ...(native
@@ -383,7 +389,7 @@ export function signalRoutes(
       owner,
       strategyId,
       version.number,
-      native ? 'tqsdk' : config.engine,
+      native ? 'tqsdk' : engine,
       normalizeOptionParameters(monitorConfig),
       {
         notifications: strategyNotifications(

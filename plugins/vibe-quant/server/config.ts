@@ -1,3 +1,4 @@
+import type { Engine } from '../shared.js';
 import { z } from 'zod';
 import { parseBasisReferences } from '../rolling-basis.js';
 import type { PluginConfig } from '@app/plugin-sdk';
@@ -5,6 +6,7 @@ import type { PluginConfig } from '@app/plugin-sdk';
 const schema = z
   .object({
     engine: z.enum(['tqsdk', 'tushare', 'tdx']),
+    binanceEnabled: z.boolean().default(true),
     basisSpotReferences: z.string().optional(),
     clickhouseUrl: z.url().refine((value) => {
       const url = new URL(value);
@@ -91,7 +93,10 @@ const schema = z
         message: `${value.engine} 数据源参数未填写完整`,
       });
   });
-export type QuantConfig = z.infer<typeof schema>;
+export type QuantConfig = Omit<
+  z.infer<typeof schema>,
+  'engine' | 'binanceEnabled'
+> & { engine: Engine; binanceEnabled?: boolean };
 export function parseConfig(config: PluginConfig): QuantConfig {
   const result = schema.safeParse(config);
   if (!result.success)

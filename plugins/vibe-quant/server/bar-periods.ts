@@ -1,8 +1,12 @@
-import { MONTH_DURATION, type Bar } from '../shared.js';
+import { MONTH_DURATION, type Bar, type Engine } from '../shared.js';
 
 const SHANGHAI_OFFSET = 8 * 3600;
 
-export function derivedPeriod(duration: number, limit = 1000) {
+export function derivedPeriod(duration: number, limit = 1000, engine?: Engine) {
+  if (engine === 'binance' && [7200, 10800, 14400].includes(duration))
+    return { source: 3600, limit: limit * (duration / 3600) + 1 };
+  if (engine === 'binance' && [300, 900, 1800].includes(duration))
+    return { source: 60, limit: limit * (duration / 60) + 1 };
   if (duration === 180) return { source: 60, limit: limit * 3 + 1 };
   if (duration === 7200 || duration === 10800 || duration === 14400)
     return { source: 60, limit: limit * (duration / 60) + 1 };

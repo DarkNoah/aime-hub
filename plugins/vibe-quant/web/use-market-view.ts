@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { randomUUID } from '@aime/shared/uuid';
 import { pluginRequest } from '@app/plugin-sdk/web';
-import type { Instrument } from '../shared';
+import type { Engine, Instrument } from '../shared';
 
 interface MarketView {
   instrument: Instrument;
+  engine?: Engine;
   mode: 'live' | 'history' | 'limit';
   availableDurations?: number[];
 }

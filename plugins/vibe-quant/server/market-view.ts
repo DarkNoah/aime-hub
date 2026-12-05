@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
-import type { SyncStatus } from '../shared.js';
+import { marketEngine, marketEngines, readByEngine } from './market-engines.js';
+import type { Engine, SyncStatus } from '../shared.js';
 import type { QuantConfig } from './config.js';
 import type { StateStore } from './state-store.js';
 import type { ProductSyncStore } from './product-sync/store.js';
@@ -10,7 +11,11 @@ import type { StrategySubscriptions } from './sdk/subscriptions.js';
 import type { MonitorStore } from './signals/store.js';
 import type { TradeReader } from './trades/service.js';
 import { supports, symbolSchema } from './symbols.js';
-import { marketBarsQuery, readMarketBars } from './market-bars.js';
+import {
+  marketBarsQuery,
+  readMarketBars,
+  spotMinuteQuery,
+} from './market-bars.js';
 import { footprintQuery, readFootprint } from './footprint.js';
 import { readVolumeProfile, volumeProfileQuery } from './volume-profile.js';
 import { readMonitorMarketBars } from './signals/market.js';
@@ -30,7 +35,8 @@ export function marketViewRoutes(
     products?: Pick<ProductSyncStore, 'liveTargets'>;
     monitors: MonitorStore;
     trades: TradeReader;
-    status: () => SyncStatus;
+    status: (engine?: Engine) => SyncStatus;
+    subscriptionsFor?: (engine: Engine) => StrategySubscriptions | undefined;
   },
 ) {
   const api = new Hono<PluginHttpEnv>();
@@ -46,9 +52,10 @@ export function marketViewRoutes(
     if (!query.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const { config, state, store } = get();
     const { symbol, scope } = query.data;
-    if (config.engine !== 'tqsdk' || !supportsGex(symbol))
+    const engine = marketEngine(config, symbol);
+    if (engine !== 'tqsdk' || !supportsGex(symbol))
       return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
-    if (!(await state.viewInstrument(config.engine, symbol)))
+    if (!(await state.viewInstrument(engine, symbol)))
       return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
     const minute =
       Math.floor(Math.min(query.data.asOf, Date.now() / 1000) / 60) * 60;
@@ -75,25 +82,31 @@ export function marketViewRoutes(
       .safeParse(await c.req.json().catch(() => null));
     if (!id.success || !input.success)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    const { config, state, store, subscriptions, products } = get();
+    const { config, state, store, subscriptions, products, subscriptionsFor } =
+      get();
     const { symbol } = input.data;
-    const instrument = await state.viewInstrument(config.engine, symbol);
+    const engine = marketEngine(config, symbol);
+    const instrument = await state.viewInstrument(engine, symbol);
     if (!instrument) return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
-    const live = supports(config.engine, instrument);
-    const paper = input.data.purpose === 'paper' && config.engine === 'tqsdk';
+    const live =
+      marketEngines(config).includes(engine) && supports(engine, instrument);
+    const paper = input.data.purpose === 'paper' && engine === 'tqsdk';
     if (live && paper && (await products?.liveTargets())?.has(symbol))
-      return c.json({ instrument, mode: 'live' });
+      return c.json({ instrument, engine, mode: 'live' });
     if (
       live &&
-      (await subscriptions.retainView(c.get('userId'), id.data, symbol, paper))
+      (await (subscriptionsFor?.(engine) ?? subscriptions).retainView(
+        c.get('userId'),
+        id.data,
+        symbol,
+        paper,
+      ))
     )
-      return c.json({ instrument, mode: 'live' });
-    const availableDurations = await store.storedDurations(
-      config.engine,
-      symbol,
-    );
+      return c.json({ instrument, engine, mode: 'live' });
+    const availableDurations = await store.storedDurations(engine, symbol);
     return c.json({
       instrument,
+      engine,
       mode: live ? 'limit' : 'history',
       availableDurations,
     });
@@ -103,11 +116,13 @@ export function marketViewRoutes(
     const symbol = symbolSchema.safeParse(c.req.query('symbol'));
     if (!id.success || !symbol.success)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    await get().subscriptions.releaseView(
+    const deps = get();
+    const engine = marketEngine(deps.config, symbol.data);
+    await (deps.subscriptionsFor?.(engine) ?? deps.subscriptions).releaseView(
       c.get('userId'),
       id.data,
       symbol.data,
-      c.req.query('purpose') === 'paper' && get().config.engine === 'tqsdk',
+      c.req.query('purpose') === 'paper' && engine === 'tqsdk',
     );
     return c.json({ closed: true });
   });
@@ -116,11 +131,13 @@ export function marketViewRoutes(
     const selected = symbolSchema.optional().safeParse(c.req.query('symbol'));
     if (!selected.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const list = await state.watchlist(c.get('userId'), config.engine);
-    const local = currentStatus();
+    const engine = marketEngine(config, selected.data ?? list[0]?.symbol);
+    const local = currentStatus(engine);
     const status: SyncStatus =
-      config.clickhouseReadOnly && local.state !== 'standby'
+      !marketEngines(config).includes(engine) ||
+      (config.clickhouseReadOnly && local.state !== 'standby')
         ? local
-        : ((await state.writerStatus(config.engine)) ?? local);
+        : ((await state.writerStatus(engine)) ?? local);
     if (
       status.updatedAt &&
       Date.now() - new Date(status.updatedAt).getTime() >
@@ -131,13 +148,17 @@ export function marketViewRoutes(
     }
     const symbols = list.map((item) => item.symbol);
     if (selected.data && !symbols.includes(selected.data)) {
-      if (!(await state.viewInstrument(config.engine, selected.data)))
+      if (!(await state.viewInstrument(engine, selected.data)))
         return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
       symbols.push(selected.data);
     }
     const [quotes, orderBooks] = await Promise.all([
-      store.quotes(config.engine, symbols),
-      store.orderBooks(config.engine, symbols),
+      readByEngine(config, symbols, (source, group) =>
+        store.quotes(source, group),
+      ),
+      readByEngine(config, symbols, (source, group) =>
+        store.orderBooks(source, group),
+      ),
     ]);
     if (status.tickValidation) {
       const visible = new Set([
@@ -150,6 +171,7 @@ export function marketViewRoutes(
     }
     return c.json({
       status,
+      engines: marketEngines(config),
       quotes,
       orderBooks,
       basisReferences: parseBasisReferences(config.basisSpotReferences ?? ''),
@@ -160,11 +182,12 @@ export function marketViewRoutes(
     if (!query.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const { config, state, store } = get();
     const { symbol } = query.data;
+    const engine = marketEngine(config, symbol);
     const family = basisProduct(symbol);
     const spot =
       family && parseBasisReferences(config.basisSpotReferences ?? '')[family];
     if (!spot) return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
-    const item = await state.viewInstrument(config.engine, symbol);
+    const item = await state.viewInstrument(engine, symbol);
     if (!item) return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
     if (!['future', 'continuous'].includes(item.kind))
       return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
@@ -172,18 +195,24 @@ export function marketViewRoutes(
       spot,
       points: await readRollingBasis(
         store,
-        config.engine,
+        engine,
         item,
         spot,
         query.data,
         c.req.raw.signal,
+        undefined,
+        marketEngine(config, spot),
       ),
     });
   });
   api.get('/bars', async (c) => {
     const { config, store, state, monitors } = get();
     const symbol = symbolSchema.safeParse(c.req.query('symbol'));
-    const query = marketBarsQuery.safeParse(c.req.query());
+    const schema =
+      symbol.data?.startsWith('BINANCE.') && c.req.query('duration') === '60'
+        ? spotMinuteQuery
+        : marketBarsQuery;
+    const query = schema.safeParse(c.req.query());
     if (!symbol.success || !query.success)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const monitorId = c.req.query('monitor');
@@ -205,11 +234,10 @@ export function marketViewRoutes(
         throw error;
       }
     }
-    if (!(await state.viewInstrument(config.engine, symbol.data)))
+    const engine = marketEngine(config, symbol.data);
+    if (!(await state.viewInstrument(engine, symbol.data)))
       return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
-    return c.json(
-      await readMarketBars(store, config.engine, symbol.data, query.data),
-    );
+    return c.json(await readMarketBars(store, engine, symbol.data, query.data));
   });
   api.post('/footprint', async (c) => {
     const symbol = symbolSchema.safeParse(c.req.query('symbol'));
@@ -219,8 +247,11 @@ export function marketViewRoutes(
     if (!symbol.success || !query.success)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const { config, state, store, trades } = get();
-    if (!(await state.viewInstrument(config.engine, symbol.data)))
+    const engine = marketEngine(config, symbol.data);
+    if (!(await state.viewInstrument(engine, symbol.data)))
       return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
+    if (symbol.data.startsWith('BINANCE.'))
+      return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
     return c.json(
       await readFootprint(
         store,
@@ -241,12 +272,15 @@ export function marketViewRoutes(
     const query = volumeProfileQuery.safeParse(c.req.query());
     if (!symbol.success || !query.success)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    if (!(await state.viewInstrument(config.engine, symbol.data)))
+    const engine = marketEngine(config, symbol.data);
+    if (!(await state.viewInstrument(engine, symbol.data)))
       return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
+    if (symbol.data.startsWith('BINANCE.'))
+      return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
     return c.json(
       await readVolumeProfile(
         store,
-        config.engine,
+        engine,
         symbol.data,
         query.data,
         trades,

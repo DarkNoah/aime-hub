@@ -1,7 +1,7 @@
 import { isIndexSymbol } from './signal-types.js';
 import type { Engine, Instrument, InstrumentKind } from './shared.js';
 
-export type PaperKind = Exclude<InstrumentKind, 'continuous'>;
+export type PaperKind = Exclude<InstrumentKind, 'continuous' | 'crypto'>;
 export function paperFutureProduct(symbol: string) {
   const match =
     /^(?:KQ\.[im]@([A-Z]+\.[A-Za-z]+)|([A-Z]+\.[A-Za-z]+)\d{3,4})$/.exec(
@@ -16,6 +16,7 @@ export function paperTradable(
     !item.expired &&
     !item.historyOnly &&
     item.kind !== 'continuous' &&
+    item.kind !== 'crypto' &&
     !isIndexSymbol(item.symbol) &&
     (!item.assetClass || item.assetClass === 'stock')
   );

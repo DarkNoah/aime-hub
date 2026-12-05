@@ -1,3 +1,4 @@
+import { catalogEngineSql, marketEngines } from '../market-engines.js';
 import type { SignalMonitor } from '../../signal-types.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -741,11 +742,14 @@ export class StrategyStore extends ClickHouseClient {
       );
     for (let attempt = 0; attempt < 10; attempt++) {
       const [row] = await this.rows<{ id: string }>(
-        `SELECT id FROM ${this.table('quant_strategy_runs')} FINAL
+        `WITH JSONExtractString(payload, 'config', 'symbol') AS symbol
+         SELECT id FROM ${this.table('quant_strategy_runs')} FINAL
          WHERE JSONExtractString(payload, 'status') = 'queued' AND NOT JSONExtractBool(payload, 'cancel_requested')
-         AND JSONExtractString(payload, 'engine') = {engine:String}
+         AND JSONExtractString(payload, 'engine') IN (SELECT arrayJoin(JSONExtract({engines:String}, 'Array(String)')))
+         AND (JSONExtractString(payload,'config','backtest_engine') = 'tqsdk'
+           OR JSONExtractString(payload, 'engine') = ${catalogEngineSql(this.config)})
          ORDER BY JSONExtractString(payload, 'created_at'), id LIMIT 1`,
-        { engine: this.config.engine },
+        { engines: JSON.stringify(marketEngines(this.config)) },
       );
       if (!row) return;
       const claimed = await this.updateRun(row.id, (run) =>

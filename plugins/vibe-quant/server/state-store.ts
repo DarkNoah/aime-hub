@@ -1,3 +1,8 @@
+import {
+  catalogEngineSql,
+  marketEngine,
+  readByEngine,
+} from './market-engines.js';
 import type { Engine, Instrument, SyncStatus, WatchItem } from '../shared.js';
 import {
   ClickHouseClient,
@@ -138,7 +143,7 @@ export class StateStore extends ClickHouseClient {
   }
 
   async search(
-    engine: Engine,
+    engine: Engine | Engine[],
     query: string,
     kind: string,
   ): Promise<Instrument[]> {
@@ -146,12 +151,16 @@ export class StateStore extends ClickHouseClient {
   }
 
   async searchPage(
-    engine: Engine,
+    engine: Engine | Engine[],
     query: string,
     kind: string,
     cursor?: { rank: number; symbol: string },
     includeArchived = false,
   ): Promise<{ items: Instrument[]; nextCursor: string | null }> {
+    const engines = Array.isArray(engine) ? engine : [engine];
+    const sourceCondition = Array.isArray(engine)
+      ? `engine IN (SELECT arrayJoin(JSONExtract({engines:String}, 'Array(String)'))) AND engine = ${catalogEngineSql(this.config)}`
+      : 'engine = {engine:String}';
     const { term, continuous } = searchTerms(query);
     const category = continuous ? 'continuous' : kind;
     const limit = 60;
@@ -160,13 +169,15 @@ export class StateStore extends ClickHouseClient {
       const rows = await this.rows<{ metadata: string; rank: number }>(
         `SELECT metadata, if(splitByChar('.', symbol)[2] ILIKE {prefix:String}, 0, 1) AS rank
          FROM ${this.catalog()} FINAL
-         WHERE engine = {engine:String} AND NOT JSONExtractBool(metadata, 'expired')
+         WHERE ${sourceCondition} AND NOT JSONExtractBool(metadata, 'expired')
            AND ({kind:String} = 'all' OR JSONExtractString(metadata, 'kind') = {kind:String})
            AND (symbol ILIKE {term:String} OR JSONExtractString(metadata, 'name') ILIKE {term:String})
            ${cursor ? 'AND (rank, symbol) > ({rank:UInt8}, {after:String})' : ''}
          ORDER BY rank, symbol LIMIT ${limit + 1}`,
         {
-          engine,
+          ...(Array.isArray(engine)
+            ? { engines: JSON.stringify(engine) }
+            : { engine }),
           kind: category,
           term: `%${term}%`,
           prefix: term,
@@ -179,7 +190,21 @@ export class StateStore extends ClickHouseClient {
         items.push({ instrument: JSON.parse(row.metadata), rank: row.rank });
     }
     if (includeArchived && items.length <= limit) {
-      const archived = await this.archivedInstruments(engine);
+      const archived = (
+        await Promise.all(
+          engines.map(async (source) =>
+            (await this.archivedInstruments(source)).filter(
+              (item) =>
+                !Array.isArray(engine) ||
+                marketEngine(this.config, item.symbol) === source,
+            ),
+          ),
+        )
+      )
+        .flat()
+        .sort((a, b) =>
+          a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0,
+        );
       const needle = term.replace(/\\([%_\\])/g, '$1').toLowerCase();
       // Another writer may have put a cached contract back into the live catalog.
       const liveSymbols = new Set(
@@ -216,8 +241,8 @@ export class StateStore extends ClickHouseClient {
     const catalog = await this.rows<{ symbol: string; metadata: string }>(
       `SELECT symbol, metadata FROM ${this.catalog()} FINAL
        WHERE symbol IN (SELECT arrayJoin(JSONExtract({symbols:String}, 'Array(String)')))
-       ORDER BY (engine = {engine:String}) DESC, version DESC LIMIT 1 BY symbol`,
-      { engine, symbols: JSON.stringify(rows.map((row) => row.symbol)) },
+       ORDER BY (engine = ${catalogEngineSql({ ...this.config, engine })}) DESC, version DESC LIMIT 1 BY symbol`,
+      { symbols: JSON.stringify(rows.map((row) => row.symbol)) },
     );
     const instruments = new Map(
       catalog.map((row) => [
@@ -228,7 +253,13 @@ export class StateStore extends ClickHouseClient {
     const missing = rows
       .filter((row) => !instruments.has(row.symbol))
       .map((row) => row.symbol);
-    for (const symbol of await symbolsWithBars(this, engine, missing)) {
+    for (const symbol of await readByEngine(
+      this.config,
+      missing,
+      async (source, group) => [
+        ...(await symbolsWithBars(this, source, group)),
+      ],
+    )) {
       instruments.set(symbol, historicalInstrument(symbol));
     }
     return rows.flatMap((row) => {
@@ -266,7 +297,7 @@ export class StateStore extends ClickHouseClient {
             SELECT symbol FROM ${this.watches()} FINAL
             WHERE enabled AND NOT deleted
               AND symbol IN (SELECT symbol FROM ${this.catalog()} FINAL
-                WHERE engine = {engine:String} AND NOT JSONExtractBool(metadata, 'expired'))
+                WHERE engine = {engine:String} AND engine = ${catalogEngineSql(this.config)} AND NOT JSONExtractBool(metadata, 'expired'))
             UNION ALL SELECT symbol FROM ${this.table('quant_strategy_subscriptions')} FINAL
               WHERE engine = {engine:String} AND expiresAt > ${timeSql}
            ) WHERE symbol != {symbol:String})
@@ -274,7 +305,7 @@ export class StateStore extends ClickHouseClient {
       {
         userId,
         symbol,
-        engine: this.config.engine,
+        engine: marketEngine(this.config, symbol),
         enabled: String(enabled),
         deleted: String(mode === 'delete'),
         requireExisting: String(mode !== 'add'),
@@ -294,7 +325,7 @@ export class StateStore extends ClickHouseClient {
       `SELECT symbol, max(fullData) AS full FROM (
        SELECT symbol, 1 AS fullData FROM ${this.watches()} FINAL
        WHERE enabled AND NOT deleted AND symbol IN (SELECT symbol FROM ${this.catalog()} FINAL
-         WHERE engine = {engine:String} AND NOT JSONExtractBool(metadata, 'expired'))
+         WHERE engine = {engine:String} AND engine = ${catalogEngineSql(this.config)} AND NOT JSONExtractBool(metadata, 'expired'))
        UNION ALL SELECT symbol, NOT startsWith(sessionId, 'paper:') AS fullData
          FROM ${this.table('quant_strategy_subscriptions')} FINAL
          WHERE engine = {engine:String} AND expiresAt > ${timeSql})

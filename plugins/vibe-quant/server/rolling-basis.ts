@@ -41,6 +41,7 @@ export async function readRollingBasis(
   query: z.infer<typeof basisQuery>,
   signal: AbortSignal,
   now = Date.now() / 1000,
+  spotEngine = engine,
 ) {
   const { symbol, minutes, from, to } = query;
   const current = Math.floor(now / 60) * 60;
@@ -58,7 +59,7 @@ export async function readRollingBasis(
   const read = (s: string) =>
     upper < lower
       ? Promise.resolve([] as Bar[])
-      : store.bars(engine, s, 60, {
+      : store.bars(s === spot ? spotEngine : engine, s, 60, {
           after: lower - 1,
           before: upper + 1,
           limit: Math.ceil((upper - lower) / 60) + 1,
@@ -108,7 +109,15 @@ export async function readRollingBasis(
   }
   if (query.live === '1' && to === current) {
     signal.throwIfAborted();
-    const quotes = await store.quotes(engine, [symbol, spot]);
+    const quotes =
+      spotEngine === engine
+        ? await store.quotes(engine, [symbol, spot])
+        : (
+            await Promise.all([
+              store.quotes(engine, [symbol]),
+              store.quotes(spotEngine, [spot]),
+            ])
+          ).flat();
     const source = quotes.find((q) => q.symbol === symbol);
     const cash = quotes.find((q) => q.symbol === spot);
     const contract = main ? source?.underlying : symbol;
@@ -151,6 +160,14 @@ export async function readRollingBasis(
     windows,
   ).filter((p) => p.time >= from);
   if (query.previousClose === '1')
-    await attachBasisPreviousClose(points, store, engine, spot, signal);
+    await attachBasisPreviousClose(
+      points,
+      store,
+      engine,
+      spot,
+      signal,
+      undefined,
+      spotEngine,
+    );
   return points;
 }

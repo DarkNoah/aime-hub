@@ -1,3 +1,4 @@
+import { marketEngine } from '../market-engines.js';
 import { randomUUID } from 'node:crypto';
 import type { DataSource, EntityManager } from 'typeorm';
 import { z } from 'zod';
@@ -120,10 +121,11 @@ export class PaperStrategyStore {
     const spec = await inspectScript(input.source);
     spec.symbols = [...new Set([spec.signalSymbol, ...spec.symbols])];
     const { config, state } = this.market();
+    const engine = marketEngine(config, spec.signalSymbol);
     for (const symbol of spec.symbols) {
       signal?.throwIfAborted();
-      const item = await state.instrument(config.engine, symbol);
-      if (!item || !supports(config.engine, item))
+      const item = await state.instrument(engine, symbol);
+      if (!item || item.kind === 'crypto' || !supports(engine, item))
         throw new StrategyError('UNSUPPORTED_INSTRUMENT · ' + symbol);
     }
     return this.db.transaction(async (tx) => {
@@ -147,7 +149,7 @@ export class PaperStrategyStore {
           input.description,
           input.source,
           spec,
-          config.engine,
+          engine,
           threadId,
           starts,
           ends,

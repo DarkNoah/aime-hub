@@ -1,3 +1,4 @@
+import { marketEngine } from '../market-engines.js';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -215,7 +216,10 @@ export class BacktestWorker {
     signal: AbortSignal,
   ) {
     const native = job.config.backtest_engine === 'tqsdk';
-    if (!native && job.engine !== this.market.config.engine)
+    if (
+      !native &&
+      job.engine !== marketEngine(this.market.config, job.config.symbol)
+    )
       throw new Error('数据引擎已变更，请重新创建回测');
     signal.throwIfAborted();
     const version = await this.records.version(

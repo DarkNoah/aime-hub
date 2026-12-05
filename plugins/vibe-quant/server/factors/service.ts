@@ -1,3 +1,4 @@
+import { marketEngine } from '../market-engines.js';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
@@ -148,10 +149,8 @@ export class FactorService {
         const end = Date.parse(`${input.end}T23:59:59+08:00`) / 1000;
         for (const symbol of input.symbols) {
           abort.throwIfAborted();
-          const instrument = await this.market.state.instrument(
-            this.market.config.engine,
-            symbol,
-          );
+          const engine = marketEngine(this.market.config, symbol);
+          const instrument = await this.market.state.instrument(engine, symbol);
           if (
             !instrument ||
             !['future', 'continuous'].includes(instrument.kind) ||
@@ -159,22 +158,21 @@ export class FactorService {
           )
             throw new FactorError(`暂时仅支持期货及主力连续合约：${symbol}`);
           // 500 prior observations support the maximum SDK lookback. Include night sessions.
-          const warmup = await this.market.store.bars(
-            this.market.config.engine,
-            symbol,
-            86400,
-            { before: start - 3 * 86400, limit: 500, rebuildTicks: false },
-          );
+          const warmup = await this.market.store.bars(engine, symbol, 86400, {
+            before: start - 3 * 86400,
+            limit: 500,
+            rebuildTicks: false,
+          });
           bars.push(...warmup);
           let after = start - 3 * 86400 - 1;
           for (;;) {
             abort.throwIfAborted();
-            const page = await this.market.store.bars(
-              this.market.config.engine,
-              symbol,
-              86400,
-              { after, before: end + 1, limit: 1000, rebuildTicks: false },
-            );
+            const page = await this.market.store.bars(engine, symbol, 86400, {
+              after,
+              before: end + 1,
+              limit: 1000,
+              rebuildTicks: false,
+            });
             if (!page.length) break;
             bars.push(...page);
             if (bars.length > 250_000)

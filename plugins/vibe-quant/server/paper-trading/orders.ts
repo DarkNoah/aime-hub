@@ -1,3 +1,4 @@
+import { marketEngine } from '../market-engines.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { EntityManager } from 'typeorm';
@@ -97,7 +98,7 @@ export async function recordPaperOrder(
       throw new TradeError('PAPER_ORDER_CONFLICT');
     return old;
   }
-  if (engine !== market.config.engine)
+  if (engine !== marketEngine(market.config, symbol))
     throw new TradeError('PAPER_ENGINE_CHANGED');
   const { settings } = owned;
   const rows = await tx.query<{ fill: PaperFill }[]>(

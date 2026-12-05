@@ -1,3 +1,4 @@
+import { marketEngine } from '../../server/market-engines.js';
 import { createTool } from '@mastra/core/tools';
 import { PluginTool, type PluginContext } from '@app/plugin-sdk/server';
 import { z } from 'zod';
@@ -76,7 +77,7 @@ export class MarketChartImageTool extends PluginTool {
       createTool({
         id: 'plugin_vibe_quant_market_chart_image',
         title: '获取行情图片',
-        description: `用当前行情引擎的 K 线生成 PNG 图片。按标的、周期和北京时间区间绘图，可叠加 chart_indicators 中的主图或副图指标。不指定起点时取最近 120 根，明确范围最多 ${MAX_BARS} 根。返回图片、实际覆盖和指标提示。`,
+        description: `用标的对应行情引擎的 K 线生成 PNG 图片。按标的、周期和北京时间区间绘图，可叠加 chart_indicators 中的主图或副图指标。不指定起点时取最近 120 根，明确范围最多 ${MAX_BARS} 根。返回图片、实际覆盖和指标提示。`,
         inputSchema,
         execute: (input, execution) =>
           run(execution, async (deps, _actor, signal) => {
@@ -126,10 +127,11 @@ export class MarketChartImageTool extends PluginTool {
               indicators.add(indicator.id);
             }
             const { market, config, state } = deps;
-            const rows = await market.bars(config.engine, code, duration, {
+            const engine = marketEngine(config, code);
+            const rows = await market.bars(engine, code, duration, {
               after: start === undefined ? undefined : start - 1,
               before:
-                end !== undefined && derivedPeriod(duration)
+                end !== undefined && derivedPeriod(duration, undefined, engine)
                   ? nextPeriodStart(end - 1, duration)
                   : end,
               order: 'desc',
@@ -150,7 +152,7 @@ export class MarketChartImageTool extends PluginTool {
               };
             const ids = [...indicators];
             const [instrument, warmup] = await Promise.all([
-              state.instrument(config.engine, code),
+              state.instrument(engine, code),
               ids.some(
                 (id) =>
                   ![
@@ -161,7 +163,7 @@ export class MarketChartImageTool extends PluginTool {
                     'gex',
                   ].includes(id),
               )
-                ? market.bars(config.engine, code, duration, {
+                ? market.bars(engine, code, duration, {
                     before: rows[0].time,
                     order: 'desc',
                     limit: 300,
@@ -186,7 +188,7 @@ export class MarketChartImageTool extends PluginTool {
                 name: instrument?.name,
                 priceTick: instrument?.priceTick,
                 duration,
-                engine: config.engine,
+                engine: engine,
                 bars: [...warmup, ...rows],
                 firstVisible: warmup.length,
                 indicators: ids,
@@ -205,7 +207,7 @@ export class MarketChartImageTool extends PluginTool {
               };
             const { png, warnings } = rendered;
             const summary = {
-              engine: config.engine,
+              engine: engine,
               symbol: code,
               duration,
               timezone: 'Asia/Shanghai',

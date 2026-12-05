@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 from threading import Event as StopEvent
 
-from .hub import DataError, PERIODS, convert_bar, event_for, three_minute, mapped_future
+from .hub import DataError, PERIODS, convert_bar, event_for, aggregate_minutes, mapped_future, spot_day
 from .models import Bar, InstrumentUpdate, Quote, Roll
 
 
@@ -71,7 +71,7 @@ class HubStream:
                 if symbol not in self._instruments:
                     continue
                 item = self._instruments[symbol]
-                day = self.calendar.trading_day(row['time'], futures=item.kind != 'stock')
+                day = spot_day(row['time']) if item.kind == 'crypto' else self.calendar.trading_day(row['time'], futures=item.kind != 'stock')
                 received = max(received, row['time'])
                 if item.kind == 'continuous':
                     contract = row.get('underlying')
@@ -100,15 +100,17 @@ class HubStream:
                     continue
                 requested = self.duration if symbol in self.symbols else 60
                 execution = row['duration'] == 60 and (self._instruments[symbol].tradable or self.reference_minutes)
-                if not execution and row['duration'] != (60 if requested == 180 else requested):
+                spot = self._instruments[symbol].kind == 'crypto'
+                aggregate = requested == 180 or (spot and requested in (300, 900, 1800))
+                if not execution and row['duration'] != (60 if aggregate else requested):
                     continue
-                cutoff = int(self.cutoff // 180 * 180) if requested == 180 else self.cutoff
+                cutoff = int(self.cutoff // requested * requested) if aggregate else self.cutoff
                 if row['duration'] < 86400 and row['time'] + row['duration'] <= cutoff:
                     continue
                 if row['duration'] == 86400 and row['time'] < self.cutoff - 32 * 86400:
                     continue
                 bar = convert_bar(row, self._instruments[symbol], self.calendar)
-                if bar.end_time < self._activation.get(symbol, self.cutoff):
+                if bar.end_time < self._activation.get(symbol, cutoff):
                     continue  # Initial history of a newly mapped contract is not a new live bar.
                 # A later source update containing this bar after its close confirms it.
                 # Do not finalize a pre-close snapshot on a local wall-clock timer.
@@ -116,13 +118,12 @@ class HubStream:
                     continue
                 if execution:
                     self._bar(bar, received, output)
-                if requested == 180:
-                    bucket = int(bar.time // 180 * 180)
+                if aggregate:
+                    bucket = int(bar.time // requested * requested)
                     minutes = self._minutes.setdefault((symbol, bucket), {})
                     minutes[bar.time] = bar
-                    if all(bucket + n * 60 in minutes for n in range(3)):
-                        parts = [minutes[bucket + n * 60] for n in range(3)]
-                        aggregated = three_minute(parts)
+                    if len(minutes) == requested // 60:
+                        aggregated = aggregate_minutes(minutes.values(), requested)
                         if aggregated is not None:
                             self._bar(aggregated, received, output)
                     for key in list(self._minutes):

@@ -1,3 +1,5 @@
+import { marketEngines, catalogEngineSql } from '../market-engines.js';
+import type { MarketSources } from '../market-engines.js';
 import { indexOptionSeries } from '../../option-families.js';
 import { indexSymbolPattern } from '../../signal-types.js';
 import type { Engine, Instrument } from '../../shared.js';
@@ -9,6 +11,7 @@ export async function paperInstruments(
   product: string,
   query: string,
   cursor?: string,
+  routing?: MarketSources,
 ) {
   if (!product && !query) return { items: [], nextCursor: null };
   const series = indexOptionSeries('KQ.m@' + product);
@@ -22,9 +25,9 @@ export async function paperInstruments(
          {product:String} != '' AND kind = 'option' AND (family = {product:String}
            OR parent = {product:String} OR ({optionFamily:String} != '' AND family = {optionFamily:String})), 1, 2) AS rank
      SELECT metadata, rank FROM ${store.table('quant_instruments')} FINAL
-     WHERE engine = {engine:String} AND NOT JSONExtractBool(metadata, 'expired')
+     WHERE ${routing ? `engine IN (SELECT arrayJoin(JSONExtract({engines:String}, 'Array(String)'))) AND engine = ${catalogEngineSql(routing)}` : 'engine = {engine:String}'} AND NOT JSONExtractBool(metadata, 'expired')
        AND NOT JSONExtractBool(metadata, 'historyOnly')
-       AND (kind = 'stock' OR ({engine:String} = 'tqsdk' AND kind IN ('future', 'option')))
+       AND (kind = 'stock' OR (engine = 'tqsdk' AND kind IN ('future', 'option')))
        AND JSONExtractString(metadata, 'assetClass') IN ('', 'stock') AND NOT match(symbol, {indexPattern:String})
        AND (rank < 2 OR {query:String} != '')
        AND ({query:String} = '' OR positionCaseInsensitiveUTF8(symbol, {query:String}) > 0
@@ -33,6 +36,7 @@ export async function paperInstruments(
      ORDER BY rank, symbol LIMIT ${limit + 1}`,
     {
       engine,
+      engines: JSON.stringify(routing ? marketEngines(routing) : [engine]),
       product,
       query,
       optionFamily: series ? 'CFFEX.' + series.option : '',

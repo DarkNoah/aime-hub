@@ -166,3 +166,4 @@ plugins/vibe-quant/**/__pycache__/
 !plugins/vibe-quant/tests/shared-market-worker.test.ts
 !plugins/vibe-quant/tests/market-view.test.ts
 !apps/server/src/modules/channels/*.test.ts
+!plugins/vibe-quant/tests/multi-engine.test.ts

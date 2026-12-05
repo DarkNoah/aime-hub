@@ -13,6 +13,8 @@ def main():
     try:
         if config['engine'] == 'tqsdk':
             from tq_provider import run
+        elif config['engine'] == 'binance':
+            from binance_provider import run
         else:
             from polling import run
         run(config)

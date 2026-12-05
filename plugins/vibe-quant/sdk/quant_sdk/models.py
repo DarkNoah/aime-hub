@@ -33,7 +33,7 @@ class Fees:
 @dataclass(frozen=True)
 class Instrument:
     symbol: str
-    kind: Literal['stock', 'future', 'continuous', 'option']
+    kind: Literal['stock', 'future', 'continuous', 'option', 'crypto']
     price_tick: float
     multiplier: float | None = None
     lot_size: int | None = None
@@ -54,7 +54,7 @@ class Instrument:
             finite(self.strike or 0, 'strike', positive=True)
             if self.expiry_day:
                 date.fromisoformat(self.expiry_day)
-        if not self.symbol or self.kind not in ('stock', 'future', 'continuous', 'option'):
+        if not self.symbol or self.kind not in ('stock', 'future', 'continuous', 'option', 'crypto'):
             raise ValueError('Unsupported instrument')
         if self.kind == 'future' and (self.multiplier is None or self.margin_rate is None):
             raise ValueError('Futures require explicit multiplier and margin_rate')
@@ -69,7 +69,7 @@ class Instrument:
             raise ValueError('Invalid margin rate or lot size')
         if type(self.t_plus_one) is not bool or type(self.tradable) is not bool:
             raise ValueError('Invalid instrument flags')
-        if self.kind == 'continuous':
+        if self.kind in ('continuous', 'crypto'):
             object.__setattr__(self, 'tradable', False)
 
 

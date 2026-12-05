@@ -25,6 +25,7 @@ type SubscriptionPlan = {
   paper: string[];
   products: Record<string, number>;
   references: string[];
+  barTimes?: Record<string, Record<string, number>>;
 };
 
 type Event =
@@ -57,6 +58,7 @@ export class SyncWorker {
   private lastOutputAt = 0;
   private pythonPath?: string;
   private catalogDay = '';
+  private requested = new Set<string>();
   private childDay = '';
   private status: SyncStatus;
   private tickChecks = new Map<
@@ -135,9 +137,17 @@ export class SyncWorker {
     this.status.state = 'starting';
     this.status.message = '正在连接行情引擎并加载合约目录';
     // Credentials are delivered over stdin, never command-line arguments or application logs.
-    const config = { ...this.config, clickhousePassword: undefined };
+    const config =
+      this.config.engine === 'binance'
+        ? {
+            engine: 'binance',
+            historyBars: this.config.historyBars,
+            pollSeconds: this.config.pollSeconds,
+          }
+        : { ...this.config, clickhousePassword: undefined };
     child.stdin.on('error', () => {});
-    const liveControl = this.config.engine === 'tqsdk';
+    const liveControl =
+      this.config.engine === 'tqsdk' || this.config.engine === 'binance';
     child.stdin.write(
       JSON.stringify({
         ...config,
@@ -271,7 +281,7 @@ export class SyncWorker {
         await this.state.completeCatalog(
           this.config.engine,
           event.symbols,
-          this.config.engine === 'tqsdk' ? event.day : undefined,
+          event.day,
         );
         this.catalogDay = event.day;
       } else if (event.type === 'data') {
@@ -388,8 +398,8 @@ export class SyncWorker {
         try {
           await this.context.assertEnabled();
           leader = this.config.clickhouseReadOnly
-            ? this.config.engine !== 'tqsdk' ||
-              !(await this.state.hasWriter('tqsdk'))
+            ? !['tqsdk', 'binance'].includes(this.config.engine) ||
+              !(await this.state.hasWriter(this.config.engine))
             : await this.state.acquireLease(
                 this.config.engine,
                 this.instanceId,
@@ -399,6 +409,8 @@ export class SyncWorker {
             await this.flush();
             await this.checkTickVolumes();
             const tq = this.config.engine === 'tqsdk';
+            const binance = this.config.engine === 'binance';
+            const liveControl = tq || binance;
             const [{ symbols, paper }, targets, references] = await Promise.all(
               [
                 this.state.subscriptionPlan(this.config.engine),
@@ -408,7 +420,7 @@ export class SyncWorker {
             );
             if (symbols.length + paper.length > this.config.maxSubscriptions)
               throw new Error('SUBSCRIPTION_LIMIT');
-            const plan = {
+            const plan: SubscriptionPlan = {
               symbols,
               paper,
               products: Object.fromEntries(targets ?? []),
@@ -438,12 +450,23 @@ export class SyncWorker {
             if (
               this.child &&
               (this.childDay !== tradingDate ||
-                (!tq && fingerprint !== this.fingerprint))
+                (!liveControl && fingerprint !== this.fingerprint))
             ) {
               await this.stopChild();
               this.restartAfter = 0;
             }
-            if (tq && this.child && fingerprint !== this.fingerprint)
+            if (binance && (!this.child || fingerprint !== this.fingerprint)) {
+              const next = new Set([...symbols, ...paper]);
+              const added = [...next].filter(
+                (s) => !this.child || !this.requested.has(s),
+              );
+              plan.barTimes = await this.store.latestBarTimes(
+                this.config.engine,
+                added,
+              );
+              this.requested = next;
+            }
+            if (liveControl && this.child && fingerprint !== this.fingerprint)
               this.child.stdin.write(JSON.stringify(plan) + '\n');
             this.fingerprint = fingerprint;
             if (
@@ -460,8 +483,9 @@ export class SyncWorker {
               !this.child &&
               Date.now() >= this.restartAfter
             ) {
-              if (tq && this.catalogDay !== tradingDate)
-                this.catalogDay = (await this.state.catalogDay('tqsdk')) ?? '';
+              if (liveControl && this.catalogDay !== tradingDate)
+                this.catalogDay =
+                  (await this.state.catalogDay(this.config.engine)) ?? '';
               if (!signal.aborted) this.launch(plan, tradingDate);
             }
             this.status.subscriptions = new Set([
@@ -476,14 +500,14 @@ export class SyncWorker {
             await this.saveStatus();
           } else {
             await this.stopChild();
-            this.store.clearLive();
+            this.store.clearLive(this.config.engine);
             this.status.state = 'standby';
             this.status.message = '共享 ClickHouse 的另一服务正在写入行情';
             this.status.active = 0;
             await this.saveStatus();
           }
         } catch {
-          this.store.clearLive();
+          this.store.clearLive(this.config.engine);
           this.status.state = 'error';
           this.status.message = this.pythonPath
             ? '行情处理失败，保留待处理批次并重试'

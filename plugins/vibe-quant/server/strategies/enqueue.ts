@@ -1,3 +1,4 @@
+import { marketEngine } from '../market-engines.js';
 import { resolveTqOptions } from '../tq-options.js';
 import type { BacktestInput } from '../../strategy-types.js';
 import type { QuantConfig } from '../config.js';
@@ -22,6 +23,7 @@ export async function enqueueBacktest(
   if (!actor.isAdmin)
     throw new StrategyError('SCRIPT_EXECUTION_ADMIN_REQUIRED', 403);
   const config = parseBacktestConfig(input);
+  const engine = marketEngine(market.config, config.symbol);
   const native = config.backtest_engine === 'tqsdk';
   if (native) {
     const resolved = resolveTqOptions(market.config, config.tq_options);
@@ -33,12 +35,13 @@ export async function enqueueBacktest(
   // the concrete contract against historical metadata when the job starts.
   const item = native
     ? null
-    : await market.state.instrument(market.config.engine, config.symbol);
+    : await market.state.instrument(engine, config.symbol);
   signal?.throwIfAborted();
   if (
     !native &&
     (!item ||
       item.kind === 'option' ||
+      item.kind === 'crypto' ||
       (config.execution_model === 'continuous_price' &&
         item.kind !== 'continuous'))
   )
@@ -51,7 +54,7 @@ export async function enqueueBacktest(
     actor.userId,
     strategyId,
     config,
-    native ? 'tqsdk' : market.config.engine,
+    native ? 'tqsdk' : engine,
   );
   // A database insert may finish after the tool stopped waiting. Cancel that queued job too.
   if (signal?.aborted) {

@@ -1,3 +1,4 @@
+import { marketEngine } from '../market-engines.js';
 import { createHash } from 'node:crypto';
 import {
   mkdir,
@@ -168,7 +169,11 @@ export class StrategyReplaySessions {
     const monitor = await monitors.get(monitorId, owner);
     if (monitor.config.simulation_engine === 'tqsdk')
       throw new StrategyError('TQ_INTERACTIVE_REPLAY_UNSUPPORTED', 409);
-    if (monitor.deleted || !monitor.enabled || monitor.engine !== config.engine)
+    if (
+      monitor.deleted ||
+      !monitor.enabled ||
+      monitor.engine !== marketEngine(config, monitor.config.symbol)
+    )
       throw new StrategyError('REPLAY_STRATEGY_UNAVAILABLE', 409);
     const strategy = await records.storedStrategy(monitor.strategy_id);
     if (!strategy.enabled || (strategy.status ?? 'active') !== 'active')

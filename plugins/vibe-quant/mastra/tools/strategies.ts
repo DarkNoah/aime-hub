@@ -1,3 +1,4 @@
+import { marketEngine, marketEngines } from '../../server/market-engines.js';
 import { strategyVersionName } from '../../strategy-version.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -93,20 +94,39 @@ export class InstrumentSearchTool extends PluginTool {
       id: 'plugin_vibe_quant_instrument_search',
       title: '查找量化标的',
       description:
-        '搜索当前引擎的合约目录；symbol 可精确读取含过期合约的元数据。返回值不包含完整手续费或保证金规则。',
+        '搜索已启用行情引擎的标的目录；symbol 可精确读取含过期合约的元数据。返回值不包含完整手续费或保证金规则。',
       inputSchema: z.object({
         query: z.string().default(''),
         symbol: z.string().optional(),
       }),
       execute: (input, execution) =>
-        run(execution, async ({ state, config }) => ({
-          engine: config.engine,
-          instruments: input.symbol
-            ? [await state.instrument(config.engine, input.symbol)].filter(
-                (item) => item !== null,
-              )
-            : await state.search(config.engine, input.query, 'all'),
-        })),
+        run(execution, async ({ state, config }) => {
+          const engines = marketEngines(config);
+          const rows = input.symbol
+            ? [
+                await state.instrument(
+                  marketEngine(config, input.symbol),
+                  input.symbol,
+                ),
+              ].filter((item) => item != null)
+            : await state.search(engines, input.query, 'all');
+          const instruments = rows.map((item) => ({
+            ...item,
+            engine: marketEngine(config, item.symbol),
+          }));
+          const matched = new Set(instruments.map((item) => item.engine));
+          return {
+            engine: input.symbol
+              ? marketEngine(config, input.symbol)
+              : matched.size === 1
+                ? instruments[0].engine
+                : engines.length === 1
+                  ? engines[0]
+                  : null,
+            engines,
+            instruments,
+          };
+        }),
     });
     super(tool);
   }

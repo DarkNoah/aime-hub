@@ -1,6 +1,7 @@
 """Authenticated data adapter for the existing Vibe Quant market service."""
 from collections import defaultdict
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from dataclasses import replace
 from heapq import merge
 from hashlib import sha256
@@ -50,10 +51,17 @@ def event_for(payload, available_at=None, *, revision='') -> Event:
     return Event(identity, available, payload)
 
 
+def spot_day(timestamp):
+    return datetime.fromtimestamp(timestamp, ZoneInfo('Asia/Shanghai')).date().isoformat()
+
+
 def convert_bar(row: dict, item: Instrument, calendar: TradingCalendar) -> Bar:
-    end, day = calendar.bar_end(row['time'], row['duration'], futures=item.kind != 'stock')
+    if item.kind == 'crypto':
+        end, day = row['time'] + row['duration'], spot_day(row['time'])
+    else:
+        end, day = calendar.bar_end(row['time'], row['duration'], futures=item.kind != 'stock')
     return Bar(row['symbol'], row['time'], end, day, row['duration'],
-               row['open'], row['high'], row['low'], row['close'], row['volume'])
+               row['open'], row['high'], row['low'], row['close'], row['volume'], amount=row.get('amount'))
 
 
 def trading_day_volumes(prefix_rows, calendar):
@@ -92,16 +100,22 @@ def option_bars(client, items, start, end, calendar):
                      key=lambda bar: (bar.time, bar.symbol))
 
 
-def three_minute(parts) -> Bar | None:
+def aggregate_minutes(parts, duration=180) -> Bar | None:
     parts = sorted(parts, key=lambda bar: bar.time)
-    if len(parts) != 3 or len({bar.trading_day for bar in parts}) != 1:
+    count = duration // 60
+    if len(parts) != count or len({bar.trading_day for bar in parts}) != 1:
         return None
-    start = int(parts[0].time // 180 * 180)
-    if [bar.time for bar in parts] != [start + n * 60 for n in range(3)]:
+    start = int(parts[0].time // duration * duration)
+    if [bar.time for bar in parts] != [start + n * 60 for n in range(count)]:
         return None
-    return Bar(parts[0].symbol, start, parts[-1].end_time, parts[0].trading_day, 180,
+    return Bar(parts[0].symbol, start, parts[-1].end_time, parts[0].trading_day, duration,
                parts[0].open, max(p.high for p in parts), min(p.low for p in parts),
-               parts[-1].close, sum(p.volume for p in parts))
+               parts[-1].close, sum(p.volume for p in parts),
+               amount=sum(p.amount for p in parts) if all(p.amount is not None for p in parts) else None)
+
+
+def three_minute(parts) -> Bar | None:
+    return aggregate_minutes(parts, 180)
 
 
 class HubClient:

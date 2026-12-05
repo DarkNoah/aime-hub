@@ -25,6 +25,7 @@ export async function attachBasisPreviousClose(
   spot: string,
   signal: AbortSignal,
   calendar = loadCalendar,
+  spotEngine = engine,
 ) {
   const groups = new Map<string, { date: string; rows: BasisMinute[] }>();
   for (const p of points) {
@@ -48,12 +49,17 @@ export async function attachBasisPreviousClose(
         // intraday observation for a missing closing candle.
         const exact = async (duration: number, stamp: number) => {
           signal.throwIfAborted();
-          const [bar] = await store.bars(engine, symbol, duration, {
-            after: stamp - 1,
-            before: stamp + 1,
-            limit: 1,
-            rebuildTicks: false,
-          });
+          const [bar] = await store.bars(
+            symbol === spot ? spotEngine : engine,
+            symbol,
+            duration,
+            {
+              after: stamp - 1,
+              before: stamp + 1,
+              limit: 1,
+              rebuildTicks: false,
+            },
+          );
           return bar?.time === stamp && Number.isFinite(bar.close)
             ? bar.close
             : undefined;

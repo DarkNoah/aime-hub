@@ -1,9 +1,13 @@
+import { catalogEngineSql } from '../market-engines.js';
 import type { QuantConfig } from '../config.js';
 import { ClickHouseClient, timeSql, versionSql } from '../clickhouse-client.js';
 
 /** SDK and chart sessions share the collector's bounded, expiring subscriptions. */
 export class StrategySubscriptions extends ClickHouseClient {
-  constructor(config: QuantConfig) {
+  constructor(
+    config: QuantConfig,
+    private readonly routing = config,
+  ) {
     super(config);
   }
 
@@ -45,7 +49,7 @@ export class StrategySubscriptions extends ClickHouseClient {
          SELECT symbol FROM ${this.table('quant_watchlist')} FINAL
            WHERE enabled AND NOT deleted AND symbol IN (
              SELECT symbol FROM ${this.table('quant_instruments')} FINAL
-             WHERE engine = {engine:String} AND NOT JSONExtractBool(metadata, 'expired'))
+             WHERE engine = {engine:String} AND engine = ${catalogEngineSql(this.routing)} AND NOT JSONExtractBool(metadata, 'expired'))
          UNION ALL ${this.activeSql()}
          UNION ALL SELECT arrayJoin(JSONExtract({symbols:String}, 'Array(String)')) AS symbol
        )) <= {limit:UInt32}

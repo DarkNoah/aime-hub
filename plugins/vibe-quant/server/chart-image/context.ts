@@ -1,3 +1,4 @@
+import { marketEngine } from '../market-engines.js';
 import type { ChartImageExtras } from '../../chart-image.js';
 import { basisProduct, parseBasisReferences } from '../../rolling-basis.js';
 import type { Bar, Instrument } from '../../shared.js';
@@ -35,8 +36,9 @@ export async function readChartExtras(
 ): Promise<ChartImageExtras> {
   const extras: ChartImageExtras = { warnings: [] };
   const { time: first, symbol, duration } = bars[0];
+  const engine = marketEngine(config, symbol);
   const last = bars.at(-1)!.time;
-  if (indicators.includes('footprint')) {
+  if (engine !== 'binance' && indicators.includes('footprint')) {
     const result: FootprintData = { bars: [], warnings: [] };
     for (const starts of footprintWindows(
       bars.map((b) => b.time),
@@ -61,7 +63,7 @@ export async function readChartExtras(
   }
   if (indicators.includes('gex')) {
     extras.gex =
-      config.engine === 'tqsdk'
+      engine === 'tqsdk'
         ? await readGex(
             store,
             symbol,
@@ -71,7 +73,7 @@ export async function readChartExtras(
           )
         : { message: 'GEX 需要 TqSdk 的 IM / MO 行情。' };
   }
-  if (indicators.includes(volumeProfileIndicator.id)) {
+  if (engine !== 'binance' && indicators.includes(volumeProfileIndicator.id)) {
     const settings = defaultParameters(volumeProfileIndicator);
     const range = settings.range as ProfileRange;
     const end = last + duration;
@@ -87,7 +89,7 @@ export async function readChartExtras(
     if (window.to > window.from) {
       extras.volumeProfile = await readVolumeProfile(
         store,
-        config.engine,
+        engine,
         symbol,
         {
           from: window.from,
@@ -126,11 +128,13 @@ export async function readChartExtras(
         extras.basis.push(
           ...(await readRollingBasis(
             store,
-            config.engine,
+            engine,
             instrument,
             spot,
             { ...bounds, symbol, minutes, live: '0' },
             signal,
+            undefined,
+            marketEngine(config, spot),
           )),
         );
       }

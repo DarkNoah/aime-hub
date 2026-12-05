@@ -1,3 +1,4 @@
+import { marketEngines, readByEngine } from '../market-engines.js';
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -86,7 +87,15 @@ export function paperTradingRoutes(
     return c.json(
       await cache.read(
         JSON.stringify([config.engine, product, q, cursor]),
-        () => paperInstruments(store, config.engine, product ?? '', q, cursor),
+        () =>
+          paperInstruments(
+            store,
+            config.engine,
+            product ?? '',
+            q,
+            cursor,
+            config,
+          ),
       ),
     );
   });
@@ -149,10 +158,12 @@ export function paperTradingRoutes(
       .safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const { config, store } = get();
-    if (input.data.engine !== config.engine)
+    if (!marketEngines(config).includes(input.data.engine))
       throw new TradeError('PAPER_ENGINE_CHANGED');
     return c.json(
-      await paperMarks(store, config.engine, [...new Set(input.data.symbols)]),
+      await readByEngine(config, input.data.symbols, (source, symbols) =>
+        paperMarks(store, source, symbols),
+      ),
     );
   });
   api.post('/groups/:id/orders', async (c) => {

@@ -31,7 +31,7 @@ interface Registration {
   name: string;
   source: string;
   spec: ScriptSpec;
-  engine: Engine;
+  engine: Exclude<Engine, 'binance'>;
   thread_id: string;
   starts_at: Date;
   ends_at: Date | null;

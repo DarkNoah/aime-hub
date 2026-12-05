@@ -1,3 +1,9 @@
+import { derivedPeriod } from '../bar-periods.js';
+import {
+  groupByEngine,
+  marketEngines,
+  readByEngine,
+} from '../market-engines.js';
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -30,13 +36,32 @@ const chainSymbols = z
   .transform((value) => value.split(','))
   .pipe(z.array(symbolSchema).min(1).max(48));
 
-export function strategyDataRoutes(get: () => Dependencies) {
+export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
   const api = new Hono<PluginHttpEnv>();
   const sessions = new Map<
     string,
     { owner: string; symbols: Set<string>; expires: number }
   >();
   const pending = new Map<string, number>();
+  async function retain(owner: string, id: string, symbols: string[]) {
+    const groups = [...groupByEngine(get().config, symbols).values()];
+    try {
+      for (const group of groups) {
+        if (!(await get(group[0]).subscriptions.retain(owner, id, group))) {
+          await Promise.all(
+            groups.map((g) => get(g[0]).subscriptions.release(owner, id)),
+          );
+          return false;
+        }
+      }
+      return true;
+    } catch (error) {
+      await Promise.allSettled(
+        groups.map((g) => get(g[0]).subscriptions.release(owner, id)),
+      );
+      throw error;
+    }
+  }
   const prune = () => {
     for (const [id, session] of sessions)
       if (session.expires < Date.now()) sessions.delete(id);
@@ -44,14 +69,14 @@ export function strategyDataRoutes(get: () => Dependencies) {
   api.get('/instruments/:symbol', async (c) => {
     const parsed = symbolSchema.safeParse(c.req.param('symbol'));
     if (!parsed.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    const { state, config } = get();
+    const { state, config } = get(parsed.data);
     const item = await state.instrument(config.engine, parsed.data);
     return item ? c.json(item) : c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
   });
   api.get('/option-availability', async (c) => {
     const symbol = symbolSchema.safeParse(c.req.query('symbol'));
     if (!symbol.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    const { store, config } = get();
+    const { store, config } = get(symbol.data);
     return c.json({
       available: await hasOptionProduct(store, config.engine, symbol.data),
     });
@@ -66,7 +91,7 @@ export function strategyDataRoutes(get: () => Dependencies) {
       .safeParse(c.req.query());
     if (!query.success || query.data.end <= query.data.start)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    const { config, store } = get();
+    const { config, store } = get(query.data.symbol);
     return c.json(
       await optionChain(
         store,
@@ -85,7 +110,7 @@ export function strategyDataRoutes(get: () => Dependencies) {
       })
       .safeParse(c.req.query());
     if (!query.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    const { store, config } = get();
+    const { store, config } = get(query.data.symbols[0]);
     return c.json(
       await optionVolumePrefix(
         store,
@@ -109,7 +134,7 @@ export function strategyDataRoutes(get: () => Dependencies) {
     if (!parsed.success || parsed.data.start >= parsed.data.end)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const { symbols, start, end, after_time, after_symbol } = parsed.data;
-    const { store, config } = get();
+    const { store, config } = get(parsed.data.symbols[0]);
     const bars = await store.rows<Bar>(
       `SELECT symbol, duration, toFloat64(time) AS time, open, high, low, close, volume
        FROM ${store.table('bars')} FINAL WHERE engine={engine:String} AND duration=60
@@ -152,7 +177,7 @@ export function strategyDataRoutes(get: () => Dependencies) {
       .safeParse(c.req.query());
     if (!parsed.success || parsed.data.after >= parsed.data.before)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    const { config, state, store } = get();
+    const { config, state, store } = get(parsed.data.symbol);
     const { symbol, duration, after, before, limit } = parsed.data;
     const item =
       (await state.instrument(config.engine, symbol)) ??
@@ -195,7 +220,7 @@ export function strategyDataRoutes(get: () => Dependencies) {
       })
       .safeParse(c.req.query());
     if (!parsed.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    const { config, store } = get();
+    const { config, store } = get(parsed.data.symbol);
     const [range] = await store.rows<{
       start: number | null;
       end: number | null;
@@ -206,7 +231,8 @@ export function strategyDataRoutes(get: () => Dependencies) {
         engine: config.engine,
         symbol: parsed.data.symbol,
         duration: String(
-          parsed.data.duration === 180 ? 60 : parsed.data.duration,
+          derivedPeriod(parsed.data.duration, undefined, config.engine)
+            ?.source ?? parsed.data.duration,
         ),
       },
     );
@@ -223,7 +249,7 @@ export function strategyDataRoutes(get: () => Dependencies) {
       .safeParse(c.req.query());
     if (!parsed.success || parsed.data.from >= parsed.data.to)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    const { state, config, store } = get();
+    const { state, config, store } = get(parsed.data.symbol);
     const { symbol, from, to, after } = parsed.data;
     const item = await state.instrument(config.engine, symbol);
     if (item?.kind !== 'continuous' || !symbol.startsWith('KQ.m@'))
@@ -261,8 +287,15 @@ export function strategyDataRoutes(get: () => Dependencies) {
       .object({ symbols: z.array(symbolSchema).min(1).max(100) })
       .safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    const { config, state, store, feed, subscriptions, status } = get();
-    if (status().state === 'standby')
+    const { config, state, store, feed } = get();
+    const sources = [
+      ...new Set(
+        parsed.data.symbols.map((symbol) => get(symbol).config.engine),
+      ),
+    ];
+    if (sources.some((engine) => !marketEngines(config).includes(engine)))
+      return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
+    if (parsed.data.symbols.some((s) => get(s).status().state === 'standby'))
       return c.json({ code: 'CONNECT_TO_ACTIVE_COLLECTOR' }, 409);
     const owner = c.get('userId');
     if (
@@ -275,25 +308,30 @@ export function strategyDataRoutes(get: () => Dependencies) {
     try {
       const symbols = [...new Set(parsed.data.symbols)];
       for (const symbol of symbols) {
-        const item = await state.instrument(config.engine, symbol);
-        if (!item || item.kind === 'option' || !supports(config.engine, item))
+        const engine = get(symbol).config.engine;
+        const item = await state.instrument(engine, symbol);
+        if (!item || item.kind === 'option' || !supports(engine, item))
           return c.json({ code: 'UNSUPPORTED_INSTRUMENT', symbol }, 400);
       }
       const cursor = feed.cursor;
       const serverTime = Date.now() / 1000;
-      const initialQuotes = await store.quotes(config.engine, symbols);
+      const initialQuotes = await readByEngine(
+        config,
+        symbols,
+        (engine, group) => store.quotes(engine, group),
+      );
       const retained = new Set(symbols);
       for (const quote of initialQuotes) {
         if (!quote.symbol.startsWith('KQ.m@') || !quote.underlying) continue;
         const contract = await state.instrument(
-          config.engine,
+          get(quote.underlying).config.engine,
           quote.underlying,
         );
         if (contract?.kind === 'future' && !contract.expired)
           retained.add(contract.symbol);
       }
       const id = randomUUID();
-      if (!(await subscriptions.retain(owner, id, [...retained])))
+      if (!(await retain(owner, id, [...retained])))
         return c.json({ code: 'SUBSCRIPTION_LIMIT' }, 409);
       sessions.set(id, {
         owner,
@@ -304,7 +342,8 @@ export function strategyDataRoutes(get: () => Dependencies) {
         {
           id,
           cursor,
-          engine: config.engine,
+          engine: sources[0],
+          engines: sources,
           expiresIn: 120,
           serverTime,
           initialQuotes,
@@ -322,8 +361,8 @@ export function strategyDataRoutes(get: () => Dependencies) {
     const session = sessions.get(c.req.param('id'));
     if (!session || session.owner !== c.get('userId'))
       return c.json({ code: 'SDK_SESSION_NOT_FOUND' }, 404);
-    const { feed, subscriptions, status } = get();
-    if (status().state === 'standby')
+    const { feed, status } = get([...session.symbols][0]);
+    if ([...session.symbols].some((s) => get(s).status().state === 'standby'))
       return c.json({ code: 'CONNECT_TO_ACTIVE_COLLECTOR' }, 409);
     const cursor = c.req.query('cursor') ?? '';
     const symbols = new Set(session.symbols);
@@ -336,11 +375,7 @@ export function strategyDataRoutes(get: () => Dependencies) {
         },
         409,
       );
-    if (
-      !(await subscriptions.retain(session.owner, c.req.param('id'), [
-        ...symbols,
-      ]))
-    )
+    if (!(await retain(session.owner, c.req.param('id'), [...symbols])))
       return c.json({ code: 'SUBSCRIPTION_LIMIT' }, 409);
     session.symbols = symbols;
     session.expires = Date.now() + 120_000;
@@ -350,7 +385,12 @@ export function strategyDataRoutes(get: () => Dependencies) {
     const session = sessions.get(c.req.param('id'));
     if (!session || session.owner !== c.get('userId'))
       return c.json({ code: 'SDK_SESSION_NOT_FOUND' }, 404);
-    await get().subscriptions.release(session.owner, c.req.param('id'));
+    const groups = groupByEngine(get().config, [...session.symbols]);
+    await Promise.all(
+      [...groups.values()].map((group) =>
+        get(group[0]).subscriptions.release(session.owner, c.req.param('id')),
+      ),
+    );
     sessions.delete(c.req.param('id'));
     return c.json({ closed: true });
   });

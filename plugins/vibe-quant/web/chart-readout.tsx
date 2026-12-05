@@ -66,6 +66,7 @@ export function ChartReadout({
       : typeof selection === 'number'
         ? byTime.get(selection)
         : undefined;
+  const currency = bar?.symbol.startsWith('BINANCE.') ? 'USDT' : '元';
   const time = bar ? barLabelTime(bar.time, bar.duration) : undefined;
   const selectedTime = bubbleTime ?? selection;
   const column =
@@ -156,12 +157,15 @@ export function ChartReadout({
               bar
                 ? bar.amount == null
                   ? '成交额未提供，或该区间 Tick 数据不完整'
-                  : `成交额 ${bar.amount.toLocaleString('zh-CN')} 元`
+                  : `成交额 ${bar.amount.toLocaleString('zh-CN')} ${currency}`
                 : undefined
             }
           >
             <dt className="text-muted-foreground">成交额</dt>
-            <dd>{readoutQuantity(bar?.amount, true)}</dd>
+            <dd>
+              {readoutQuantity(bar?.amount) +
+                (bar?.amount != null ? currency : '')}
+            </dd>
           </div>
         </dl>
         {footprint && (
