@@ -23,7 +23,8 @@ const pnlColor = (value: number) =>
 
 function MonthlyResult({ row }: { row: MarketPositionMonth }) {
   const total = row.winning_trades + row.losing_trades + row.breakeven_trades;
-  const unit = row.unit === 'points' ? '点' : '元';
+  const unit =
+    row.unit === 'points' ? '点' : row.unit === 'USDT' ? 'USDT' : '元';
   return (
     <div className="min-w-0 space-y-2.5 py-3 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center justify-between gap-2">

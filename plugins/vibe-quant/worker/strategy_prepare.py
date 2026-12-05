@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 if __name__ == '__main__':
     sys.path.insert(0, sys.argv[1])
 from quant_sdk.options import index_chain
+from quant_sdk.crypto import instrument_from_catalog
 from quant_sdk import DataError, Fees, HubClient, Instrument, TradingCalendar
 
 
@@ -25,6 +26,8 @@ def prepare(raw, *, skip_option_gaps=False):
     if not bars and not (config.get('option_execution') and skip_option_gaps):
         raise ValueError('所选回测区间内没有可用行情，请调整日期或先采集/导入数据')
     supplied = config.get('calendar')
+    if supplied is None and raw['engine'] == 'binance':
+        supplied = {}
     if supplied is None:
         from chinese_calendar import is_holiday
         zone = ZoneInfo('Asia/Shanghai')
@@ -76,6 +79,12 @@ def prepare(raw, *, skip_option_gaps=False):
                 return resolver(symbol, self.instrument(symbol))
             return super().rules(symbol, resolver)
 
+        def execution_rows(self, rows, item, duration):
+            for row in rows:
+                if item.perpetual and item.tradable and duration == 60 and not row.get('mark_ohlc'):
+                    raise DataError(f"{item.symbol} 快照缺少标记价格分钟 {row['time']}")
+                yield row
+
         def history(self, symbol, duration, start, end):
             return by_series[symbol, duration]
 
@@ -101,6 +110,8 @@ def prepare(raw, *, skip_option_gaps=False):
                               multiplier=1, margin_rate=1, lot_size=1, t_plus_one=False)
         values = dict(config['rules'])
         values['fees'] = Fees(**values['fees'])
+        if metadata['kind'] == 'crypto':
+            return instrument_from_catalog(symbol, metadata, values['fees'], config.get('crypto', {}))
         if metadata['kind'] == 'stock':
             values['multiplier'] = values['margin_rate'] = 1
             if symbol.startswith(('SSE.000', 'SZSE.399')):
@@ -113,6 +124,9 @@ def prepare(raw, *, skip_option_gaps=False):
                                   option_execution=bool(config.get('option_execution')), skip_option_gaps=skip_option_gaps)
     data.metadata.update(engine=raw['engine'], execution_model=execution_model,
                          calendar_source='explicit override' if config.get('calendar') is not None else 'chinese-calendar; weekends excluded')
+    if raw['engine'] == 'binance':
+        data.metadata.update(calendar_source='Binance 24/7', account_currency='USDT',
+                             rule_source='catalog at preparation time; configured fees and maintenance rate')
     if raw.get('derived_bars'):
         data.metadata['derived_bars'] = raw['derived_bars']
         data.metadata['signal_bar_policy'] = 'Five-minute signals use five consecutive closed minute bars when available, sharing the execution price series; stored five-minute bars are fallback; snapshot only'

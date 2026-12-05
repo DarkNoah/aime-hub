@@ -87,11 +87,13 @@ export const PeriodReturns = memo(function PeriodReturns({
   monthly,
   yearly,
   points = false,
+  currency = '元',
   tradeCounts,
 }: {
   monthly: PeriodReturn[];
   yearly: PeriodReturn[];
   points?: boolean;
+  currency?: string;
   tradeCounts?: PeriodCounts;
 }) {
   const groups = new Map<
@@ -121,7 +123,7 @@ export const PeriodReturns = memo(function PeriodReturns({
                   <TableHead className="text-right">收益率</TableHead>
                 )}
                 <TableHead className="text-right">
-                  收益（{points ? '点' : '元'}）
+                  收益（{points ? '点' : currency}）
                 </TableHead>
                 {tradeCounts && (
                   <>

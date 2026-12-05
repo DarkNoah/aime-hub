@@ -1,3 +1,4 @@
+import type { BacktestInput } from '../../strategy-types.js';
 import { z } from 'zod';
 import { optionMode } from '../../option-selection.js';
 import { MAX_BACKTEST_SECONDS } from './limits.js';
@@ -6,6 +7,7 @@ import { strategyNotificationsSchema } from '../../strategy-notifications.js';
 import { POINT_OPTIMIZATION_METRICS } from '../../optimization-types.js';
 import {
   normalizeOptionParameters,
+  cryptoTradingRules,
   POINT_BACKTEST_RULES,
 } from '../../strategy-types.js';
 
@@ -32,6 +34,14 @@ export const backtestSchema = z
         commission_per_lot: nonnegative.optional(),
         margin_per_lot: z.number().finite().positive().optional(),
       })
+      .optional(),
+    crypto: z
+      .object({
+        leverage: z.number().int().min(1).max(125).optional(),
+        maintenance_rate: z.number().positive().lt(1).optional(),
+        fee_rate: nonnegative.lt(1).optional(),
+      })
+      .refine((v) => (v.maintenance_rate ?? 0.005) < 1 / (v.leverage ?? 1))
       .optional(),
     optimization: optimizationSchema.optional(),
     version_id: z.uuid(),
@@ -179,6 +189,25 @@ export function parseBacktestConfig(input: unknown) {
       annualization: 252,
       risk_free_rate: 0,
       rules: structuredClone(POINT_BACKTEST_RULES),
+    };
+  }
+  if (
+    input &&
+    typeof input === 'object' &&
+    'symbol' in input &&
+    typeof input.symbol === 'string' &&
+    input.symbol.startsWith('BINANCE.')
+  ) {
+    const value = input as Partial<BacktestInput>;
+    if (
+      value.option_execution ||
+      (value.execution_model && value.execution_model !== 'actual_contract')
+    )
+      throw new StrategyError('UNSUPPORTED_INSTRUMENT');
+    input = {
+      ...value,
+      annualization: value.annualization ?? 365,
+      rules: cryptoTradingRules(input.symbol, value.crypto),
     };
   }
   const parsed = backtestSchema.safeParse(input);

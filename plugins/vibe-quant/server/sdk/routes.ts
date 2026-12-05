@@ -160,6 +160,31 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
           : null,
     });
   });
+  api.get('/perpetual-minutes', async (c) => {
+    const parsed = z
+      .object({
+        symbol: z.string().regex(/^BINANCE\.[A-Z0-9]+USDT-PERP$/),
+        start: z.coerce.number().int().nonnegative().multipleOf(60),
+        end: z.coerce.number().int().positive().multipleOf(60),
+      })
+      .safeParse(c.req.query());
+    if (
+      !parsed.success ||
+      parsed.data.end <= parsed.data.start ||
+      parsed.data.end - parsed.data.start > 480 * 60
+    )
+      return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    const { symbol, start, end } = parsed.data;
+    const { store, config } = get(symbol);
+    if (
+      !marketEngines(get().config).includes('binance') ||
+      config.engine !== 'binance'
+    )
+      return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
+    return c.json(
+      await store.perpetualMinutes.read(symbol, start, end, c.req.raw.signal),
+    );
+  });
   api.get('/history', async (c) => {
     const parsed = z
       .object({

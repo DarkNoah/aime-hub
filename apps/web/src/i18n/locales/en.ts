@@ -1087,6 +1087,7 @@ export const en = {
   'notifications.signal.estimatedPnlHint':
     'At the signal price, including paid entry fees; excludes exit fees and slippage',
   'notifications.signal.currency': 'CNY',
+  'notifications.signal.USDT': 'USDT',
   'notifications.signal.points': 'pts',
 
   'nav.automations': 'Automations',

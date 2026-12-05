@@ -371,6 +371,7 @@ test('editing market parameters uses the loaded version and rebuilds only when e
 
 for (const [monitorSymbol, executionModel] of [
   [actual, 'actual_contract'],
+  ['BINANCE.BTCUSDT-PERP', 'actual_contract'],
   ['KQ.m@CFFEX.IM', 'actual_contract'],
   ['KQ.m@CFFEX.IM', 'continuous_price'],
   ['SSE.000852', 'points'],
@@ -389,6 +390,11 @@ for (const [monitorSymbol, executionModel] of [
       const points = executionModel === 'points';
       const simulated = executionModel !== 'actual_contract';
       settings.symbol = monitorSymbol;
+      const perpetual = monitorSymbol === 'BINANCE.BTCUSDT-PERP';
+      if (perpetual) {
+        const { cryptoTradingRules } = await import('../strategy-types.js');
+        settings.rules = cryptoTradingRules(monitorSymbol);
+      }
       settings.calendar = { ...settings.calendar, '2026-10-18': false };
       const source = `from quant_sdk import Strategy
 class Signals(Strategy):
@@ -406,9 +412,9 @@ class Signals(Strategy):
         n = ctx.state.get('n', 0) + 1
         ctx.state['n'] = n
         if n == 1:
-            ctx.orders.target_position(contract, 1, reason='entry')
+            ctx.orders.target_position(contract, ${perpetual ? '.023, leverage=5' : '1'}, reason='entry')
         elif n == 2:
-            entry = ctx.orders.target_position(contract, -1, reason='reverse')
+            entry = ctx.orders.target_position(contract, ${perpetual ? '-.023, leverage=3' : '-1'}, reason='reverse')
             ctx.set_risk_levels(contract, entry_id=entry, stop_loss=105)
 `;
       const cutoff = start + 120;
@@ -496,11 +502,23 @@ class Signals(Strategy):
                 if (path.startsWith('/instruments/'))
                   return {
                     symbol: decodeURIComponent(path.split('/').at(-1)!),
-                    kind: path.includes('KQ')
-                      ? 'continuous'
-                      : points
-                        ? 'stock'
-                        : 'future',
+                    ...(perpetual
+                      ? {
+                          cryptoRules: {
+                            step: 0.001,
+                            min: 0.001,
+                            max: 100,
+                            minNotional: 1,
+                          },
+                        }
+                      : {}),
+                    kind: perpetual
+                      ? 'crypto'
+                      : path.includes('KQ')
+                        ? 'continuous'
+                        : points
+                          ? 'stock'
+                          : 'future',
                     priceTick: 0.2,
                   };
                 if (path === '/sessions' && message.method === 'POST')
@@ -533,6 +551,19 @@ class Signals(Strategy):
                     mappings: [{ time: start - 86400, underlying: actual }],
                     next: null,
                   };
+                }
+                if (path === '/perpetual-minutes' && perpetual) {
+                  const { start: from, end: to } = message.params as {
+                    start: number;
+                    end: number;
+                  };
+                  return [...warmup, ...live]
+                    .filter((b) => b.time >= from && b.time < to)
+                    .map((b) => ({
+                      time: b.time,
+                      mark_ohlc: [100, 102, 99, 101],
+                      funding: b.time === cutoff ? [[cutoff, 0.001, 100]] : [],
+                    }));
                 }
                 if (path === '/history/range') return { start, end: cutoff };
                 if (path === '/history') {
@@ -683,6 +714,20 @@ class Signals(Strategy):
           saved.runner.manifest.config.participation_rate,
           settings.participation_rate,
         );
+        if (perpetual) {
+          const trades = [...history.entries()]
+            .filter(([id]) => id.startsWith('trade'))
+            .map(([, value]) => value);
+          assert.deepEqual(
+            trades.map((t) => [t.quantity, t.leverage]),
+            [
+              [0.023, 5],
+              [0.023, 3],
+            ],
+          );
+          assert.ok(Math.abs(Number(trades[0].funding) + 0.0023) < 1e-10);
+          return;
+        }
         const upgraded = structuredClone(saved);
         delete upgraded.runner.manifest.checkpoint_version;
         upgraded.runner.manifest.runtime_hash =
@@ -1450,5 +1495,137 @@ test('market option replay skips missing historical mappings and resumes at a ca
   await assert.rejects(
     collectSnapshot(store, state, 'tqsdk', config, signal),
     /历史主力映射/,
+  );
+});
+
+test('Binance monitor and backtest use the same spot/perpetual settings and retain chart attachment', async () => {
+  const { parseBacktestConfig } =
+    await import('../server/strategies/schema.js');
+  const { enqueueBacktest } = await import('../server/strategies/enqueue.js');
+  const { PerpetualMinutes } =
+    await import('../server/binance/perpetual-minutes.js');
+  const { isPerpetual } = await import('../shared.js');
+  const app = new Hono<PluginHttpEnv>();
+  app.use('*', async (c, next) => {
+    c.set('userId', 'alice');
+    c.set('isAdmin', true);
+    await next();
+  });
+  const state = {
+    instrument: async (_engine: string, symbol: string) => ({
+      symbol,
+      kind: 'crypto',
+      cryptoRules: { step: 0.001, min: 0.001, max: 10, minNotional: 5 },
+    }),
+  } as unknown as StateStore;
+  const market = {
+    config: { engine: 'tdx', binanceEnabled: true } as QuantConfig,
+    state,
+    wake() {},
+  };
+  app.route(
+    '/strategies',
+    signalRoutes(() => ({
+      ...market,
+      records: {
+        storedStrategy: async () => ({ enabled: true }),
+        version: async () => ({ strategy_id: 's', number: 1, parameters: {} }),
+      } as unknown as StrategyStore,
+      monitors: {
+        create: async (
+          _owner: string,
+          _id: string,
+          _v: number,
+          engine: string,
+          config: unknown,
+        ) => ({ engine, config }),
+      } as unknown as MonitorStore,
+    })),
+  );
+  for (const symbol of ['BINANCE.BTCUSDT', 'BINANCE.BTCUSDT-PERP']) {
+    const body = {
+      ...input(randomUUID(), symbol),
+      crypto: { leverage: 5, fee_rate: 0.0004 },
+      display_symbol: symbol,
+    };
+    const response = await app.request('/strategies/s/monitors', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 201);
+    const monitor = await response.json();
+    const config = parseBacktestConfig(body);
+    const run = await enqueueBacktest(
+      {
+        enqueue: async (_user, _id, stored, engine) => ({
+          id: 'r',
+          engine,
+          config: stored,
+        }),
+      } as StrategyStore,
+      market,
+      { userId: 'alice', isAdmin: true },
+      's',
+      config,
+    );
+    assert.equal(run.engine, 'binance');
+    assert.equal(monitor.config.display_engine, 'binance');
+    assert.deepEqual(monitor.config.rules, run.config.rules);
+    assert.equal(config.rules.margin_rate, isPerpetual(symbol) ? 0.2 : 1);
+    assert.equal(config.rules.fees.rate, 0.0004);
+    assert.throws(() =>
+      parseBacktestConfig({ ...body, execution_model: 'points' }),
+    );
+    assert.throws(() =>
+      parseBacktestConfig({ ...body, backtest_engine: 'tqsdk' }),
+    );
+  }
+
+  const time = 1735689600;
+  const requested: URL[] = [];
+  const source = new PerpetualMinutes(async (url) => {
+    requested.push(url);
+    assert.equal(url.host, 'fapi.binance.com');
+    const rows = url.pathname.endsWith('fundingRate')
+      ? [
+          {
+            symbol: 'BTCUSDT',
+            fundingTime: time * 1000 + 1,
+            fundingRate: '-0.0001',
+            markPrice: '100.4',
+          },
+        ]
+      : [
+          [time * 1000, '100', '101', '98', '100.4'],
+          [(time + 60) * 1000, '101', '102', '100', '101'],
+        ];
+    return { status: 200, text: JSON.stringify(rows) };
+  });
+  const symbol = 'BINANCE.BTCUSDT-PERP';
+  const bar = {
+    symbol,
+    time,
+    duration: 60,
+    open: 100,
+    close: 100,
+    high: 100,
+    low: 100,
+    volume: 0.1,
+  };
+  await source.enrich([bar], time + 60, new AbortController().signal);
+  assert.deepEqual(bar, {
+    ...bar,
+    mark_ohlc: [100, 101, 98, 100.4],
+    funding: [[time + 0.001, -0.0001, 100.4]],
+  });
+  assert.equal(requested.length, 2);
+  await assert.rejects(
+    source.enrich(
+      [{ ...bar, time: time + 120 }],
+      time + 180,
+      new AbortController().signal,
+    ),
+    /缺少标记价格/,
   );
 });

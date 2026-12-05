@@ -11,6 +11,8 @@ from threading import Event as StopEvent, Lock
 
 if __name__ == '__main__':
     sys.path.insert(0, sys.argv[1])
+from quant_sdk.crypto import instrument_from_catalog
+from quant_sdk.hub import event_for
 from quant_sdk import Bar, Fees, HubClient, Instrument, RunConfig, Strategy, TradingCalendar
 from quant_sdk.runtime import Runner
 from strategy_entrypoint import resolve_strategy
@@ -254,6 +256,8 @@ def main():
         values['fees'] = Fees(**values['fees'])
         if config.get('option_execution') and (metadata.get('assetClass') == 'index' or symbol.startswith(('SSE.000', 'SZSE.399'))):
             values['tradable'] = False
+        if metadata['kind'] == 'crypto':
+            return instrument_from_catalog(symbol, metadata, values['fees'], config.get('crypto', {}))
         if metadata['kind'] == 'stock':
             values['multiplier'] = values['margin_rate'] = 1
         # This monitor alone treats the main-price series as a synthetic future.
@@ -285,6 +289,7 @@ def main():
             else:
                 runner = Runner(strategy, stream.instruments, mode='backtest' if simulated else 'paper',
                     config=RunConfig(initial_cash=config['initial_cash'], start=first, checkpoint_interval=60,
+                                     annualization=365 if config['symbol'].startswith('BINANCE.') else 252,
                                      benchmark_symbol=config['symbol'], pnl_mode='points' if points else 'currency',
                                      option_execution=config.get('option_execution'),
                                      participation_rate=config.get('participation_rate', 0.1 if config.get('option_execution') else 1),
@@ -341,7 +346,16 @@ def main():
                     if stop.is_set():
                         return
                     if saved and raw.available_at < resume_at:
-                        continue
+                        if not (config['symbol'].startswith('BINANCE.') and isinstance(raw.payload, Bar)):
+                            continue
+                        series = runner.data.history(raw.payload.symbol, raw.payload.duration, 1)
+                        # Only recover the candle that straddled the last checkpoint.
+                        # Earlier history may have been compacted out of the saved data.
+                        if (raw.payload.end_time < resume_at - raw.payload.duration
+                                or (series and raw.payload.time <= series[-1].time)):
+                            continue
+                        raw = event_for(raw.payload, resume_at)
+
                     for event in coverage.accept(raw):
                         output.event = event
                         runner.process(event)

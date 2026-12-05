@@ -1,3 +1,4 @@
+import { quantityLabel } from '../strategies/format';
 import { runVersionName } from '../../strategy-version';
 import { Badge, Button, Label, ScrollArea, Switch } from '@app/plugin-ui';
 import { useId } from 'react';
@@ -81,7 +82,7 @@ export function ReplayStrategies({
                       >
                         <Badge variant="secondary">
                           {position.side === 'long' ? '多头' : '空头'}{' '}
-                          {number(position.quantity)}
+                          {quantityLabel(position.symbol, position.quantity)}
                         </Badge>
                         <span>
                           {position.symbol} · 入场{' '}

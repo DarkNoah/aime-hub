@@ -1,3 +1,5 @@
+import { CryptoSettingsFields } from '../strategies/crypto-settings';
+import type { CryptoStrategySettings } from '../../strategy-types';
 import { strategyVersionName } from '../../strategy-version';
 import { useEffect, useState } from 'react';
 import { Star } from 'lucide-react';
@@ -66,10 +68,12 @@ export function StrategyPicker({
     commission_per_lot?: number;
     margin_per_lot?: number;
   }>({});
+  const [cryptoRules, setCryptoRules] = useState<CryptoStrategySettings>({});
+  const crypto = sourceSymbol.trim().startsWith('BINANCE.');
   const native = simulationEngine === 'tqsdk';
   const available = useOptionAvailability(
     pluginId,
-    native ? '' : sourceSymbol.trim(),
+    native || crypto ? '' : sourceSymbol.trim(),
   );
   const [options, setOptions] = useState<
     SignalMonitor['config']['option_execution']
@@ -161,6 +165,9 @@ export function StrategyPicker({
             display_symbol: symbol,
             simulation_engine: simulationEngine,
             ...fills.settings,
+            ...(crypto
+              ? { crypto: cryptoRules, initial_cash: Number(cash) }
+              : {}),
             option_execution: optionExecution,
             ...(native
               ? {
@@ -222,7 +229,11 @@ export function StrategyPicker({
               pluginId={pluginId}
               value={sourceSymbol}
               futuresOnly={native}
-              onChange={setSourceSymbol}
+              onChange={(value) => {
+                setSourceSymbol(value);
+                if (value.trim().startsWith('BINANCE.'))
+                  setSimulationEngine('builtin');
+              }}
               onSelect={(item) => setSourceSymbol(item.symbol)}
             />
             <p className="text-xs text-muted-foreground">
@@ -242,11 +253,30 @@ export function StrategyPicker({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="builtin">内置模拟</SelectItem>
-                  <SelectItem value="tqsdk">天勤 TqSim</SelectItem>
+                  <SelectItem value="tqsdk" disabled={crypto}>
+                    天勤 TqSim
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </Label>
-            {!native && available && (
+            {crypto && !native && (
+              <>
+                <Label className="grid gap-2">
+                  初始资金（USDT）
+                  <Input
+                    type="number"
+                    value={cash}
+                    onChange={(e) => setCash(e.target.value)}
+                  />
+                </Label>
+                <CryptoSettingsFields
+                  symbol={sourceSymbol.trim()}
+                  value={cryptoRules}
+                  onChange={setCryptoRules}
+                />
+              </>
+            )}
+            {!native && !crypto && available && (
               <OptionExecutionFields
                 symbol={sourceSymbol.trim()}
                 value={options}

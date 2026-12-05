@@ -153,7 +153,9 @@ export async function readMarketPositionMonths(
           monitor.id,
           monitorExecutionModel(monitor.config) === 'points'
             ? 'points'
-            : 'currency',
+            : monitor.config.symbol.startsWith('BINANCE.')
+              ? 'USDT'
+              : 'currency',
         ] as const,
     ),
   );

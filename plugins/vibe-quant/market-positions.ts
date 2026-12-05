@@ -15,7 +15,7 @@ export interface MarketPosition<T = OpenTrade | Trade> {
 /** Closed trades grouped by their exit month in Asia/Shanghai. */
 export interface MarketPositionMonth {
   month: string;
-  unit: 'currency' | 'points';
+  unit: 'currency' | 'points' | 'USDT';
   net_pnl: number;
   gross_profit: number;
   gross_loss: number;

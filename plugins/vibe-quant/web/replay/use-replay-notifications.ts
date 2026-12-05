@@ -99,7 +99,7 @@ export function useReplayNotifications(
         const title = `回放 · ${hint.strategy_name} · ${side}${signal.type === 'entry' ? '入场' : '离场'}信号`;
         const pnl = signal.pnl;
         const pnlText = pnl
-          ? ` · ${signalPnlLabels[pnl.basis]} ${pnl.value > 0 ? '+' : ''}${number(pnl.value)} ${pnl.unit === 'points' ? '点' : '元'}`
+          ? ` · ${signalPnlLabels[pnl.basis]} ${pnl.value > 0 ? '+' : ''}${number(pnl.value)} ${pnl.unit === 'points' ? '点' : pnl.unit === 'USDT' ? 'USDT' : '元'}`
           : '';
         const reason = [
           signal.type === 'exit' && signal.reason

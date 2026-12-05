@@ -1,3 +1,4 @@
+import { CryptoSettingsFields } from './crypto-settings';
 import { useState } from 'react';
 import { pluginRequest } from '@app/plugin-sdk/web';
 import {
@@ -134,7 +135,8 @@ export function RunForm({
   const selectedVersion = versions.find(
     (version) => version.id === config.version_id,
   );
-  const points = config.execution_model === 'points';
+  const crypto = config.symbol.startsWith('BINANCE.');
+  const points = !crypto && config.execution_model === 'points';
   const native = !optimize && config.backtest_engine === 'tqsdk';
   const currentOptimization = {
     ...optimization,
@@ -178,9 +180,13 @@ export function RunForm({
         : parseObject(params);
       const input = {
         ...config,
+        ...(crypto
+          ? { execution_model: 'actual_contract', calendar: undefined }
+          : { crypto: undefined }),
         backtest_engine: native ? 'tqsdk' : 'builtin',
         option_execution:
           !native &&
+          !crypto &&
           (config.execution_model ?? 'actual_contract') === 'actual_contract'
             ? config.option_execution
             : undefined,
@@ -199,7 +205,7 @@ export function RunForm({
         parameters: parsed,
         start: Date.parse(`${start}:00+08:00`) / 1000,
         end: Date.parse(`${end}:00+08:00`) / 1000,
-        ...(!native && calendar.trim()
+        ...(!crypto && !native && calendar.trim()
           ? { calendar: parseObject(calendar) }
           : { calendar: undefined }),
       };
@@ -282,7 +288,7 @@ export function RunForm({
                       <SelectItem value="builtin">
                         内置回测 · 历史行情快照
                       </SelectItem>
-                      <SelectItem value="tqsdk">
+                      <SelectItem value="tqsdk" disabled={crypto}>
                         天勤回测 · TqBacktest + TqSim
                       </SelectItem>
                     </SelectContent>
@@ -346,8 +352,12 @@ export function RunForm({
                 <Label className="grid gap-2 text-xs">
                   成交模式
                   <Select
-                    disabled={native}
-                    value={config.execution_model ?? 'actual_contract'}
+                    disabled={native || crypto}
+                    value={
+                      crypto
+                        ? 'actual_contract'
+                        : (config.execution_model ?? 'actual_contract')
+                    }
                     onValueChange={(value) =>
                       field(
                         'execution_model',
@@ -385,13 +395,42 @@ export function RunForm({
                   pluginId={pluginId}
                   value={config.symbol}
                   futuresOnly={native}
-                  onChange={(symbol) => field('symbol', symbol)}
+                  onChange={(symbol) =>
+                    setConfig((old) => ({
+                      ...old,
+                      symbol,
+                      ...(symbol.startsWith('BINANCE.')
+                        ? {
+                            backtest_engine: 'builtin',
+                            execution_model: 'actual_contract',
+                            benchmark_symbol:
+                              old.benchmark_symbol === old.symbol ||
+                              !old.benchmark_symbol?.startsWith('BINANCE.')
+                                ? symbol
+                                : old.benchmark_symbol,
+                            annualization: old.symbol.startsWith('BINANCE.')
+                              ? old.annualization
+                              : 365,
+                          }
+                        : {}),
+                    }))
+                  }
                   onSelect={(item) => {
                     const stock = item.kind === 'stock';
                     setConfig((old) => ({
                       ...old,
                       symbol: item.symbol,
                       benchmark_symbol: native ? null : item.symbol,
+                      ...(item.kind === 'crypto'
+                        ? {
+                            execution_model: 'actual_contract',
+                            annualization: 365,
+                          }
+                        : {}),
+                      ...(!item.symbol.startsWith('BINANCE.') &&
+                      old.symbol.startsWith('BINANCE.')
+                        ? { annualization: 252 }
+                        : {}),
                       rules: {
                         ...old.rules,
                         multiplier: stock
@@ -407,6 +446,7 @@ export function RunForm({
                   }}
                 />
                 {!native &&
+                  !crypto &&
                   (config.execution_model ?? 'actual_contract') ===
                     'actual_contract' && (
                     <OptionExecutionSettings
@@ -417,16 +457,19 @@ export function RunForm({
                     />
                   )}
                 <p className="text-xs leading-5 text-muted-foreground">
-                  {native
-                    ? '信号与成交均使用所选实际合约；历史合约可手动输入，回测日期须位于合约存续期内。'
-                    : points
-                      ? '信号与成交使用所选标的价格，结果单位为点。主连不做实际合约映射。'
-                      : config.execution_model === 'continuous_price'
-                        ? '主连同时用于信号和模拟成交。'
-                        : config.option_execution
-                          ? '主连按信号时点的主力合约匹配期权月份。'
-                          : '主连产生信号，交易历史映射的实际合约。'}
-                  {!points &&
+                  {crypto
+                    ? '数量单位为基础币，成交和盈亏按 USDT 计。'
+                    : native
+                      ? '信号与成交均使用所选实际合约；历史合约可手动输入，回测日期须位于合约存续期内。'
+                      : points
+                        ? '信号与成交使用所选标的价格，结果单位为点。主连不做实际合约映射。'
+                        : config.execution_model === 'continuous_price'
+                          ? '主连同时用于信号和模拟成交。'
+                          : config.option_execution
+                            ? '主连按信号时点的主力合约匹配期权月份。'
+                            : '主连产生信号，交易历史映射的实际合约。'}
+                  {!crypto &&
+                    !points &&
                     !native &&
                     '股票数量单位为股，期货为手；商品期货请核对合约乘数。'}
                 </p>
@@ -457,8 +500,10 @@ export function RunForm({
                   结束时间须晚于开始时间，跨度最多十年。
                 </p>
                 {!points &&
-                  numeric('初始资金（元）', config.initial_cash, (v) =>
-                    field('initial_cash', v),
+                  numeric(
+                    crypto ? '初始资金（USDT）' : '初始资金（元）',
+                    config.initial_cash,
+                    (v) => field('initial_cash', v),
                   )}
                 {points &&
                   numeric(
@@ -529,7 +574,14 @@ export function RunForm({
                   </p>
                 </section>
               )}
-              {!points && !native && (
+              {crypto && !native && (
+                <CryptoSettingsFields
+                  symbol={config.symbol}
+                  value={config.crypto}
+                  onChange={(value) => field('crypto', value)}
+                />
+              )}
+              {!crypto && !points && !native && (
                 <section className="space-y-3 border-t pt-5">
                   <h3 className="text-sm font-medium">交易规则与费用假设</h3>
                   <p className="text-xs text-muted-foreground">
@@ -609,7 +661,11 @@ export function RunForm({
                     numeric('年化无风险利率', config.risk_free_rate, (v) =>
                       field('risk_free_rate', v),
                     )}
-                  {native ? (
+                  {crypto ? (
+                    <p className="text-xs text-muted-foreground sm:col-span-2">
+                      Binance 全天交易，账户按 UTC 日统计收益。
+                    </p>
+                  ) : native ? (
                     <p className="text-xs text-muted-foreground sm:col-span-2">
                       使用天勤交易日历和结算规则。默认采用 TqReport
                       绩效指标，触发策略指定的平仓净盈亏后按调整后的权益计算绩效。

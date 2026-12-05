@@ -1,8 +1,15 @@
+import { BigNumber } from 'bignumber.js';
 import type {
   BacktestResult,
   OpenTrade,
   TradeRecord,
 } from './strategy-types.js';
+
+function addQuantity(symbol: string, left: number, right: number) {
+  return symbol.startsWith('BINANCE.')
+    ? new BigNumber(left).plus(right).toNumber()
+    : left + right;
+}
 
 const entryKey = (
   symbol: string,
@@ -29,7 +36,7 @@ export function resultTradeRecords(result: BacktestResult): TradeRecord[] {
     );
     closedQuantities.set(
       key,
-      (closedQuantities.get(key) ?? 0) + trade.quantity,
+      addQuantity(trade.symbol, closedQuantities.get(key) ?? 0, trade.quantity),
     );
   }
   const open: OpenTrade[] = [];
@@ -64,8 +71,11 @@ export function resultTradeRecords(result: BacktestResult): TradeRecord[] {
     const key = entryKey(fill.symbol, side, signal, fill.time, fill.price);
     const quantity = Math.abs(fill.quantity);
     const consumed = Math.min(quantity, closedQuantities.get(key) ?? 0);
-    closedQuantities.set(key, (closedQuantities.get(key) ?? 0) - consumed);
-    const remaining = quantity - consumed;
+    closedQuantities.set(
+      key,
+      addQuantity(fill.symbol, closedQuantities.get(key) ?? 0, -consumed),
+    );
+    const remaining = addQuantity(fill.symbol, quantity, -consumed);
     if (!remaining) continue;
     open.push({
       id: `open:${typeof fill.id === 'string' ? fill.id : index}`,
@@ -73,6 +83,7 @@ export function resultTradeRecords(result: BacktestResult): TradeRecord[] {
       symbol: fill.symbol,
       side,
       quantity: remaining,
+      ...(typeof fill.leverage === 'number' ? { leverage: fill.leverage } : {}),
       entry_time: fill.time,
       entry_price: fill.price,
       entry_signal_id: signal,

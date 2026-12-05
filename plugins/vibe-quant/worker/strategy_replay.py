@@ -51,6 +51,7 @@ def replay(directory):
                         mode='backtest' if config['execution_model'] in ('points', 'continuous_price') else 'paper',
                         config=RunConfig(start=config['start'], initial_cash=config['initial_cash'],
                                          pnl_mode='points' if config.get('execution_model') == 'points' else 'currency',
+                                         annualization=365 if config['symbol'].startswith('BINANCE.') else 252,
                                          option_execution=config.get('option_execution'),
                                          participation_rate=config.get('participation_rate', 1),
                                          slippage_ticks=config.get('slippage_ticks', 0),

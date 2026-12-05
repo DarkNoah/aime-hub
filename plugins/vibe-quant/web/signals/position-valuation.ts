@@ -19,6 +19,7 @@ export function positionValuation(
         : undefined);
   // Never mark a replayed position with future prices, another contract or another engine.
   if (
+    !trade.symbol.endsWith('-PERP') &&
     !monitor.replaying &&
     quoteEngine === monitor.engine &&
     quote?.symbol === trade.symbol &&

@@ -1,3 +1,5 @@
+import { PerpetualMinutes } from './binance/perpetual-minutes.js';
+import { demoTransport } from './paper-trading/binance-demo.js';
 import {
   BAR_JUMP_RADIUS,
   type BarWindow,
@@ -31,6 +33,7 @@ import {
 
 /** Only identifiers validated by parseConfig are interpolated; values use CH parameters. */
 export class MarketStore extends ClickHouseClient {
+  readonly perpetualMinutes: PerpetualMinutes;
   readonly binanceIndicators: BinanceIndicators;
   private readonly live = new LiveMarket();
   private readonly readCaches = new Map<
@@ -67,6 +70,9 @@ export class MarketStore extends ClickHouseClient {
 
   constructor(config: QuantConfig) {
     super(config);
+    this.perpetualMinutes = new PerpetualMinutes(
+      demoTransport(config.binanceProxyUrl),
+    );
     this.binanceIndicators = new BinanceIndicators(
       this,
       config.clickhouseReadOnly,

@@ -88,6 +88,8 @@ export function ResultView({
   );
   const marketSection = useRef<HTMLElement>(null);
   const result = data?.result;
+  const crypto = run.engine === 'binance';
+  const currency = crypto ? 'USDT' : '元';
   const points = run.config.execution_model === 'points';
   const native = run.config.backtest_engine === 'tqsdk';
   const adjustedNative = result?.metrics_source === 'quant_sdk/TqSim';
@@ -180,7 +182,7 @@ export function ResultView({
             </div>
           ) : (
             <div>
-              资金：{number(run.config.initial_cash)} 元 · 滑点：
+              资金：{number(run.config.initial_cash)} {currency} · 滑点：
               {run.config.slippage_ticks} 跳
             </div>
           )}
@@ -191,7 +193,10 @@ export function ResultView({
               {number(tqRules?.commission_per_lot)} 元
             </div>
           )}
-          {!points && !native && (
+          {crypto && run.config.symbol.endsWith('-PERP') && (
+            <div>默认逐仓杠杆：{run.config.crypto?.leverage ?? 1} 倍</div>
+          )}
+          {!crypto && !points && !native && (
             <div>
               {run.config.option_execution ? '原标的乘数' : '乘数'}：
               {run.config.rules.multiplier} · 保证金：
@@ -228,6 +233,7 @@ export function ResultView({
                 backtest_engine: run.config.backtest_engine ?? 'builtin',
                 parameters: run.config.parameters,
                 option_execution: run.config.option_execution,
+                ...(crypto ? { crypto: run.config.crypto, currency } : {}),
                 ...(run.config.optimization
                   ? { optimization: run.config.optimization }
                   : {}),
@@ -289,7 +295,9 @@ export function ResultView({
                 : metricLabels
             ).map(([key, label, ratio]) => (
               <div key={key} className="px-4 py-3">
-                <dt className="text-xs text-muted-foreground">{label}</dt>
+                <dt className="text-xs text-muted-foreground">
+                  {crypto ? label.replace('元', 'USDT') : label}
+                </dt>
                 <dd
                   className={`mt-1 text-lg font-medium tabular-nums ${['total_pnl', 'total_points'].includes(key) ? ((result.metrics[key] ?? 0) >= 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400') : ''}`}
                 >
@@ -406,6 +414,7 @@ export function ResultView({
                             </div>
                             <Badge className="mt-1" variant="outline">
                               {item.side === 'long' ? '多头' : '空头'}
+                              {item.leverage ? ' · ' + item.leverage + '×' : ''}
                             </Badge>
                           </TableCell>
                           <TableCell>
@@ -571,6 +580,7 @@ export function ResultView({
             </TabsContent>
             <TabsContent value="periods" className="mt-3">
               <PeriodReturns
+                currency={currency}
                 points={points}
                 monthly={result.monthly_returns}
                 yearly={result.yearly_returns}

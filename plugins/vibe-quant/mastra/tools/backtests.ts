@@ -110,6 +110,16 @@ export const agentBacktestSchema = z.object({
     .describe(
       '覆盖固定版本的同名参数。自动选约可选填 option_stop_loss_pct、option_take_profit_pct，10 表示权利金变动 10%。',
     ),
+  crypto: z
+    .object({
+      leverage: z.number().optional(),
+      maintenance_rate: z.number().optional(),
+      fee_rate: z.number().optional(),
+    })
+    .optional()
+    .describe(
+      'Binance 现货／永续的模拟手续费率、永续默认杠杆和逐仓维持保证金率。策略可在开仓时指定 leverage。',
+    ),
   rules: z
     .object({
       multiplier: z.number(),
@@ -133,7 +143,7 @@ export const agentBacktestSchema = z.object({
     })
     .optional()
     .describe(
-      '内置资金回测须提供用户给定或核实的交易规则，费率用小数；点数或天勤回测可省略',
+      '国内内置资金回测的交易规则。Binance 使用 crypto 配置，数量步长来自交易对目录。',
     ),
   option_execution: z
     .object({
@@ -153,7 +163,7 @@ export const agentBacktestSchema = z.object({
     .describe('点数回测每次开仓或平仓的成本（点），往返扣两次'),
   slippage_ticks: z.number().default(1),
   participation_rate: z.number().default(0.1),
-  annualization: z.number().default(252),
+  annualization: z.number().optional(),
   risk_free_rate: z.number().default(0),
   benchmark_symbol: z.string().nullable().default(null),
   calendar: z.record(z.string(), z.boolean()).optional(),
@@ -212,7 +222,7 @@ export class BacktestStartTool extends PluginTool {
       },
       description: optimize
         ? '管理员执行 Optuna 参数调优。默认前台阻塞等待；需要后台执行时由 Agent 直接调用并传 _background: { enabled: true }（或 disposition: deferred），交给 Mastra 原生后台任务，不放进 exec。调优成功后以新版本在原 start/end 完整区间内再执行一次普通回测，沿用行情、资金和交易设置，等待该回测结束后一起返回。backtest.run_id 是普通回测历史记录 ID，backtest.result.metrics 是此次完整区间回测指标；顶层 result.metrics 仍是最佳训练指标，optimization 保留最佳参数、优化目标值和留出验证指标。成功后以最佳参数在当前策略中创建新版本，命名为原版本名.opt.vN，例如 v6.opt.v1，末尾序号按该原版本递增。只搜索所选版本已有的默认参数，未搜索的参数沿用原默认值。提供 version_id、symbol、start、end、rules 和 optimization.search_space。默认 30 次、不限搜索时间、TPE 种子 42；可设置 timeout_seconds 搜索预算和 validation_start 留出验证。调优任务本身不列入普通回测历史，后续普通回测会保存到历史；无需 Agent 再调用 backtest_start。后台模式启动后可告知用户正在执行；不要持续轮询或重复提交。收到完成结果后向用户汇报策略指标，区分样本内与留出验证。可用 backtest_status/result/cancel 查询明细或取消回测 run_id，也可在聊天后台任务卡片取消。'
-        : '管理员执行历史回测。默认前台阻塞等待；需要后台执行时由 Agent 直接调用并传 _background: { enabled: true }（或 disposition: deferred），交给 Mastra 原生后台任务，不放进 exec。完成后自动返回策略指标、交易数量和最近日志。默认内置引擎需要 version_id、symbol、start、end、rules。backtest_engine=tqsdk 使用天勤历史行情和 TqSim，仅支持单个期货实际合约；rules 可省略，tq_options 可覆盖每手手续费和保证金。默认资金 100 万、1 分钟 K 线、滑点 1 tick；内置引擎参与率 10%。后台模式启动后可告知用户正在执行；不要持续轮询或重复提交。收到完成结果后向用户汇报策略指标，检查交易数、指标单位和日志。可用 backtest_status/result/cancel 查询明细或取消回测 run_id，也可在聊天后台任务卡片取消。',
+        : '管理员执行历史回测。默认前台阻塞等待；需要后台执行时由 Agent 直接调用并传 _background: { enabled: true }（或 disposition: deferred），交给 Mastra 原生后台任务，不放进 exec。完成后自动返回策略指标、交易数量和最近日志。内置引擎需要 version_id、symbol、start、end；国内资金回测另传 rules，Binance 现货与永续可传 crypto。backtest_engine=tqsdk 使用天勤历史行情和 TqSim，仅支持单个期货实际合约；rules 可省略，tq_options 可覆盖每手手续费和保证金。默认资金 100 万、1 分钟 K 线、滑点 1 tick；内置引擎参与率 10%。后台模式启动后可告知用户正在执行；不要持续轮询或重复提交。收到完成结果后向用户汇报策略指标，检查交易数、指标单位和日志。可用 backtest_status/result/cancel 查询明细或取消回测 run_id，也可在聊天后台任务卡片取消。',
       inputSchema: optimize
         ? agentBacktestSchema.extend({ optimization: optimizationInput })
         : agentBacktestSchema,
@@ -237,6 +247,9 @@ export class BacktestStartTool extends PluginTool {
             version.strategy_id,
             parseBacktestConfig({
               ...input,
+              annualization:
+                input.annualization ??
+                (input.symbol.startsWith('BINANCE.') ? 365 : 252),
               parameters: { ...version.parameters, ...input.parameters },
             }),
             signal,

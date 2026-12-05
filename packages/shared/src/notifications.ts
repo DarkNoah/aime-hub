@@ -15,7 +15,7 @@ export const notificationSoundSchema = z.enum(['entry', 'exit']);
 export type NotificationSound = z.infer<typeof notificationSoundSchema>;
 export const marketSignalPnlSchema = z.object({
   value: z.number().finite(),
-  unit: z.enum(['currency', 'points']),
+  unit: z.enum(['currency', 'points', 'USDT']),
   basis: z.enum(['realized', 'estimate', 'override']),
 });
 export const marketSignalNotificationSchema = z.object({

@@ -62,7 +62,8 @@ def convert_bar(row: dict, item: Instrument, calendar: TradingCalendar) -> Bar:
     else:
         end, day = calendar.bar_end(row['time'], row['duration'], futures=item.kind != 'stock')
     return Bar(row['symbol'], row['time'], end, day, row['duration'],
-               row['open'], row['high'], row['low'], row['close'], row['volume'], amount=row.get('amount'))
+               row['open'], row['high'], row['low'], row['close'], row['volume'], amount=row.get('amount'),
+               mark_ohlc=row.get('mark_ohlc'), funding=row.get('funding', ()))
 
 
 def trading_day_volumes(prefix_rows, calendar):
@@ -185,6 +186,24 @@ class HubClient:
                 raise DataError('History pagination did not advance')
             after = next_cursor
 
+    def execution_rows(self, rows, item, duration):
+        if not (item.tradable and item.perpetual and duration == 60):
+            yield from rows
+            return
+        from itertools import groupby
+        for _, batch in groupby(rows, key=lambda row: int(row['time'] // (480 * 60))):
+            batch = list(batch)
+            missing = [r['time'] for r in batch if not r.get('mark_ohlc')]
+            marks = {}
+            if missing:
+                values = self.request('/perpetual-minutes', params={'symbol': item.symbol,
+                                      'start': min(missing), 'end': max(missing) + 60})
+                marks = {value['time']: value for value in values}
+            for row in batch:
+                if not row.get('mark_ohlc') and row['time'] not in marks:
+                    raise DataError(f"{item.symbol} 缺少标记价格分钟 {row['time']}")
+                yield {**row, **marks.get(row['time'], {})}
+
     def contracts(self, symbol: str, start: float, end: float):
         params = {'symbol': symbol, 'from': start, 'to': end}
         previous = None
@@ -255,7 +274,10 @@ class HubClient:
         for symbol, period in sorted(requests):
             count = 0
             groups = {}
-            for row in self.history(symbol, 60 if period == 180 else period, start, end):
+            source_period = 60 if period == 180 else period
+            rows = (row for row in self.history(symbol, source_period, start, end)
+                    if not instruments[symbol].perpetual or row['time'] + source_period <= end)
+            for row in self.execution_rows(rows, instruments[symbol], source_period):
                 bar = convert_bar(row, instruments[symbol], calendar)
                 if bar.end_time <= end:
                     if period == 180:
@@ -279,6 +301,8 @@ class HubClient:
             kind = instruments[value.symbol].kind
             if kind == 'continuous':
                 return 4
+            if kind == 'crypto':
+                return 1 if value.duration == 60 else 2
             if has_options:
                 if kind == 'option' or (value.symbol in reference_symbols and value.symbol not in linked and value.duration == 60):
                     return 1

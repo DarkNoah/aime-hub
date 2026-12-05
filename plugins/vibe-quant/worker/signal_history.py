@@ -54,7 +54,12 @@ def history_events(client, runner, symbol, duration, start, end, calendar, rules
     def bars(name, period, bounds):
         instrument = runner.data._instruments[name]
         group, bucket, count = {}, None, 0
-        for raw in client.history(name, 60 if period == 180 else period, *bounds):
+        source_period = 60 if period == 180 else period
+        rows = client.history(name, source_period, *bounds)
+        if instrument.perpetual and instrument.tradable:
+            closed = (r for r in rows if r['time'] + source_period <= end)
+            rows = client.execution_rows(closed, instrument, source_period)
+        for raw in rows:
             bar = convert_bar(raw, instrument, calendar)
             if bar.end_time > end:
                 continue
@@ -232,6 +237,7 @@ class MonitorHistory:
                 'entry_signal_id': lot.signal_id, 'fees': lot.entry_fee, 'exit_time': None,
                 'exit_price': None, 'gross_pnl': None, 'net_pnl': None, 'exit_signal_id': None,
                 'observed_until': observed_until,
+                **({'leverage': lot.leverage, 'funding': lot.funding} if getattr(lot, 'leverage', None) else {}),
                 **open_valuation(runner, lot),
                 'risk_levels': self.levels(lot.symbol, lot.signal_id)})
         return {key: result[key] for key in ('metrics', 'monthly_returns', 'yearly_returns')} | {

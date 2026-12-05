@@ -1,13 +1,12 @@
 """The strategy only sees data already delivered by its runner's clock."""
 from collections import OrderedDict
-from dataclasses import asdict
 from hashlib import sha256
 from itertools import islice
 import json
 from pathlib import Path
 from typing import Iterable
 
-from .models import Bar, Event, Fees, Instrument, InstrumentUpdate, Quote, Roll
+from .models import Bar, Event, Fees, Instrument, InstrumentUpdate, Quote, Roll, instrument_payload
 
 
 class DataView:
@@ -129,7 +128,7 @@ class Dataset:
         self.metadata = dict(metadata or {})
 
     def to_dict(self) -> dict:
-        return {'schema_version': 1, 'instruments': [asdict(i) for i in self.instruments],
+        return {'schema_version': 1, 'instruments': [instrument_payload(i) for i in self.instruments],
                 'events': [e.to_dict() for e in self.events], 'metadata': self.metadata}
 
     @property

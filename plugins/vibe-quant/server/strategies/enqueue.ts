@@ -41,7 +41,7 @@ export async function enqueueBacktest(
     !native &&
     (!item ||
       item.kind === 'option' ||
-      item.kind === 'crypto' ||
+      (item.kind === 'crypto' && !item.cryptoRules) ||
       (config.execution_model === 'continuous_price' &&
         item.kind !== 'continuous'))
   )

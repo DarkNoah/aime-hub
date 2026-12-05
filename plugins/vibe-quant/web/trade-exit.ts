@@ -3,6 +3,7 @@ export function exitReasonLabel(reason?: string) {
   return (
     (
       {
+        isolated_liquidation: '逐仓强平',
         stop_loss: '止损',
         take_profit: '止盈',
         moving_average_cross: '均线信号',

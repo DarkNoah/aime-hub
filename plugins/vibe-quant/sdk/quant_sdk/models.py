@@ -2,6 +2,7 @@
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from math import isfinite
+from re import fullmatch
 from typing import Any, Literal
 
 
@@ -47,7 +48,40 @@ class Instrument:
     strike: float | None = None
     expiry_day: str | None = None
 
+    crypto_rules: dict | None = None
+    default_leverage: int = 1
+    maintenance_rate: float = 0.005
+
+    @property
+    def perpetual(self):
+        return self.kind == 'crypto' and self.symbol.endswith('-PERP')
+
+    @property
+    def cash_asset(self):
+        return self.kind in ('stock', 'option') or (self.kind == 'crypto' and not self.perpetual)
+
     def __post_init__(self):
+        if self.kind == 'crypto' and self.crypto_rules is not None:
+            if not fullmatch(r'BINANCE\.[A-Z0-9]+USDT(?:-PERP)?', self.symbol):
+                raise ValueError('Unsupported Binance instrument')
+            if not {'step', 'min', 'max', 'minNotional'} <= self.crypto_rules.keys():
+                raise ValueError('Missing required Binance quantity or notional filter')
+            for key in ('step', 'max'):
+                finite(self.crypto_rules[key], key, positive=True)
+            for key in ('min', 'minNotional', 'maxNotional'):
+                if key in self.crypto_rules:
+                    value = self.crypto_rules[key]
+                    finite(value, key)
+                    if value < 0:
+                        raise ValueError(f'Invalid {key}')
+            if self.crypto_rules.get('min', 0) > self.crypto_rules['max']:
+                raise ValueError('Invalid Binance quantity range')
+            if type(self.default_leverage) is not int or not 1 <= self.default_leverage <= 125:
+                raise ValueError('Invalid default leverage')
+            if not 0 < self.maintenance_rate < 1 / self.default_leverage:
+                raise ValueError('Maintenance margin must be below initial margin')
+            if self.multiplier not in (None, 1) or self.t_plus_one:
+                raise ValueError('Crypto quantities are base asset units and settle immediately')
         if self.kind == 'option':
             if not self.option_underlying or self.option_right not in ('C', 'P') or self.multiplier is None:
                 raise ValueError('Option requires underlying, right and premium multiplier')
@@ -69,7 +103,7 @@ class Instrument:
             raise ValueError('Invalid margin rate or lot size')
         if type(self.t_plus_one) is not bool or type(self.tradable) is not bool:
             raise ValueError('Invalid instrument flags')
-        if self.kind in ('continuous', 'crypto'):
+        if self.kind == 'continuous' or (self.kind == 'crypto' and not self.crypto_rules):
             object.__setattr__(self, 'tradable', False)
 
 
@@ -102,7 +136,23 @@ class Bar:
     # Cumulative contracts traded on this exchange trading day through this minute.
     day_volume: float | None = None
 
+    # (open, high, low, close) mark prices and actual funding observations for a closed execution minute.
+    mark_ohlc: tuple[float, ...] | None = None
+    funding: tuple[tuple[float, float, float], ...] = ()
+
     def __post_init__(self):
+        if self.mark_ohlc is not None:
+            marks = tuple(self.mark_ohlc)
+            if len(marks) != 4 or not all(isfinite(v) and v > 0 for v in marks) or not (
+                    marks[2] <= min(marks[0], marks[3]) <= max(marks[0], marks[3]) <= marks[1]):
+                raise ValueError('Invalid Binance mark prices')
+            object.__setattr__(self, 'mark_ohlc', marks)
+        if self.funding:
+            rows = tuple(tuple(row) for row in self.funding)
+            if any(not (self.time <= t < self.end_time and isfinite(rate) and isfinite(mark) and mark > 0)
+                   for t, rate, mark in rows):
+                raise ValueError('Invalid Binance funding observation')
+            object.__setattr__(self, 'funding', rows)
         if self.day_volume is not None and (not isfinite(self.day_volume) or self.day_volume < self.volume):
             raise ValueError('Invalid cumulative trading-day volume')
         for name in ('time', 'end_time', 'open', 'high', 'low', 'close', 'volume'):
@@ -158,11 +208,26 @@ class InstrumentUpdate:
             raise ValueError('Instrument identity mismatch')
 
 
+def instrument_payload(item):
+    wire = asdict(item)
+    if not item.crypto_rules:
+        for key in ('crypto_rules', 'default_leverage', 'maintenance_rate'):
+            wire.pop(key)
+    return wire
+
+
 def event_payload(value):
     wire = asdict(value)
     if isinstance(value, Bar) and value.day_volume is None:
         # Preserve IDs and checkpoint digests for bars recorded before this optional field.
         wire.pop('day_volume')
+    if isinstance(value, Bar):
+        if value.mark_ohlc is None:
+            wire.pop('mark_ohlc')
+        if not value.funding:
+            wire.pop('funding')
+    if isinstance(value, InstrumentUpdate):
+        wire['instrument'] = instrument_payload(value.instrument)
     return wire
 
 

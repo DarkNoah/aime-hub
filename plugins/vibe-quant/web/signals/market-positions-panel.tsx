@@ -1,3 +1,4 @@
+import { quantityLabel } from '../strategies/format';
 import { runVersionName } from '../../strategy-version';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -136,7 +137,8 @@ function PositionRow({
         <div className="flex justify-between gap-3">
           <dt className="text-muted-foreground">数量 / 持仓时长</dt>
           <dd className="tabular-nums">
-            {number(trade.quantity)} /{' '}
+            {quantityLabel(trade.symbol, trade.quantity)}
+            {trade.leverage ? ' · ' + trade.leverage + '×' : ''} /{' '}
             {holdingDuration(trade.entry_time, tradeHoldingEnd(trade))}
           </dd>
         </div>
@@ -215,7 +217,11 @@ function PositionRow({
           >
             {open ? '浮动盈亏' : '净盈亏'} {pnl != null && pnl > 0 ? '+' : ''}
             {number(pnl)}
-            {model === 'points' ? ' 点' : ' 元'}
+            {model === 'points'
+              ? ' 点'
+              : trade.symbol.startsWith('BINANCE.')
+                ? ' USDT'
+                : ' 元'}
           </span>
         }
       </div>

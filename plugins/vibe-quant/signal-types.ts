@@ -38,6 +38,7 @@ export interface SignalMonitorInput extends Pick<
   | 'rules'
   | 'initial_cash'
   | 'calendar'
+  | 'crypto'
   | 'execution_model'
   | 'option_execution'
   | 'point_cost'

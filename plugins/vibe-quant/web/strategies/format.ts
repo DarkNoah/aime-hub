@@ -5,6 +5,11 @@ export const number = (value: number | null | undefined) =>
     ? '—'
     : value.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 
+export const quantityLabel = (symbol: string, value: number) =>
+  symbol.startsWith('BINANCE.')
+    ? value.toLocaleString('zh-CN', { maximumFractionDigits: 16 })
+    : number(value);
+
 export function riskLevelDetails(
   record: Omit<RiskLevelRecord, 'event_id'>,
   side: 'stop_loss' | 'take_profit',
@@ -13,7 +18,9 @@ export function riskLevelDetails(
   const pnl = record[`${side}_pnl`];
   return [
     record[`${side}_note`],
-    pnl == null ? '' : `指定净盈亏 ${number(pnl)} ${points ? '点' : '元'}`,
+    pnl == null
+      ? ''
+      : `指定净盈亏 ${number(pnl)} ${points ? '点' : record.symbol.startsWith('BINANCE.') ? 'USDT' : '元'}`,
   ]
     .filter(Boolean)
     .join(' · ');

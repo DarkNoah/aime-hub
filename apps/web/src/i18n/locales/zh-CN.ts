@@ -1000,6 +1000,7 @@ export const zhCN = {
   'notifications.signal.estimatedPnlHint':
     '按信号参考价估算，含已付入场费用，未计离场费用与滑点',
   'notifications.signal.currency': '元',
+  'notifications.signal.USDT': 'USDT',
   'notifications.signal.points': '点',
 
   'nav.automations': '自动化',

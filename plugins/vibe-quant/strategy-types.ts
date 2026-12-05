@@ -62,7 +62,32 @@ export function normalizeOptionParameters<
   };
 }
 
+export interface CryptoStrategySettings {
+  leverage?: number;
+  maintenance_rate?: number;
+  fee_rate?: number;
+}
+export function cryptoSettings(symbol: string, value?: CryptoStrategySettings) {
+  return {
+    leverage: value?.leverage ?? 1,
+    maintenance_rate: value?.maintenance_rate ?? 0.005,
+    fee_rate: value?.fee_rate ?? (symbol.endsWith('-PERP') ? 0.0005 : 0.001),
+  };
+}
+
+export function cryptoTradingRules(
+  symbol: string,
+  settings?: CryptoStrategySettings,
+): BacktestInput['rules'] {
+  const { leverage, fee_rate } = cryptoSettings(symbol, settings);
+  return {
+    ...POINT_BACKTEST_RULES,
+    margin_rate: symbol.endsWith('-PERP') ? 1 / leverage : 1,
+    fees: { ...POINT_BACKTEST_RULES.fees, mode: 'rate', rate: fee_rate },
+  };
+}
 export interface BacktestInput {
+  crypto?: CryptoStrategySettings;
   /** Omitted on existing runs: the original snapshot/PaperBroker engine. */
   backtest_engine?: 'builtin' | 'tqsdk';
   /** TqSim overrides in yuan per lot; omitted values use TqSim defaults. */
@@ -148,6 +173,8 @@ export interface BacktestRun {
   finished_at: string | null;
 }
 export interface Trade {
+  funding?: number;
+  leverage?: number;
   chart_symbol?: string;
   chart_entry_price?: number | null;
   /** Monitor-owned protection snapshots, retained after a position closes. */

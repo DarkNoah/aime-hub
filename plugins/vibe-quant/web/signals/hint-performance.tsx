@@ -1,3 +1,4 @@
+import { quantityLabel } from '../strategies/format';
 import { optionSelectionLabel } from '../../option-selection';
 import { runVersionName } from '../../strategy-version';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -95,7 +96,7 @@ function Trades({
                     {row.side === 'long' ? '多' : '空'}
                   </Badge>
                 </TableCell>
-                <TableCell>{number(row.quantity)}</TableCell>
+                <TableCell>{quantityLabel(row.symbol, row.quantity)}</TableCell>
                 <TableCell className="whitespace-nowrap">
                   <Button
                     variant="link"
@@ -530,6 +531,9 @@ export function HintPerformance({
                 <section className="space-y-2">
                   <h3 className="text-sm font-medium">月度与年度收益</h3>
                   <PeriodReturns
+                    currency={
+                      item.config.symbol.startsWith('BINANCE.') ? 'USDT' : '元'
+                    }
                     points={points}
                     monthly={summary.monthly_returns}
                     yearly={summary.yearly_returns}

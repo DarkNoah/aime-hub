@@ -7,12 +7,13 @@ from .data import DataView
 from .models import Bar, Instrument, RunConfig
 from .protection import ProtectionBook, trigger
 from .risk import exit_terms
+from . import crypto
 
 
 @dataclass
 class Lot:
     symbol: str
-    quantity: int
+    quantity: int | float
     entry_price: float
     basis: float
     entry_time: float
@@ -21,13 +22,15 @@ class Lot:
     signal_id: str
     chart_symbol: str | None = None
     chart_entry_price: float | None = None
+    leverage: int | None = None
+    funding: float = 0.0
 
 
 @dataclass
 class Order:
     id: str
     symbol: str
-    target: int
+    target: int | float
     submitted_at: float
     signal_id: str
     status: str = 'pending'
@@ -41,12 +44,21 @@ class Order:
     trigger_time_precision: str | None = None
     exit_note: str = ''
     pnl_override: float | None = None
-    risk_remaining_quantity: int = 0
+    risk_remaining_quantity: int | float = 0
     risk_allocated_pnl: float = 0.0
 
     immediate_entry: bool = False
+    leverage: int | None = None
+    exchange_validated: bool = False
 
-    def allocate_pnl(self, size: int) -> float | None:
+    def report(self):
+        value = asdict(self)
+        value.pop('exchange_validated')
+        if self.leverage is None:
+            value.pop('leverage')
+        return value
+
+    def allocate_pnl(self, size: int | float) -> float | None:
         """Allocate the entry's net override once across its protective closing fills."""
         if self.pnl_override is None:
             return None
@@ -54,7 +66,7 @@ class Order:
             raise ValueError('Closing fill exceeds the remaining protected quantity')
         remaining = self.pnl_override - self.risk_allocated_pnl
         amount = remaining if size == self.risk_remaining_quantity else remaining * (size / self.risk_remaining_quantity)
-        self.risk_remaining_quantity -= size
+        self.risk_remaining_quantity = crypto.add_quantity(self.risk_remaining_quantity, -size)
         self.risk_allocated_pnl += amount
         return amount
 
@@ -73,24 +85,37 @@ class PaperBroker:
         self.trading_day = ''
         self.protection = ProtectionBook()
         self.risk_signal = risk_signal
+        self.perpetual_minutes = {}
+        self.funding_total = 0.0
 
-    def position(self, symbol: str) -> int:
-        return sum(lot.quantity for lot in self.lots if lot.symbol == symbol)
+    def position(self, symbol: str) -> int | float:
+        result = 0
+        for lot in self.lots:
+            if lot.symbol == symbol:
+                result = crypto.add_quantity(result, lot.quantity)
+        return result
 
     def account(self) -> dict:
-        stock_value = unrealized = margin = 0.0
+        stock_value = unrealized = margin = isolated_pnl = isolated_funding = 0.0
         for lot in self.lots:
             item = self.data.instrument(lot.symbol)
             price = self.marks.get(lot.symbol, lot.basis)
             if self.points:
                 unrealized += (price - lot.basis) * lot.quantity
-            elif item.kind in ('stock', 'option'):
+            elif item.cash_asset:
                 stock_value += price * lot.quantity * item.multiplier
+            elif item.perpetual and not self.points:
+                pnl = (price - lot.basis) * lot.quantity
+                unrealized += pnl
+                isolated_pnl += pnl
+                isolated_funding += lot.funding
+                margin += abs(lot.entry_price * lot.quantity) / lot.leverage
             else:
                 unrealized += (price - lot.basis) * lot.quantity * item.multiplier
                 margin += abs(price * lot.quantity * item.multiplier) * item.margin_rate
         return {'cash': self.cash, 'equity': self.cash + stock_value + unrealized,
-                'margin': margin, 'available': self.cash + unrealized - margin,
+                'margin': margin, 'available': self.cash + unrealized - isolated_pnl - isolated_funding - margin,
+                **({'funding_total': self.funding_total} if self.perpetual_minutes else {}),
                 'positions': {symbol: self.position(symbol) for symbol in sorted({lot.symbol for lot in self.lots})}}
 
     def begin_day(self, day: str) -> None:
@@ -106,8 +131,13 @@ class PaperBroker:
                     lot.basis = price
         self.trading_day = day
 
-    def validate_target(self, symbol: str, target: int) -> None:
+    def validate_target(self, symbol: str, target: int | float, *, leverage=None) -> None:
         item = self.data.instrument(symbol)
+        if item.kind == 'crypto' and item.tradable and not self.points:
+            crypto.validate_order(item, target, self.position(symbol), leverage, self.lots)
+            return
+        if leverage is not None:
+            raise ValueError('leverage requires a tradable perpetual')
         if not isinstance(target, int) or isinstance(target, bool):
             raise ValueError('Target position must be an integer')
         if not self.points and (not item.tradable or item.kind == 'continuous'):
@@ -115,9 +145,9 @@ class PaperBroker:
         if not self.points and item.kind in ('stock', 'option') and target < 0:
             raise ValueError('Uncovered short selling is unsupported')
 
-    def target_position(self, symbol: str, target: int, *, now: float, signal_id: str, reason: str = '',
-                        immediate_entry: bool = False, risk_level_id: str | None = None, exit_note: str = '') -> str:
-        self.validate_target(symbol, target)
+    def target_position(self, symbol: str, target: int | float, *, now: float, signal_id: str, reason: str = '',
+                        immediate_entry: bool = False, risk_level_id: str | None = None, exit_note: str = '', leverage=None) -> str:
+        self.validate_target(symbol, target, leverage=leverage)
         if self.points:
             target = (target > 0) - (target < 0)
         order_id = f'{signal_id}:{symbol}:{target}'
@@ -128,6 +158,9 @@ class PaperBroker:
                 self._status(pending, 'cancelled', 'replaced')
         order = Order(order_id, symbol, target, now, signal_id, exit_reason=reason or 'strategy_signal',
                       immediate_entry=immediate_entry, risk_level_id=risk_level_id, exit_note=exit_note)
+        if not self.points and self.data.instrument(symbol).perpetual:
+            existing = next((l for l in self.lots if l.symbol == symbol and l.quantity * target > 0), None)
+            order.leverage = leverage or (existing.leverage if existing else self.data.instrument(symbol).default_leverage)
         self.orders.append(order)
         if any(o.symbol == symbol and o.status == 'pending' and o.risk_entry_signal_id
                and any(lot.signal_id == o.risk_entry_signal_id for lot in self.lots) for o in self.orders):
@@ -135,7 +168,7 @@ class PaperBroker:
         elif target == self.position(symbol):
             self._status(order, 'filled', 'already_at_target')
         else:
-            self.notify('order', asdict(order))
+            self.notify('order', order.report())
         return order_id
 
     def cancel(self, order_id: str) -> None:
@@ -150,15 +183,15 @@ class PaperBroker:
 
     def _status(self, order: Order, status: str, reason: str = '') -> None:
         order.status, order.reason = status, reason
-        self.notify('order', asdict(order))
+        self.notify('order', order.report())
 
-    def _execution_fee(self, item: Instrument, quantity: int, price: float, *, closing_today: bool = False) -> float:
+    def _execution_fee(self, item: Instrument, quantity: int | float, price: float, *, closing_today: bool = False) -> float:
         if self.points:
             return abs(quantity) * self.config.point_cost
         return self._fee(item, quantity, price, closing_today=closing_today)
 
     @staticmethod
-    def _fee(item: Instrument, quantity: int, price: float, *, closing_today: bool = False) -> float:
+    def _fee(item: Instrument, quantity: int | float, price: float, *, closing_today: bool = False) -> float:
         fee = item.fees
         per_unit = fee.close_today_per_unit if closing_today and fee.close_today_per_unit is not None else fee.per_unit
         rate = fee.close_today_rate if closing_today and fee.close_today_rate is not None else fee.rate
@@ -170,12 +203,26 @@ class PaperBroker:
             commission += notional * rate
         return max(fee.minimum, commission) + (notional * fee.sell_tax_rate if quantity < 0 else 0)
 
+    def _price(self, item, base, direction):
+        if item.kind == 'crypto' and not self.points:
+            return crypto.tick_price(base, direction, self.config.slippage_ticks, item.price_tick)
+        raw = base + direction * self.config.slippage_ticks * item.price_tick
+        ticks = ceil(raw / item.price_tick - 1e-8) if direction > 0 else floor(raw / item.price_tick + 1e-8)
+        return ticks * item.price_tick
+
     def on_bar(self, bar: Bar) -> None:
         item = self.data.instrument(bar.symbol)
         if not bar.is_final or (not self.points and not item.tradable) or bar.duration != self.config.execution_duration:
             return
         # Every order for this instrument shares the same bar-volume budget.
         budget = float('inf') if self.points else floor(bar.volume * self.config.participation_rate)
+        crypto_execution = item.kind == 'crypto' and not self.points
+        if crypto_execution:
+            budget = crypto.step_budget(bar.volume, self.config.participation_rate, item.crypto_rules['step'])
+            if item.perpetual and not self.points:
+                if not crypto.begin_perpetual_minute(self, item, bar):
+                    return
+                crypto.liquidate(self, item, bar, at_open=True)
         entries = {lot.signal_id for lot in self.lots if lot.symbol == bar.symbol}
         entries.update(o.signal_id for o in self.orders if o.symbol == bar.symbol and o.status == 'pending')
         levels = self.protection.at_open(bar.time, entries)
@@ -195,18 +242,23 @@ class PaperBroker:
                 continue
             if budget <= 0:
                 continue
-            delta = order.target - self.position(bar.symbol)
+            delta = crypto.add_quantity(order.target, -self.position(bar.symbol))
             if not delta:
                 self._status(order, 'filled')
                 continue
             direction = 1 if delta > 0 else -1
-            price = bar.open + direction * self.config.slippage_ticks * item.price_tick
-            price = (ceil(price / item.price_tick - 1e-8) if direction > 0
-                     else floor(price / item.price_tick + 1e-8)) * item.price_tick
+            price = self._price(item, bar.open, direction)
             if price <= 0 or not bar.low <= price <= bar.high:
                 if order.immediate_entry:
                     self._status(order, 'rejected', 'OPTION_ENTRY_NO_FILL')
                 continue
+            if crypto_execution and not order.exchange_validated:
+                reduce_only = order.target * delta <= 0 and abs(delta) <= abs(self.position(bar.symbol))
+                reason = crypto.order_limit(item, abs(delta), price, reduce_only)
+                if reason:
+                    self._status(order, 'rejected', reason)
+                    continue
+                order.exchange_validated = True
             remaining = min(abs(delta), budget)
             # Close FIFO first. A target reversal becomes a close and then an open.
             for lot in list(self.lots):
@@ -219,12 +271,12 @@ class PaperBroker:
                     break
                 size = min(abs(lot.quantity), remaining)
                 self._close_lot(order, lot, size, price, bar, bar.time, 'open')
-                remaining -= size
-                budget -= size
+                remaining = crypto.add_quantity(remaining, -size)
+                budget = crypto.add_quantity(budget, -size) if item.kind == 'crypto' and not self.points else budget - size
             if order.status != 'pending':
                 continue
             if remaining:
-                size = remaining if self.points else remaining // item.lot_size * item.lot_size
+                size = remaining if self.points or item.kind == 'crypto' else remaining // item.lot_size * item.lot_size
                 if size == 0:
                     if abs(order.target - self.position(bar.symbol)) < item.lot_size:
                         self._status(order, 'rejected', 'LOT_SIZE')
@@ -233,13 +285,16 @@ class PaperBroker:
                 fee = self._execution_fee(item, signed, price)
                 required = price * size * item.multiplier * (item.margin_rate if item.kind == 'future' else 1)
                 # Marks for margin must reflect the execution price, not a stale prior close.
-                self.marks[bar.symbol] = price
+                if item.perpetual and not self.points:
+                    required = price * size / order.leverage
+                else:
+                    self.marks[bar.symbol] = price
                 if not self.points and self.account()['available'] + 1e-8 < required + fee:
                     self._status(order, 'rejected', 'INSUFFICIENT_FUNDS')
                     continue
-                self.cash -= fee + (price * signed * item.multiplier if item.kind in ('stock', 'option') and not self.points else 0)
-                self.lots.append(Lot(bar.symbol, signed, price, price, bar.time, bar.trading_day, fee, order.signal_id))
-                budget -= size
+                self.cash -= fee + (price * signed * item.multiplier if item.cash_asset and not self.points else 0)
+                self.lots.append(Lot(bar.symbol, signed, price, price, bar.time, bar.trading_day, fee, order.signal_id, leverage=order.leverage))
+                budget = crypto.add_quantity(budget, -size) if item.kind == 'crypto' and not self.points else budget - size
                 self._fill(order, signed, price, fee, bar, 'open')
                 if order.immediate_entry:
                     # The premium percentages were configured before the order.
@@ -247,15 +302,20 @@ class PaperBroker:
                     levels.update(self.protection.at_open(bar.time, {order.signal_id}))
             if self.position(bar.symbol) == order.target:
                 self._status(order, 'filled')
+        if item.perpetual and not self.points:
+            crypto.liquidate(self, item, bar, at_open=False)
         self._risk_exits(bar, levels, budget, open_only=False)
-        self.marks[bar.symbol] = bar.close
+        self.marks[bar.symbol] = bar.mark_ohlc[3] if item.perpetual and not self.points else bar.close
 
-    def _risk_exits(self, bar: Bar, levels: dict, budget: int, *, open_only: bool) -> int:
+    def _risk_exits(self, bar: Bar, levels: dict, budget: int | float, *, open_only: bool) -> int | float:
         for entry in dict.fromkeys(lot.signal_id for lot in self.lots if lot.symbol == bar.symbol):
             record = levels.get(entry)
             if record is None or any(o.risk_entry_signal_id == entry for o in self.orders):
                 continue
-            quantity = sum(lot.quantity for lot in self.lots if lot.signal_id == entry)
+            quantity = 0
+            for lot in self.lots:
+                if lot.signal_id == entry:
+                    quantity = crypto.add_quantity(quantity, lot.quantity)
             hit = trigger(record, 1 if quantity > 0 else -1, bar, open_only=open_only)
             if hit is None:
                 continue
@@ -269,18 +329,18 @@ class PaperBroker:
             for pending in list(self.orders):
                 if pending.symbol == bar.symbol and pending.status == 'pending' and not pending.risk_entry_signal_id:
                     self._status(pending, 'cancelled', 'risk_exit_triggered')
-            order = Order(f'risk:{record["id"]}', bar.symbol, self.position(bar.symbol) - quantity,
+            order = Order(f'risk:{record["id"]}', bar.symbol, crypto.add_quantity(self.position(bar.symbol), -quantity),
                           self.data.now, signal_id, exit_reason=reason, risk_entry_signal_id=entry,
                           risk_level_id=record['id'], trigger_price=threshold, trigger_time=time,
                           trigger_bar_time=bar.time, trigger_time_precision=precision,
                           risk_remaining_quantity=abs(quantity) if terms.get('pnl_override') is not None else 0,
                           **terms)
             self.orders.append(order)
-            self.notify('order', asdict(order))
+            self.notify('order', order.report())
             budget = self._protective_fill(order, bar, budget, base, time, precision)
         return budget
 
-    def _protective_fill(self, order: Order, bar: Bar, budget: int, base: float, time: float, precision: str) -> int:
+    def _protective_fill(self, order: Order, bar: Bar, budget: int | float, base: float, time: float, precision: str) -> int | float:
         item = self.data.instrument(bar.symbol)
         for lot in list(self.lots):
             if lot.signal_id != order.risk_entry_signal_id:
@@ -294,20 +354,18 @@ class PaperBroker:
                     self._status(order, 'pending', 'VOLUME_LIMIT')
                 break
             direction = -1 if lot.quantity > 0 else 1
-            raw = base + direction * self.config.slippage_ticks * item.price_tick
-            price = (ceil(raw / item.price_tick - 1e-8) if direction > 0
-                     else floor(raw / item.price_tick + 1e-8)) * item.price_tick
+            price = self._price(item, base, direction)
             # Slippage is an adverse execution cost and may extend past OHLC;
             # never silently discard a triggered exit merely for that reason.
             price = max(item.price_tick, price)
             size = min(abs(lot.quantity), budget)
             self._close_lot(order, lot, size, price, bar, time, precision)
-            budget -= size
+            budget = crypto.add_quantity(budget, -size) if item.kind == 'crypto' and not self.points else budget - size
         if not any(lot.signal_id == order.risk_entry_signal_id for lot in self.lots):
             self._status(order, 'filled')
         return budget
 
-    def _close_lot(self, order: Order, lot: Lot, size: int, price: float, bar: Bar, time: float, precision: str):
+    def _close_lot(self, order: Order, lot: Lot, size: int | float, price: float, bar: Bar, time: float, precision: str, *, insurance=0.0):
         item = self.data.instrument(bar.symbol)
         side = 1 if lot.quantity > 0 else -1
         signed = -side * size
@@ -318,7 +376,11 @@ class PaperBroker:
         fees = entry_fee + fee
         net = gross - entry_fee - fee
         override = order.allocate_pnl(size)
-        if item.kind in ('stock', 'option') and not self.points:
+        funding = lot.funding * size / abs(lot.quantity)
+        if item.perpetual and not self.points:
+            net += funding + insurance
+            self.cash += insurance
+        if item.cash_asset and not self.points:
             self.cash -= signed * price * item.multiplier + fee
         else:
             self.cash += (price - lot.basis) * side * size * multiplier - fee
@@ -340,17 +402,25 @@ class PaperBroker:
                             'entry_price': lot.entry_price, 'exit_price': price,
                             'gross_pnl': gross, 'fees': fees,
                             'entry_signal_id': lot.signal_id, 'exit_signal_id': order.signal_id, **exit_details})
+        if item.perpetual and not self.points:
+            if insurance:
+                self.trades[-1]['insurance_credit'] = insurance
+            self.trades[-1].update(leverage=lot.leverage, funding=funding)
+            exit_details.update(leverage=lot.leverage, funding=funding)
+        lot.funding -= funding
         lot.entry_fee -= entry_fee
-        lot.quantity += signed
+        lot.quantity = crypto.add_quantity(lot.quantity, signed)
         if lot.quantity == 0:
             self.lots.remove(lot)
         self._fill(order, signed, price, fee, bar, 'close', time=time, details=exit_details)
 
-    def _fill(self, order: Order, quantity: int, price: float, fee: float, bar: Bar, offset: str,
+    def _fill(self, order: Order, quantity: int | float, price: float, fee: float, bar: Bar, offset: str,
               *, time: float | None = None, details: dict | None = None) -> None:
         self.fill_sequence += 1
         fill = {'id': f'fill-{self.fill_sequence}', 'order_id': order.id, 'signal_id': order.signal_id,
                 'symbol': order.symbol, 'time': bar.time if time is None else time, 'trading_day': bar.trading_day,
                 'quantity': quantity, 'price': price, 'fee': fee, 'offset': offset, **(details or {})}
+        if order.leverage and 'leverage' not in fill:
+            fill['leverage'] = order.leverage
         self.fills.append(fill)
         self.notify('fill', fill)

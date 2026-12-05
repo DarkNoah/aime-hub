@@ -356,7 +356,7 @@ export class SignalWorker {
         if (message.kind === 'market') {
           if (
             typeof message.path !== 'string' ||
-            !/^\/(?:instruments\/[^/]+|history(?:\/range)?|contracts|option-chain|option-minutes|option-volume-prefix|sessions(?:\/[a-f0-9-]+(?:\/events)?)?)$/.test(
+            !/^\/(?:instruments\/[^/]+|history(?:\/range)?|contracts|perpetual-minutes|option-chain|option-minutes|option-volume-prefix|sessions(?:\/[a-f0-9-]+(?:\/events)?)?)$/.test(
               message.path,
             )
           )
@@ -515,7 +515,7 @@ export class SignalWorker {
               ? event.chart_price
               : event.price;
             const pnlText = pnl
-              ? ` · ${signalPnlLabels[pnl.basis]} ${pnl.value > 0 ? '+' : ''}${pnl.value.toFixed(2)} ${pnl.unit === 'points' ? '点' : '元'}`
+              ? ` · ${signalPnlLabels[pnl.basis]} ${pnl.value > 0 ? '+' : ''}${pnl.value.toFixed(2)} ${pnl.unit === 'points' ? '点' : pnl.unit === 'USDT' ? 'USDT' : '元'}`
               : '';
             const reasonText = [event.reason, event.exit_note]
               .filter(Boolean)

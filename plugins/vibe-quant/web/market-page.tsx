@@ -219,7 +219,7 @@ export function MarketPage({
   }
   const hints = useStrategyHints(
     pluginId,
-    selected.startsWith('BINANCE.') ? '' : readableSymbol,
+    readableSymbol,
     status?.engine,
     marketBars.bars[0]?.time,
     marketBars.bars.length
@@ -628,20 +628,18 @@ export function MarketPage({
               <MarketChartPanel
                 replayLeadingAction={tradeButton}
                 chartClassName="min-h-[440px] lg:min-h-[560px] xl:min-h-0"
-                toolbarActions={(replay) =>
-                  !crypto && (
-                    <StrategyHints
-                      key={`${status?.engine}:${selected}`}
-                      pluginId={pluginId}
-                      instrument={item}
-                      hints={hints}
-                      onJumpToEntry={marketBars.navigate}
-                      onEditParameters={setParameterMonitor}
-                      onRemove={removeMonitor}
-                      replay={replay}
-                    />
-                  )
-                }
+                toolbarActions={(replay) => (
+                  <StrategyHints
+                    key={`${status?.engine}:${selected}`}
+                    pluginId={pluginId}
+                    instrument={item}
+                    hints={hints}
+                    onJumpToEntry={marketBars.navigate}
+                    onEditParameters={setParameterMonitor}
+                    onRemove={removeMonitor}
+                    replay={replay}
+                  />
+                )}
                 strategyHints={hints.items}
                 paperFills={chartFills}
                 hiddenStrategyIds={strategyVisibility.hiddenStrategyIds}

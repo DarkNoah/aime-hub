@@ -272,5 +272,10 @@ export async function collectSnapshot(
       });
     }
   }
+  if (engine === 'binance') {
+    // MarketStore may share cached bar objects with the chart. Enrich only the frozen copy.
+    result.bars = result.bars.map((bar) => ({ ...bar }));
+    await store.perpetualMinutes.enrich(result.bars, config.end, signal);
+  }
   return result;
 }

@@ -78,6 +78,24 @@ result = backtest.run(strategy, data, params={'symbol': symbol, 'duration': 300,
 - 绩效默认读取 `TqSim.tqsdk_stat`，持续运行中通过天勤自身 `TqReport` 生成同口径指标。原生胜率按平仓手数、毛盈亏统计，持平计为盈利。使用保护性平仓盈亏覆盖后，策略报表计入覆盖值，`native_metrics` 保留原生统计，`metrics_source` 标明报表来源。
 - 历史记录、账户曲线与交易图表沿用现有展示。交互式逐根重新计算目前仅支持内置引擎，天勤任务会明确提示不支持，避免用不同撮合器生成结果。此模式仅构造 TqSim，不连接实盘交易账户。
 
+## Binance 现货与 USDT 永续
+
+在回测或行情页「策略 → 添加策略」选择 Binance 交易对和内置引擎。两个入口均使用平台的公开行情、收盘 K 线和本地模拟账户，资金与盈亏单位为 USDT。现货代码示例为 `BINANCE.BTCUSDT`，USDT 永续代码为 `BINANCE.BTCUSDT-PERP`。策略生命周期、信号、止盈止损和成交回调沿用现有接口。
+
+```python
+# 以下是 on_bar 中的独立调用示例。quantity 表示基础币的目标净持仓。
+ctx.orders.target_position("BINANCE.BTCUSDT", 0.003)                 # 持有 0.003 BTC 现货
+ctx.orders.target_position("BINANCE.BTCUSDT-PERP", -0.01, leverage=5)  # 逐仓 5 倍，目标空仓 0.01 BTC
+ctx.orders.target_position("BINANCE.BTCUSDT-PERP", 0)               # 平掉该合约的净持仓
+```
+
+- `ctx.position(symbol)`、订单目标和成交数量对 Binance 可以是小数。股票和国内期货继续使用整数股数或手数。增仓必须符合交易对的数量步长，市价委托按目录里的数量和名义金额限制校验。现货仅支持现金买卖，模拟手续费统一以 USDT 支付。
+- 永续采用单向净持仓和逐仓保证金。开仓传入的整数 `leverage` 覆盖本次运行的默认倍数，实际模拟杠杆范围为 1–125 倍，初始保证金率须高于配置的维持保证金率。相同方向加仓沿用原杠杆，反手时可为新方向指定杠杆。目标数量固定，改变杠杆只改变所需保证金和强平价。成交、已平仓交易和监控持仓会记录杠杆。
+- 运行配置 `crypto` 可传 `leverage`、`fee_rate` 和 `maintenance_rate`。默认杠杆为 1 倍，单边成交费率假设现货为 0.001、永续为 0.0005，维持保证金率假设为 0.005。它们是本次模拟参数。目录中的交易步长和限额在创建快照时冻结，历史 VIP 费率、分档维持保证金和清算费用没有单独建模。
+- 委托按后续符合条件的分钟开盘价、滑点和可参与成交量撮合。永续使用币安公开的分钟标记价格检查逐仓强平，使用实际资金费结算记录及对应标记价格向跨过结算边界的持仓收付资金费。每分钟先按原持仓结算资金费并检查开盘跳空，再撮合开盘委托；分钟内同时触及强平与保护价时优先强平。跳空清算的超额亏损在逐仓抵押金额处封顶。此模型的时间精度为分钟。
+- 历史成交 K 线来自 Vibe Quant 行情库，永续的历史标记价与资金费通过配置的 Binance 行情代理读取，一并写入回测快照。标记数据缺失、查询失败或持仓时缺失执行分钟会报告错误。已保存的 SDK 数据集可离线回放。实时监控用同一套规则更新模拟账户，检查点保存仓位、委托、逐仓杠杆及已结算的分钟。
+- 独立使用 Python SDK 时，在 `Instrument(..., kind="crypto", crypto_rules=metadata["cryptoRules"])` 中传入从交易对目录取得的市价过滤条件；`HubClient.snapshot` 和 `stream` 会为可交易永续加载结算数据。缺少交易规则的旧数据集仍可作为行情输入。
+
 ## 策略文件与版本控制
 
 公开仓库只维护 SDK、回测/模拟执行引擎、接口、空白模板和行情指标的计算与展示。具体交易策略的源码、参数、描述、研究报告、专属测试及运行产物仅存放于本地忽略目录或策略数据库，不提交到 GitHub。
@@ -130,16 +148,16 @@ class CustomStrategy(Strategy):
 | `history(symbol, duration, count, as_of=None)` | 仅返回已经收到并收盘的 K 线；拒绝读取运行时钟之后的数据。历史修订更新当前已知窗口，不重新触发过去的回调。 |
 | `quote(symbol)` / `instrument(symbol)`         | 最新已观察报价／本次运行使用的交易规则。                                                                  |
 | `resolve_contract(symbol)`                     | 股票返回自身；主连返回当时已观察到的真实合约；没有历史映射则报错。                                        |
-| `ctx.orders.target_position(symbol, quantity)` | 以实际合约下达目标净持仓。股票数量为股，期货为手。                                                        |
+| `ctx.orders.target_position(symbol, quantity)` | 以实际合约下达目标净持仓。股票数量为股，国内期货为手，Binance 数量为基础币。                                                        |
 | `ctx.emit(kind, **payload)`                    | 在非预热的活动事件回调中发出带稳定 ID 的业务信号；不能在 `on_start` 或 `on_stop` 中调用。                 |
 | `ctx.log(message, **fields)`                   | 写入结果 `logs`；可在初始化和结束阶段记录诊断信息。                                                      |
 | `ctx.account`                                 | 本次模拟账户字典；monitor 不连接券商账户。                                                               |
-| `ctx.position(symbol) -> int`                 | 有符号净持仓整数：正数为多仓、负数为空仓、0 为无持仓；股票单位为股，期货为手，点数模式为 -1/0/1。          |
+| `ctx.position(symbol) -> int \| float`                 | 有符号净持仓（Binance 可为小数）：正数为多仓、负数为空仓、0 为无持仓；股票单位为股，期货为手，点数模式为 -1/0/1。          |
 | `ctx.params` / `ctx.state` / `ctx.now`         | 参数、可恢复状态、当前事件可用时间。时间统一为 UTC epoch 秒。                                             |
 
 ### 持仓数量与入场价格
 
-内置和天勤回测的 `ctx.position(symbol)` 都返回整数，不返回 Position 对象、字典或 `None`。不要访问 `quantity`、`qty`、`net_quantity` 等属性，也不要逐个尝试这些字段，否则即使没有持仓、返回 `0` 时也会误报“没有净持仓字段”。直接读取并比较即可：
+国内标的在内置和天勤回测中的 `ctx.position(symbol)` 都返回整数，不返回 Position 对象、字典或 `None`。不要访问 `quantity`、`qty`、`net_quantity` 等属性，也不要逐个尝试这些字段，否则即使没有持仓、返回 `0` 时也会误报“没有净持仓字段”。直接读取并比较即可：
 
 ```python
 quantity = ctx.position(symbol)
@@ -358,6 +376,8 @@ with client.stream(["KQ.m@CFFEX.IM"], calendar=calendar, rules=rules) as source:
 pnpm --filter @plugins/vibe-quant test
 # 已准备本地隔离 ClickHouse 18124 时：
 QUANT_INTEGRATION=1 pnpm --filter @plugins/vibe-quant test
+# 在仓库根目录，通过本地行情代理验证公开现货、永续和资金费
+VIBE_QUANT_TEST_BINANCE_PROXY=http://127.0.0.1:10808 python3 -m unittest discover -s plugins/vibe-quant/tests -p test_binance_public_execution.py
 ```
 
 覆盖统一策略回放、主连换月、股票 T+1、资金与保证金、手续费、部分成交、未来数据、历史修订、取消、恢复、信号投递、交易日历、HTTP 鉴权头及重定向、历史分页、会话隔离、游标缺口和 ClickHouse 共享订阅配额。测试不代表已连接用户的真实行情账号或交易账户。

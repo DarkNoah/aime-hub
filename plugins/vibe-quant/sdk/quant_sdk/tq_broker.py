@@ -2,7 +2,7 @@
 to strategy signals and applies any explicitly overridden realized exit P&L.
 """
 from hashlib import sha256
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime
 from math import ceil, floor, isfinite
 
@@ -72,7 +72,7 @@ class TqBroker:
         if order.status == status and order.reason == reason:
             return
         order.status, order.reason = status, reason
-        self.runner._notify('order', asdict(order))
+        self.runner._notify('order', order.report())
 
     def target_position(self, symbol, target, *, now, signal_id, reason=''):
         self.validate_target(symbol, target)
@@ -89,7 +89,7 @@ class TqBroker:
         elif any(o.status == 'pending' and o.risk_entry_signal_id for o in self.orders):
             self._status(order, 'rejected', 'RISK_EXIT_PENDING')
         else:
-            self.runner._notify('order', asdict(order))
+            self.runner._notify('order', order.report())
         return order_id
 
     def cancel(self, order_id, reason='user_cancelled'):
@@ -248,7 +248,7 @@ class TqBroker:
                 risk_remaining_quantity=abs(quantity) if 'pnl_override' in terms else 0,
                 risk_allocated_pnl=previous.risk_allocated_pnl if previous else 0.0, **terms)
             self.orders.append(parent)
-            self.runner._notify('order', asdict(parent))
+            self.runner._notify('order', parent.report())
 
     def _fill(self, parent, trade):
         time = trade.trade_date_time / 1e9

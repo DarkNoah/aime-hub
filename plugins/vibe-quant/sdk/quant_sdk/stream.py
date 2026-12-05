@@ -23,6 +23,7 @@ class HubStream:
         self._activation = {}
         self._quote_versions = {}
         self._bar_versions = OrderedDict()
+        self._perpetual_marks = OrderedDict()
         self._minutes = {}
         self._last_at = 0
         self.closed = False
@@ -93,7 +94,7 @@ class HubStream:
                     self._quote_versions[symbol] = value
             # The collector may return newest-first pages; normalize ordering first.
             rows = sorted(batch['bars'], key=lambda b: (b['time'] + min(b['duration'], 86400),
-                          b['symbol'].startswith('KQ.m@'), self.reference_minutes and b['duration'] != 60, b['symbol']))
+                          b['symbol'].startswith('KQ.m@'), (self.reference_minutes or b['symbol'].startswith('BINANCE.')) and b['duration'] != 60, b['symbol']))
             for row in rows:
                 symbol = row['symbol']
                 if symbol not in self._instruments:
@@ -109,7 +110,19 @@ class HubStream:
                     continue
                 if row['duration'] == 86400 and row['time'] < self.cutoff - 32 * 86400:
                     continue
-                bar = convert_bar(row, self._instruments[symbol], self.calendar)
+                item = self._instruments[symbol]
+                if item.perpetual and execution:
+                    if row['time'] + 60 > received or row['time'] + 60 <= self.cutoff:
+                        continue
+                    key = (symbol, row['time'])
+                    if key not in self._perpetual_marks:
+                        enriched = next(self.client.execution_rows([row], item, 60))
+                        self._perpetual_marks[key] = (enriched['mark_ohlc'], enriched.get('funding', ()))
+                        if len(self._perpetual_marks) > 2048:
+                            self._perpetual_marks.popitem(last=False)
+                    marks, funding = self._perpetual_marks[key]
+                    row = {**row, 'mark_ohlc': marks, 'funding': funding}
+                bar = convert_bar(row, item, self.calendar)
                 if bar.end_time < self._activation.get(symbol, cutoff):
                     continue  # Initial history of a newly mapped contract is not a new live bar.
                 # A later source update containing this bar after its close confirms it.

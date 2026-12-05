@@ -24,6 +24,7 @@ import {
 } from '../../signal-types.js';
 import {
   normalizeOptionParameters,
+  cryptoTradingRules,
   POINT_BACKTEST_RULES,
 } from '../../strategy-types.js';
 
@@ -37,7 +38,8 @@ const overridesSchema = z.record(z.string(), z.json()).optional();
 export const monitorSchema = z.object({
   simulation_engine: z.enum(['builtin', 'tqsdk']).optional(),
   display_symbol: shape.symbol.optional(),
-  display_engine: z.enum(['tqsdk', 'tushare', 'tdx']).optional(),
+  crypto: shape.crypto,
+  display_engine: z.enum(['tqsdk', 'tushare', 'tdx', 'binance']).optional(),
   tq_options: shape.tq_options,
   slippage_ticks: shape.slippage_ticks.optional(),
   participation_rate: shape.participation_rate.optional(),
@@ -271,6 +273,7 @@ export function signalRoutes(
     const native = parsed.data.simulation_engine === 'tqsdk';
     if (parsed.data.option_execution) {
       if (
+        engine === 'binance' ||
         native ||
         (parsed.data.execution_model &&
           parsed.data.execution_model !== 'actual_contract')
@@ -308,7 +311,10 @@ export function signalRoutes(
       (!item ||
         item.expired ||
         item.kind === 'option' ||
-        item.kind === 'crypto' ||
+        (item.kind === 'crypto' &&
+          (!item.cryptoRules ||
+            executionModel !== 'actual_contract' ||
+            !marketEngines(config).includes('binance'))) ||
         (isIndexSymbol(item.symbol) &&
           executionModel !== 'points' &&
           !parsed.data.option_execution) ||
@@ -379,11 +385,13 @@ export function signalRoutes(
           : {}),
         initial_cash: points ? 1 : (parsed.data.initial_cash ?? 1_000_000),
         rules:
-          points || native
-            ? structuredClone(POINT_BACKTEST_RULES)
-            : stock
-              ? { ...rules, multiplier: 1, margin_rate: 1 }
-              : rules,
+          item?.kind === 'crypto'
+            ? cryptoTradingRules(item.symbol, parsed.data.crypto)
+            : points || native
+              ? structuredClone(POINT_BACKTEST_RULES)
+              : stock
+                ? { ...rules, multiplier: 1, margin_rate: 1 }
+                : rules,
       });
     const monitor = await monitors.create(
       owner,

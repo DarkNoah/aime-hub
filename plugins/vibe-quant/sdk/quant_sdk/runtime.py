@@ -1,4 +1,5 @@
 """Shared causal event loop. Strategies store recoverable state in ctx.state."""
+from datetime import datetime, timezone
 from dataclasses import asdict
 from collections import OrderedDict
 from hashlib import sha256
@@ -14,6 +15,7 @@ from .data import DataView
 from .execution import Lot, Order, PaperBroker
 from .metrics import summarize
 from .options import OptionRouter
+from .models import instrument_payload
 from .models import InstrumentUpdate, Bar, Event, Fees, Instrument, Quote, Roll, RunConfig
 from .risk import RiskLevels, accept, publish
 from .state_codec import encode_state, decode_state
@@ -42,20 +44,25 @@ class Execution:
     def __init__(self, context):
         self._ctx = context
 
-    def target_position(self, symbol: str, quantity: int, *, reason: str = '') -> str:
+    def target_position(self, symbol: str, quantity: int | float, *, reason: str = '', leverage: int | None = None) -> str:
         ctx = self._ctx
         if ctx.warming_up or not ctx.event_id:
             raise ValueError('Orders are only allowed inside active event callbacks')
+        extra = {}
+        if leverage is not None:
+            if not ctx.data.instrument(symbol).perpetual:
+                raise ValueError('leverage is only supported for Binance USDT perpetuals')
+            extra['leverage'] = leverage
         router = ctx._runner.option_router
         if router and router.handles(symbol):
             return router.target(symbol, quantity, reason)
-        ctx._runner.broker.validate_target(symbol, quantity)
+        ctx._runner.broker.validate_target(symbol, quantity, **extra)
         if ctx._runner.broker.points:
             quantity = (quantity > 0) - (quantity < 0)
-        signal_id = ctx.emit('target_position', symbol=symbol, target=quantity, reason=reason)
+        signal_id = ctx.emit('target_position', symbol=symbol, target=quantity, reason=reason, **extra)
         if ctx.mode == 'monitor':
             return signal_id
-        return ctx._runner.broker.target_position(symbol, quantity, now=ctx.now, signal_id=signal_id, reason=reason)
+        return ctx._runner.broker.target_position(symbol, quantity, now=ctx.now, signal_id=signal_id, reason=reason, **extra)
 
     def cancel(self, order_id: str) -> None:
         self._ctx._runner.broker.cancel(order_id)
@@ -79,7 +86,7 @@ class Context:
     @property
     def account(self): return self._runner.broker.account()
 
-    def position(self, symbol: str) -> int:
+    def position(self, symbol: str) -> int | float:
         router = self._runner.option_router
         if router and router.handles(symbol):
             return router.position(symbol)
@@ -127,6 +134,9 @@ class Runner:
         if self.config.pnl_mode == 'points' and mode != 'backtest':
             raise ValueError('Point accounting is only supported in historical backtests')
         self.data = DataView(instruments, self.config.history_limit)
+        if any(i.kind == 'crypto' and i.tradable for i in self.data._instruments.values()) and (
+                self.config.pnl_mode == 'points' or self.config.option_execution or self.config.execution_duration != 60):
+            raise ValueError('Binance strategies use base-asset quantities and one-minute simulated execution')
         self.run_id = run_id or uuid4().hex
         self.directory = Path(output_dir) / self.run_id
         self.directory.mkdir(parents=True, exist_ok=False)
@@ -160,7 +170,7 @@ class Runner:
                          'checkpoint_version': CHECKPOINT_VERSION,
                          'runtime_hash': self.runtime_hash,
                          'config': asdict(self.config), 'params': json.loads(json.dumps(self.context.params)),
-                         'instruments': [asdict(i) for i in self.data._instruments.values()],
+                         'instruments': [instrument_payload(i) for i in self.data._instruments.values()],
                          'fill_model': 'next_bar_open_with_slippage_and_bar_volume_cap',
                          'risk_model': {
                              'activation': 'latest_calculation_available_at_or_before_execution_bar_open',
@@ -172,6 +182,9 @@ class Runner:
                          },
                          'settlement_model': 'previous_trading_day_last_observed_close',
                          'end_policy': 'mark_open_positions; cancel_pending_orders'}
+        if any(i.kind == 'crypto' and i.tradable for i in self.data._instruments.values()):
+            self.manifest.update(settlement_model='USDT cash spot and isolated linear perpetuals',
+                                 crypto_risk_model='fixed maintenance rate; mark OHLC; funding at minute open; isolated loss capped')
         factors = snapshot_factors(self.directory)
         if factors:
             self.manifest['factor_versions'] = factors
@@ -249,7 +262,10 @@ class Runner:
         self.journal.write(json.dumps(raw, ensure_ascii=False, allow_nan=False) + '\n')
         self.journal.flush()
         correction, previous = self.data._apply(event)
-        if isinstance(event.payload, Bar) and event.payload.trading_day < self.broker.trading_day:
+        account_day = event.payload.trading_day
+        if isinstance(event.payload, Bar) and self.data.instrument(event.payload.symbol).crypto_rules:
+            account_day = datetime.fromtimestamp(event.payload.end_time - 1, timezone.utc).date().isoformat()
+        if isinstance(event.payload, Bar) and account_day < self.broker.trading_day:
             correction = True
         ctx = self.context
         ctx.event_id, ctx.trading_day = event.id, event.payload.trading_day
@@ -268,7 +284,7 @@ class Runner:
             self.ready = True
             self.strategy.on_ready(ctx)
         if isinstance(value, Bar) and value.is_final:
-            self.broker.begin_day(ctx.trading_day)
+            self.broker.begin_day(account_day)
         if isinstance(value, Bar) and value.is_final:
             if self.mode != 'monitor':
                 self.broker.on_bar(value)
@@ -289,7 +305,7 @@ class Runner:
             account = self.broker.account()
             if self.option_router and self.option_router.by_underlying and self.curve and self.curve[-1]['time'] == ctx.now:
                 self.curve.pop()
-            self.curve.append({'time': ctx.now, 'trading_day': ctx.trading_day, **account,
+            self.curve.append({'time': ctx.now, 'trading_day': account_day, **account,
                                'benchmark_equity': (self.benchmark_price - self.benchmark_start if self.broker.points else
                                                     self.config.initial_cash * self.benchmark_price / self.benchmark_start)
                                if self.benchmark_start and self.benchmark_price is not None else None})
@@ -305,7 +321,7 @@ class Runner:
     def checkpoint(self) -> Path:
         path = self.directory / 'checkpoint.json'
         self._checkpoint_at = self.data.now
-        self.manifest['instruments'] = [asdict(i) for i in self.data._instruments.values()]
+        self.manifest['instruments'] = [instrument_payload(i) for i in self.data._instruments.values()]
         _write(path, {'schema_version': 1, 'manifest': self.manifest,
                       'option_underlyings': sorted(self.option_router.known) if self.option_router else [],
                       'option_binding': self.option_router.state if self.option_router else None,
@@ -320,7 +336,8 @@ class Runner:
                       'quotes': [asdict(q) for q in self.data._quotes.values()],
                       'contracts': self.data._contracts, 'roll_times': self.data._roll_times,
                       'subscriptions': list(self.data._subscriptions),
-                      'broker': {'cash': self.broker.cash, 'lots': [asdict(l) for l in self.broker.lots],
+                      'broker': {'cash': self.broker.cash, **({'perpetual_minutes': self.broker.perpetual_minutes,
+                                  'funding_total': self.broker.funding_total} if getattr(self.broker, 'perpetual_minutes', None) else {}), 'lots': [asdict(l) for l in self.broker.lots],
                                  'orders': [asdict(o) for o in self.broker.orders], 'fills': self.broker.fills,
                                  'trades': self.broker.trades, 'marks': self.broker.marks,
                                  'fill_sequence': self.broker.fill_sequence, 'trade_sequence': self.broker.trade_sequence,
@@ -349,7 +366,7 @@ class Runner:
                        'pnl_unit': 'points' if self.broker.points else 'currency',
                        **self.performance(),
                        'equity_curve': self.curve, 'trades': self.broker.trades,
-                       'orders': [asdict(o) for o in self.broker.orders], 'fills': self.broker.fills,
+                       'orders': [o.report() if isinstance(o, Order) else asdict(o) for o in self.broker.orders], 'fills': self.broker.fills,
                        'signals': self.signals, 'risk_levels': self.risk_levels,
                        'logs': self.logs, 'account': self.broker.account(),
                        'artifacts': str(self.directory.resolve())}
@@ -424,6 +441,8 @@ class Runner:
         runner.benchmark_start, runner.benchmark_price = value['benchmark_start'], value['benchmark_price']
         broker = value['broker']
         runner.broker.cash, runner.broker.marks = broker['cash'], broker['marks']
+        runner.broker.perpetual_minutes = broker.get('perpetual_minutes', {})
+        runner.broker.funding_total = broker.get('funding_total', 0.0)
         runner.broker.lots = [Lot(**lot) for lot in broker['lots']]
         runner.broker.orders = [Order(**order) for order in broker['orders']]
         runner.broker.fills, runner.broker.trades = broker['fills'], broker['trades']
