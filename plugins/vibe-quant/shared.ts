@@ -65,6 +65,8 @@ export interface OrderBook {
   underlying: string;
 }
 export interface Bar {
+  /** Exchange publication time, in milliseconds, when supplied by the live feed. */
+  sourceEventAtMs?: number;
   symbol: string;
   duration: number;
   time: number;

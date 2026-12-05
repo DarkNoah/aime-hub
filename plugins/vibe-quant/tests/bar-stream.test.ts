@@ -63,8 +63,10 @@ test('stream includes preconnect backlog, updates racing the history read and la
       candle(60, 3),
       candle(120, 4),
     ]);
-    s.feed.publish([{ ...candle(120, 9), symbol: 'OTHER' }, candle(120, 5)]);
-    assert.deepEqual((await s.event('bars')).bars, [candle(120, 5)]);
+    const row = candle(120, 5);
+    s.feed.publish([{ ...row, symbol: 'OTHER' }, row], 123456);
+    assert.deepEqual((await s.event('bars')).bars, [{ ...row, sourceEventAtMs: 123456 }]);
+    assert.equal(row.sourceEventAtMs, undefined);
     assert.equal(reads, 1);
     s.feed.close();
     assert.equal((await s.reader.read()).done, true);

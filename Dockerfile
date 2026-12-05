@@ -109,6 +109,11 @@ RUN --mount=type=cache,id=hub-pip-bookworm-${TARGETARCH},target=/root/.cache/pip
     if node -e "process.exit(require('./plugins/vibe-quant/plugin.manifest.json').enabled === false ? 1 : 0)"; then \
       /opt/python/bin/pip wheel --use-pep517 --wheel-dir /opt/plugin-wheels/vibe-quant -r plugins/vibe-quant/worker/requirements.txt; \
     fi
+COPY plugins/vibe-quant/worker/requirements-binance.txt ./plugins/vibe-quant/worker/requirements-binance.txt
+RUN --mount=type=cache,id=hub-pip-bookworm-${TARGETARCH},target=/root/.cache/pip,sharing=locked \
+    if node -e "process.exit(require('./plugins/vibe-quant/plugin.manifest.json').enabled === false ? 1 : 0)"; then \
+      /opt/python/bin/pip wheel --wheel-dir /opt/plugin-wheels/vibe-quant -r plugins/vibe-quant/worker/requirements-binance.txt; \
+    fi
 COPY --from=build /app /app
 COPY --chmod=755 docker/chat-chromium-xvfb.sh /usr/local/bin/chat-chromium-xvfb
 ENV PATH="/opt/python/bin:${PATH}" \

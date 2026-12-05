@@ -44,6 +44,7 @@ type Event =
       type: 'data';
       quotes: Quote[];
       bars: Bar[];
+      sourceEventAtMs?: number;
       orderBooks?: OrderBook[];
       ticks?: Tick[];
       tradeMinutes?: TradeMinute[];
@@ -237,7 +238,8 @@ export class SyncWorker {
               indicatorRows(event);
         this.pending.push(event);
         this.pendingRows += count;
-        if (event.type === 'data') this.barFeed.publish(event.bars);
+        if (event.type === 'data')
+          this.barFeed.publish(event.bars, event.sourceEventAtMs);
         // Backpressure bounds memory while retaining the queued batch for retries.
         if (this.pendingRows >= 50_000) child.stdout.pause();
       } catch {

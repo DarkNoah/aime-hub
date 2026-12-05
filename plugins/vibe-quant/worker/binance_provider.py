@@ -15,13 +15,12 @@ from urllib.request import urlopen
 
 from common import bar, emit, instrument, quote
 from order_book import snapshot
+from binance_stream import INTERVALS, PERP, LiveKlines
 from binance_indicators import OptionChains, PAIRS, TradeMinutes, historical_windows
 
 BASE = 'https://data-api.binance.vision/api/v3/'
 FUTURES_BASE = 'https://fapi.binance.com/fapi/v1/'
-PERP = '-PERP'
 OPTIONS_BASE = 'https://eapi.binance.com/eapi/v1/'
-PERIODS = {60: '1m', 3600: '1h', 86400: '1d'}
 PAIR = re.compile(r'[A-Z0-9]+USDT')
 REQUEST_TIMEOUT = 12
 
@@ -157,7 +156,8 @@ class Indicators:
 
 
 class Collector:
-    def __init__(self, history, fetch=request):
+    def __init__(self, history, fetch=request, live=None):
+        self.live = live
         self.history = history
         self.fetch = fetch
         self.cursors = {}
@@ -177,10 +177,11 @@ class Collector:
         cursors = self.cursors[symbol]
         # Re-read the last observed candle because it may have been unfinished.
         start = max(oldest, int(cursors.get(str(duration), 0)))
-        while start <= current:
-            count = min(1000, (current - start) // duration + 1)
+        end = current - duration if self.live and self.live.fresh(symbol, duration, current) else current
+        while start <= end:
+            count = min(1000, (end - start) // duration + 1)
             params = {'base': FUTURES_BASE} if perpetual else {'timeZone': '8'}
-            rows = self.fetch('klines', symbol=symbol[8:].removesuffix(PERP), interval=PERIODS[duration],
+            rows = self.fetch('klines', symbol=symbol[8:].removesuffix(PERP), interval=INTERVALS[duration],
                               startTime=start * 1000, limit=count, **params)
             if not rows:
                 break
@@ -189,11 +190,15 @@ class Collector:
                 when = row[0] // 1000
                 values = dict(zip(('open', 'high', 'low', 'close', 'volume'), row[1:6]))
                 record = bar(symbol, duration, when, {**values, 'amount': row[7]})
-                if record is None or when < start or when > current:
+                if record is None or when < start or when > end:
                     raise ValueError('Invalid Binance candle')
                 bars.append(record)
-            emit('data', bars=bars, quotes=[])
-            cursors[str(duration)] = bars[-1]['time']
+            if self.live:
+                self.live.rest(symbol, duration, bars, [int(r[8]) for r in rows], current)
+            else:
+                emit('data', bars=bars, quotes=[])
+            last = bars[-1]['time']
+            cursors[str(duration)] = last + duration if last < current else last
             start = bars[-1]['time'] + duration
             if len(rows) < count:
                 break
@@ -309,8 +314,8 @@ def collect_indicators(config, fetch, plans, market):
             option_errors = {s: message for s, message in option_errors.items() if s in collector.trades}
 
 
-def collect_market(config, fetch, inbox):
-    collector = Collector(config['historyBars'], fetch)
+def collect_market(config, fetch, inbox, live):
+    collector = Collector(config['historyBars'], fetch, live)
     collector.configure(config)
     next_poll = {}
     analytics_error = ''
@@ -340,9 +345,12 @@ def collect_market(config, fetch, inbox):
                     failed += 1
                 next_poll[symbol] = deadline
                 emit('status', state='syncing', message='Binance 行情采集中', active=active)
+        lagging = live.lagging()
+        status = (f'{lagging} 个 Binance 标的等待 K 线推送，REST 采集中' if lagging else
+                  'Binance WebSocket 行情采集中' if active else '等待 Binance 行情订阅')
         emit('status', state='error' if failed or analytics_error else ('syncing' if active else 'idle'),
              message=analytics_error or ('部分 Binance 行情获取失败，正在重试' if failed else
-                     ('Binance 行情采集中' if active else '等待 Binance 行情订阅')), active=active)
+                     status), active=active)
         due = min(next_poll.values(), default=time.monotonic() + config['pollSeconds'])
         for message in wait_messages(inbox, due):
             if message is None:
@@ -358,9 +366,12 @@ def run(config):
     market, indicators = Queue(), Queue()
     fetch = partial(request, proxy_url=config.get('binanceProxyUrl'), rate_limits=RateLimits())
 
+    live = LiveKlines(config.get('binanceProxyUrl'), emit)
+
     def read_plans():
         for line in sys.stdin:
             plan = json.loads(line)
+            live.configure(active_symbols(plan))
             market.put(plan)
             indicators.put(plan)
 
@@ -370,6 +381,10 @@ def run(config):
         finally:
             market.put(None)
 
+    live.configure(active_symbols(config))
     threading.Thread(target=read_plans, daemon=True).start()
     threading.Thread(target=analytics, daemon=True).start()
-    collect_market(config, fetch, market)
+    try:
+        collect_market(config, fetch, market, live)
+    finally:
+        live.configure([])

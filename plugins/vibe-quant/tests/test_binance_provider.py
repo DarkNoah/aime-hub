@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'worker'))
+from binance_stream import LiveKlines, channels
 from binance_provider import BASE, FUTURES_BASE, Collector, RateLimits, catalog, request, run
 
 
@@ -28,7 +29,7 @@ class BinanceTest(unittest.TestCase):
             params = parse_qs(path.query)
             self.assertTrue(waiting.wait(1))
             close = len(minute_closes) + 1
-            return [[int(params['startTime'][0]), 1, close, 1, close, 1, 0, 1]]
+            return [[int(params['startTime'][0]), 1, close, 1, close, 1, 0, 1, close]]
 
         def emit(kind, **data):
             for row in data.get('bars', []):
@@ -41,12 +42,74 @@ class BinanceTest(unittest.TestCase):
             fetch('aggTrades', symbol='BTCUSDT')
 
         with patch('sys.stdin', io.StringIO()), patch('binance_provider.emit', emit), \
-                patch('binance_provider.proxy_request', transport), \
+                patch('binance_stream.MarketSocket.start'), patch('binance_provider.proxy_request', transport), \
                 patch('binance_provider.collect_indicators', history):
             with self.assertRaisesRegex(RuntimeError, 'indicator worker exited'):
                 run(dict(symbols=['BINANCE.BTCUSDT'], historyBars=1, pollSeconds=.02,
                          binanceProxyUrl='http://proxy.example'))
         self.assertEqual(minute_closes[:2], [1, 2])
+
+    def test_live_streams_reconfigure_and_do_not_roll_back_on_rest_or_reconnect(self):
+        from unittest.mock import Mock
+        emit = Mock()
+        btc, perp = 'BINANCE.BTCUSDT', 'BINANCE.BTCUSDT-PERP'
+        feed = LiveKlines(None, emit)
+        def tick(start, n, price, event, final=False):
+            return dict(e='kline', s='BTCUSDT', E=event, k=dict(s='BTCUSDT', t=start*1000,
+                        T=(start+60)*1000-1, i='1m', o='1', h=price, l='1', c=price,
+                        v=str(n), q=str(n), n=n, x=final))
+        with patch('binance_stream.MarketSocket.start'):
+            feed.configure([btc, perp])
+            self.assertEqual(len(feed.sockets), 2)
+            self.assertIn('btcusdt@kline_1d@+08:00', channels([btc]))
+            self.assertIn('btcusdt@kline_1d', channels([perp]))
+            feed.receive(tick(120, 10, '2', 125000), False)
+            current = emit.call_args.kwargs['bars'][0]
+            self.assertEqual(emit.call_args.kwargs['sourceEventAtMs'], 125000)
+            self.assertTrue(feed.fresh(btc, 60, 120))
+            feed.rest(btc, 60, [dict(current, close=1)], [9], 120)
+            feed.receive(tick(120, 9, '1', 124000), False)
+            self.assertEqual(emit.call_count, 1)
+            feed.receive(tick(120, 12, '3', 180000, True), False)
+            feed.receive(tick(180, 1, '4', 182000), False)
+            feed.rest(btc, 60, [current], [10], 120)
+            feed.rest(btc, 60, [current], [10], 180)
+            self.assertEqual(emit.call_count, 3)
+            feed.rest(btc, 60, [dict(current, time=60)], [20], 180)
+            self.assertEqual(emit.call_args.kwargs['bars'][0]['time'], 60)
+            feed.configure([perp])
+            feed.receive(tick(180, 2, '4', 183000), False)
+            self.assertEqual(emit.call_count, 4)
+            feed.configure([])
+            self.assertFalse(feed.sockets)
+
+    def test_streamed_current_bar_and_rest_gap_use_independent_cursors(self):
+        from unittest.mock import Mock
+        symbol = 'BINANCE.BTCUSDT'
+        emit = Mock()
+        def fetch(path, **query):
+            return [[query['startTime'] + i * 60000, 1, 2, 1, 2, 3, 0, 4, 2]
+                    for i in range(query['limit'])]
+        fetch = Mock(side_effect=fetch)
+        live = LiveKlines(None, emit)
+        plan = {'symbols':[symbol], 'barTimes':{symbol:{'60':60}}}
+        collector = Collector(10, fetch, live)
+        collector.configure(plan)
+        with patch('binance_stream.MarketSocket.start'), patch('binance_stream.time.monotonic') as clock:
+            clock.return_value = 10
+            live.configure([symbol])
+            live.receive(dict(e='kline', s='BTCUSDT', E=245000, k=dict(
+                s='BTCUSDT', i='1m', t=240000, T=299999, n=1, x=False,
+                o='1', h='2', l='1', c='1', v='1', q='1')), False)
+            collector.candles(symbol, 60, 245)
+            self.assertEqual([b['time'] for b in emit.call_args.kwargs['bars']], [60, 120, 180])
+            collector.candles(symbol, 60, 246)
+            self.assertEqual(fetch.call_count, 1)
+            clock.return_value = 25
+            collector.candles(symbol, 60, 260)
+            self.assertEqual(fetch.call_args.kwargs['startTime'], 240000)
+            self.assertEqual(emit.call_args.kwargs['bars'][0]['close'], 2)
+            live.configure([])
 
     def test_rate_limit_covers_live_and_history_until_retry_after(self):
         limits = RateLimits()

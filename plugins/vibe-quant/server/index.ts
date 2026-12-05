@@ -330,8 +330,7 @@ export default function createServer(context: PluginContext): PluginServer {
           store,
           state,
           engine === 'binance'
-            ? async () =>
-                context.runtime.platform === 'win32' ? 'python' : 'python3'
+            ? (signal) => ensurePython(context.runtime, signal, 'binance')
             : undefined,
           (batch) => {
             const routed = (row: { symbol: string }) =>

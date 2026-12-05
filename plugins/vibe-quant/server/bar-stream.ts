@@ -24,14 +24,16 @@ export class BarFeed {
     };
   }
 
-  publish(bars: Bar[]) {
+  publish(bars: Bar[], sourceEventAtMs?: number) {
     if (!this.listeners.size || !bars.length) return;
     const groups = new Map<string, Bar[]>();
     for (const bar of bars) {
       if (!this.listeners.has(bar.symbol)) continue;
+      const row =
+        sourceEventAtMs === undefined ? bar : { ...bar, sourceEventAtMs };
       const group = groups.get(bar.symbol);
-      if (group) group.push(bar);
-      else groups.set(bar.symbol, [bar]);
+      if (group) group.push(row);
+      else groups.set(bar.symbol, [row]);
     }
     for (const [symbol, rows] of groups)
       for (const sink of this.listeners.get(symbol) ?? []) {

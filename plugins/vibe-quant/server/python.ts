@@ -19,9 +19,13 @@ const exists = (path: string) =>
 export async function ensurePython(
   runtime: PluginRuntimeContext,
   signal: AbortSignal,
+  profile: 'quant' | 'binance' = 'quant',
 ): Promise<string> {
   const directory = await runtime.ensureWorkspace();
-  const lock = join(directory, '.python-setup.lock');
+  const lock = join(
+    directory,
+    profile === 'binance' ? '.binance-setup.lock' : '.python-setup.lock',
+  );
   while (true) {
     signal.throwIfAborted();
     try {
@@ -36,7 +40,7 @@ export async function ensurePython(
     }
   }
   try {
-    return await prepare(runtime, directory, signal);
+    return await prepare(runtime, directory, signal, profile);
   } finally {
     await rm(lock, { recursive: true, force: true });
   }
@@ -46,15 +50,20 @@ async function prepare(
   runtime: PluginRuntimeContext,
   directory: string,
   signal: AbortSignal,
+  profile: 'quant' | 'binance',
 ) {
-  const environment = join(directory, '.venv');
+  const binance = profile === 'binance';
+  const environment = join(directory, binance ? '.binance-venv' : '.venv');
+  const check = binance
+    ? 'from websockets.sync.client import connect; import python_socks'
+    : probe;
   const python = join(
     environment,
     runtime.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python',
   );
   const requirements = join(
     runtime.paths.pluginRoot,
-    'worker/requirements.txt',
+    binance ? 'worker/requirements-binance.txt' : 'worker/requirements.txt',
   );
   const fingerprint = createHash('sha256')
     .update(await readFile(requirements))
@@ -75,7 +84,7 @@ async function prepare(
   try {
     if ((await readFile(marker, 'utf8').catch(() => '')) === fingerprint) {
       try {
-        await run(python, ['-c', probe], 90_000);
+        await run(python, ['-c', check], 90_000);
         return python;
       } catch {
         signal.throwIfAborted();
@@ -99,7 +108,7 @@ async function prepare(
       '-r',
       requirements,
     ]);
-    await run(python, ['-c', probe], 90_000);
+    await run(python, ['-c', check], 90_000);
     signal.throwIfAborted();
     await writeFile(marker, fingerprint, { mode: 0o600 });
     return python;
