@@ -21,9 +21,14 @@ import {
   paperLedger,
   paperPnl,
   type PaperFill,
+  type PaperMark,
 } from '../paper-trading.js';
 import type { Bar, Quote, OrderBook, Instrument } from '../shared.js';
-import { paperTradeMarkers } from '../web/trade-markers.js';
+import {
+  paperTradeMarkers,
+  selectPaperChartFills,
+} from '../web/trade-markers.js';
+import { withOptionUnderlyings } from '../server/paper-trading/instruments.js';
 import { paperMark } from '../server/paper-trading/marks.js';
 import {
   PaperAccountSelection1796515200000,
@@ -44,6 +49,34 @@ const future = 'CFFEX.IM2612',
   option = 'CFFEX.MO2612-P-7000',
   stock = 'SSE.600000';
 const now = Date.parse('2026-12-03T10:00:00+08:00') / 1000;
+test('perpetual market opening minimum uses the fresh mark price and rounds up to a whole lot', async () => {
+  const symbol = 'BINANCE.BTCUSDT-PERP';
+  let price = '0.1',
+    time = Date.now();
+  const api = new BinanceDemo(async (url) => {
+    assert.equal(url.origin, 'https://demo-fapi.binance.com');
+    assert.equal(url.pathname, '/fapi/v1/premiumIndex');
+    assert.equal(url.searchParams.get('symbol'), 'BTCUSDT');
+    return {
+      status: 200,
+      text: JSON.stringify({ symbol: 'BTCUSDT', markPrice: price, time }),
+    };
+  });
+  const minimum = (minNotional: number, step: number, min = step) =>
+    api.perpetualOpening(symbol, { step, min, max: 1000, minNotional });
+  assert.equal((await minimum(0.07, 0.1)).minQuantity, 0.7);
+  price = '0.09999999';
+  assert.equal((await minimum(0.07, 0.1)).minQuantity, 0.8);
+  assert.equal((await minimum(0, 0.05, 0.12)).minQuantity, 0.12);
+  assert.equal((await minimum(0.016, 0.05, 0.12)).minQuantity, 0.17);
+  price = '40000';
+  assert.equal((await minimum(100, 0.001)).minQuantity, 0.003);
+  time -= 60000;
+  await assert.rejects(minimum(100, 0.001), /DEMO_MARK_PRICE_UNAVAILABLE/);
+  time = Date.now();
+  price = '0';
+  await assert.rejects(minimum(100, 0.001), /DEMO_MARK_PRICE_UNAVAILABLE/);
+});
 test('a terminal partially filled Demo order reconciles across overlapping trade pages', async () => {
   const time = Date.now();
   const orderId = '9007199254741001';
@@ -265,7 +298,9 @@ test('paper markers use execution quotes, preserve each fill and omit missing ca
     { ...first, id: 'different', symbol: 'CFFEX.MO2612-P-7100' },
     ...[599, 720, 840].map((quoteTime) => ({ ...first, quoteTime })),
   ];
-  const marks = paperTradeMarkers(fills, bars, 60, 0.2);
+  const scoped = (rows: PaperFill[]) =>
+    selectPaperChartFills(rows, symbol, 'tqsdk');
+  const marks = paperTradeMarkers(scoped(fills), bars, 60, 0.2);
   assert.deepEqual(
     marks.map((m) => [m.id, m.time, m.shape, m.text]),
     [
@@ -280,10 +315,141 @@ test('paper markers use execution quotes, preserve each fill and omit missing ca
     side: 'short',
   }));
   assert.deepEqual(
-    paperTradeMarkers(shorts, bars, 60, 1).map((m) => m.shape),
+    paperTradeMarkers(scoped(shorts), bars, 60, 1).map((m) => m.shape),
     ['arrowDown', 'arrowUp'],
   );
-  assert.deepEqual(paperTradeMarkers([exit], bars.slice(0, 2), 60, 1), []);
+  assert.deepEqual(
+    paperTradeMarkers(scoped([exit]), bars.slice(0, 2), 60, 1),
+    [],
+  );
+});
+
+test('paper contract fills appear on their own and underlying charts at the execution price', () => {
+  const entry: PaperFill = {
+    id: 'put',
+    symbol: option,
+    name: option,
+    kind: 'option',
+    engine: 'tqsdk',
+    price: 125.6,
+    entryPrice: 125.6,
+    quantity: 1,
+    multiplier: 100,
+    side: 'long',
+    entryId: null,
+    quoteTime: 605,
+    time: 699,
+  };
+  const btc = 'BINANCE.BTCUSDT';
+  const fills: PaperFill[] = [
+    entry,
+    { ...entry, id: 'sale', entryId: entry.id, quoteTime: 665 },
+    { ...entry, id: 'call', symbol: 'CFFEX.MO2701-C-7100' },
+    { ...entry, id: 'future', kind: 'future', symbol: future },
+    { ...entry, id: 'io', symbol: 'CFFEX.IO2612-C-4100' },
+    { ...entry, id: 'copper', symbol: 'SHFE.cu2612P82000' },
+    {
+      ...entry,
+      id: 'btc',
+      kind: 'crypto',
+      engine: 'binance',
+      symbol: btc,
+      quantity: 0.2,
+    },
+    {
+      ...entry,
+      id: 'perp',
+      kind: 'crypto',
+      engine: 'binance',
+      symbol: btc + '-PERP',
+      quantity: 0.01,
+      price: 96234.125,
+    },
+  ];
+  const ids = (symbol: string, engine: PaperFill['engine'] = 'tqsdk') =>
+    selectPaperChartFills(fills, symbol, engine).fills.map((fill) => fill.id);
+  assert.deepEqual(ids(future), ['put', 'sale', 'future']);
+  assert.deepEqual(ids('KQ.m@CFFEX.IM'), ['put', 'sale', 'call', 'future']);
+  assert.deepEqual(ids('CFFEX.IM2701'), ['call']);
+  assert.deepEqual(ids('CFFEX.IF2612'), ['io']);
+  assert.deepEqual(ids('CFFEX.IH2612'), []);
+  assert.deepEqual(ids('SSE.000852', 'tdx'), ['put', 'sale', 'call']);
+  assert.deepEqual(ids('KQ.m@SHFE.cu'), ['copper']);
+  assert.deepEqual(ids('SHFE.cu2612'), ['copper']);
+  assert.deepEqual(ids('SHFE.cu2701'), []);
+  assert.deepEqual(ids(btc, 'binance'), ['btc', 'perp']);
+  assert.deepEqual(ids(btc + '-PERP', 'binance'), ['perp']);
+  assert.deepEqual(ids('BINANCE.ETHUSDT', 'binance'), []);
+  assert.deepEqual(ids(btc, 'tdx'), []);
+  const bars = (symbol: string): Bar[] =>
+    [600, 660].map((time) => ({
+      symbol,
+      time,
+      duration: 60,
+      open: 7000,
+      high: 7001,
+      low: 6999,
+      close: 7000,
+      volume: 5,
+    }));
+  const options = selectPaperChartFills(fills.slice(0, 2), future, 'tqsdk');
+  assert.deepEqual(
+    paperTradeMarkers(options, bars(future), 60, 1).map((m) => [
+      m.time,
+      m.text,
+    ]),
+    [
+      [660, '模拟入场 CFFEX.MO2612-P-7000 @ 125.6 × 1手'],
+      [720, '模拟离场 CFFEX.MO2612-P-7000 @ 125.6 × 1手'],
+    ],
+  );
+  assert.deepEqual(paperTradeMarkers(options, bars('CFFEX.IH2612'), 60, 1), []);
+  const crypto = selectPaperChartFills(fills, btc, 'binance');
+  assert.equal(
+    paperTradeMarkers(crypto, bars(btc), 60, 0.1)[1].text,
+    '模拟入场 BINANCE.BTCUSDT-PERP @ 96234.125 × 0.01BTC',
+  );
+});
+
+test('historical numeric option fills share a catalog lookup for their ETF chart', async () => {
+  const symbol = 'SSE.10090000',
+    underlying = 'SSE.510050';
+  const entry: PaperFill = {
+    id: 'open',
+    entryId: null,
+    symbol,
+    name: symbol,
+    kind: 'option',
+    engine: 'tqsdk',
+    side: 'long',
+    quantity: 1,
+    multiplier: 10000,
+    price: 0.0123,
+    entryPrice: 0.0123,
+    time: now,
+    quoteTime: now,
+  };
+  const ledger = [entry, { ...entry, id: 'close', entryId: entry.id }];
+  let lookups = 0;
+  const store: Parameters<typeof withOptionUnderlyings>[0] = {
+    table: (name) => name,
+    rows: async <T>(_sql: string, params?: Record<string, string>) => {
+      lookups++;
+      assert.deepEqual(JSON.parse(params!.symbols), [symbol]);
+      return [{ symbol, underlying }] as T[];
+    },
+  };
+  const mapped = await withOptionUnderlyings(store, ledger);
+  assert.deepEqual(
+    selectPaperChartFills(mapped, underlying, 'tdx').fills,
+    mapped,
+  );
+  assert.deepEqual(
+    selectPaperChartFills(mapped, 'SSE.510300', 'tdx').fills,
+    [],
+  );
+  assert.equal(await withOptionUnderlyings(store, mapped), mapped);
+  assert.equal(lookups, 1);
 });
 
 const dbUrl = process.env.QUANT_PAPER_TEST_DATABASE_URL;
@@ -675,6 +841,34 @@ test(
                 group_id: group.id,
                 order_id: randomUUID(),
               };
+              const callsBefore = fx.requests.length;
+              const marks = (await (
+                await req('/marks', {
+                  engine: 'binance',
+                  symbols: [spot, perp],
+                  openingSymbol: perp,
+                })
+              ).json()) as PaperMark[];
+              assert.equal(
+                marks.find((m) => m.symbol === perp)?.perpetualOpening
+                  ?.minQuantity,
+                0.003,
+              );
+              assert.equal(
+                marks.find((m) => m.symbol === spot)?.perpetualOpening,
+                undefined,
+              );
+              const small = await call(order, {
+                ...short,
+                order_id: randomUUID(),
+                quantity: 0.002,
+              });
+              assert.equal(small.error, 'DEMO_MIN_OPEN_QUANTITY:0.003');
+              assert.ok(
+                !fx.requests
+                  .slice(callsBefore)
+                  .some((r) => r.method === 'POST'),
+              );
               const waiting = await call(order, short);
               assert.equal(waiting.status, 'pending');
               assert.equal(

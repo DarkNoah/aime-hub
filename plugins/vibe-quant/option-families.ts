@@ -13,3 +13,21 @@ export function indexOptionSeries(symbol: string) {
     indexOptions[product as keyof typeof indexOptions];
   return { option, underlying, month: contract?.[2] };
 }
+
+/** Recover the dated underlying from exchange option codes, including old fills without metadata. */
+export function optionContractTargets(symbol: string) {
+  const match =
+    /^([A-Z]+)\.([A-Za-z]+(?:-[A-Za-z]+)?)(\d{3,4})-?[CP]-?\d+(?:\.\d+)?$/i.exec(
+      symbol,
+    );
+  if (!match) return;
+  const [, exchange, product, month] = match;
+  if (exchange === 'CFFEX') {
+    for (const [future, [option, underlying]] of Object.entries(indexOptions)) {
+      if (option === product)
+        return { underlying, future: `${exchange}.${future}${month}` };
+    }
+    return;
+  }
+  return { underlying: `${exchange}.${product}${month}` };
+}

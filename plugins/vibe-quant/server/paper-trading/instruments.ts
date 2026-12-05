@@ -1,9 +1,49 @@
 import { marketEngines, catalogEngineSql } from '../market-engines.js';
 import type { MarketSources } from '../market-engines.js';
-import { indexOptionSeries } from '../../option-families.js';
+import {
+  indexOptionSeries,
+  optionContractTargets,
+} from '../../option-families.js';
+import type { PaperFill } from '../../paper-trading.js';
 import { indexSymbolPattern } from '../../signal-types.js';
 import type { Engine, Instrument } from '../../shared.js';
 import type { ClickHouseClient } from '../clickhouse-client.js';
+
+/** Older ETF option fills have numeric codes that do not identify the ETF. */
+export async function withOptionUnderlyings(
+  store: Pick<ClickHouseClient, 'table' | 'rows'>,
+  fills: PaperFill[],
+) {
+  const missing = new Set<string>();
+  for (const fill of fills)
+    if (
+      fill.kind === 'option' &&
+      fill.engine === 'tqsdk' &&
+      !fill.underlying &&
+      !optionContractTargets(fill.symbol)
+    )
+      missing.add(fill.symbol);
+  if (!missing.size) return fills;
+  try {
+    const rows = await store.rows<{ symbol: string; underlying: string }>(
+      `SELECT symbol, JSONExtractString(metadata, 'underlying') AS underlying
+       FROM ${store.table('quant_instruments')} FINAL WHERE engine='tqsdk'
+       AND symbol IN (SELECT arrayJoin(JSONExtract({symbols:String}, 'Array(String)')))`,
+      { symbols: JSON.stringify([...missing]) },
+    );
+    const parents = new Map(
+      rows.map(({ symbol, underlying }) => [symbol, underlying]),
+    );
+    return fills.map((fill) => {
+      const underlying = !fill.underlying && parents.get(fill.symbol);
+      return underlying ? { ...fill, underlying } : fill;
+    });
+  } catch {
+    // The account ledger remains readable if the optional market catalog is offline.
+    console.warn('[paper-trading] Historical option underlyings unavailable');
+    return fills;
+  }
+}
 
 export async function paperInstruments(
   store: Pick<ClickHouseClient, 'table' | 'rows'>,

@@ -64,6 +64,9 @@ export function demoExchangeFixture(db: DataSource) {
             isSpotTradingAllowed: true,
             filters: [
               { filterType: 'PRICE_FILTER', tickSize: '0.1' },
+              ...(future
+                ? [{ filterType: 'MIN_NOTIONAL', notional: '50' }]
+                : []),
               {
                 filterType: 'LOT_SIZE',
                 minQty: '0.001',
@@ -74,6 +77,8 @@ export function demoExchangeFixture(db: DataSource) {
           },
         ],
       };
+    else if (path === '/fapi/v1/premiumIndex')
+      data = { symbol, markPrice: '20000', time: Date.now() };
     else if (path === '/api/v3/account')
       data = {
         uid: 123456,

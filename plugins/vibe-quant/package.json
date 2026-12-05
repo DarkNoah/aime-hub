@@ -11,6 +11,7 @@
     "@app/plugin-sdk": "workspace:*",
     "@app/plugin-ui": "workspace:*",
     "@mastra/core": "^1.84.0",
+    "bignumber.js": "9.3.1",
     "defuddle": "0.19.4",
     "esbuild": "0.28.2",
     "hono": "^4.13.13",

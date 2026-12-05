@@ -95,10 +95,11 @@ export function validPaperSize(item: Instrument, quantity: number) {
     quantity > rules.max
   )
     return false;
-  const steps = Math.round(quantity / rules.step);
+  const origin = isPerpetual(item.symbol) ? rules.min : 0;
+  const steps = Math.round((quantity - origin) / rules.step);
   return (
     Number.isSafeInteger(steps) &&
-    Number((steps * rules.step).toPrecision(15)) === quantity
+    Number((origin + steps * rules.step).toPrecision(15)) === quantity
   );
 }
 export function withinPaperNotionalLimits(
@@ -161,6 +162,8 @@ export interface PaperFill {
   allocations?: { entryId: string; quantity: number }[];
   engine: Engine;
   symbol: string;
+  /** Option underlying supplied by the exchange catalog. */
+  underlying?: string;
   name: string;
   kind: PaperKind;
   side: PaperSide;
@@ -176,11 +179,27 @@ export interface PaperFill {
 export interface PaperMark {
   symbol: string;
   price: number;
+  perpetualOpening?: PerpetualOpening;
   time: number;
   buy: number | null;
   sell: number | null;
   executionTime: number;
   validUntil: number;
+}
+export interface PerpetualOpening {
+  markPrice: number;
+  minQuantity: number;
+  validUntil: number;
+}
+export function minimumOpenQuantityMessage(quantity: number, symbol: string) {
+  return `永续开仓至少需要 ${quantity} ${paperQuantityUnit('crypto', symbol)}`;
+}
+export const demoMinimumOpenCode = 'DEMO_MIN_OPEN_QUANTITY:';
+export function demoMinimumError(code: string | null, symbol: string) {
+  if (!code?.startsWith(demoMinimumOpenCode)) return;
+  const quantity = Number(code.slice(demoMinimumOpenCode.length));
+  if (Number.isFinite(quantity) && quantity > 0)
+    return minimumOpenQuantityMessage(quantity, symbol);
 }
 interface PaperLot {
   entry: PaperFill;

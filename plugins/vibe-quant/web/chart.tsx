@@ -1,5 +1,4 @@
 import type { MarketStrategyHint } from '../signal-types';
-import type { PaperFill } from '../paper-trading';
 import {
   strategyHintMarkers,
   strategyHintDrawings,
@@ -44,7 +43,11 @@ import { EMPTY_DRAWING_STATE, type Drawing } from './drawings/model';
 import { ChartReadout, type ChartReadoutHandle } from './chart-readout';
 import { pricePrecision } from './readout-format';
 import { barLabelTime, barStartTime } from './chart-time';
-import { paperTradeMarkers, tradeMarkers } from './trade-markers';
+import {
+  paperTradeMarkers,
+  tradeMarkers,
+  type PaperChartFills,
+} from './trade-markers';
 import type {
   RiskLevelRecord,
   TradeRecord,
@@ -102,7 +105,7 @@ export function MarketChart({
   markerTimes?: TradeReplay['markerTimes'];
   riskLevels?: readonly RiskLevelRecord[];
   strategyHints?: readonly MarketStrategyHint[];
-  paperFills?: readonly PaperFill[];
+  paperFills?: PaperChartFills;
   hiddenStrategyIds?: ReadonlySet<string>;
   showDrawingTools?: boolean;
   footprintPluginId?: string;
@@ -646,7 +649,7 @@ export function MarketChart({
   ]);
   useEffect(() => {
     const series = prices.current;
-    if (!series || (!strategyHints && !paperFills?.length)) return;
+    if (!series || (!strategyHints && !paperFills?.fills.length)) return;
     const visible = strategyHintMarkers(
       strategyHints?.filter(
         (hint) => !hiddenStrategyIds?.has(hint.attachment_id ?? hint.id),
@@ -655,7 +658,7 @@ export function MarketChart({
       duration,
       priceTick,
     );
-    if (paperFills?.length) {
+    if (paperFills?.fills.length) {
       for (const marker of paperTradeMarkers(
         paperFills,
         bars,

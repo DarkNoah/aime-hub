@@ -14,6 +14,7 @@ import type {
 } from '../shared.js';
 import type { QuantConfig } from './config.js';
 import { MarketStore } from './clickhouse.js';
+import { BarFeed } from './bar-stream.js';
 import { StateStore } from './state-store.js';
 import { ensurePython } from './python.js';
 import type { MarketBatch } from './sdk/feed.js';
@@ -107,6 +108,17 @@ export class SyncWorker {
       afterCloseMinutes: config.afterCloseMinutes,
     };
   }
+  readonly barFeed = new BarFeed();
+  collecting = false;
+
+  pendingBars(symbol: string) {
+    const rows: Bar[] = [];
+    for (const event of this.pending)
+      if (event.type === 'data')
+        for (const row of event.bars) if (row.symbol === symbol) rows.push(row);
+    return rows;
+  }
+
   getStatus(): SyncStatus {
     return { ...this.status };
   }
@@ -118,6 +130,8 @@ export class SyncWorker {
     });
   }
   async stop() {
+    this.collecting = false;
+    this.barFeed.close();
     this.controller?.abort();
     await this.stopChild();
     await this.task;
@@ -223,6 +237,7 @@ export class SyncWorker {
               indicatorRows(event);
         this.pending.push(event);
         this.pendingRows += count;
+        if (event.type === 'data') this.barFeed.publish(event.bars);
         // Backpressure bounds memory while retaining the queued batch for retries.
         if (this.pendingRows >= 50_000) child.stdout.pause();
       } catch {
@@ -445,6 +460,7 @@ export class SyncWorker {
                 this.config.engine,
                 this.instanceId,
               );
+          this.collecting = leader;
           if (leader) {
             if (!this.pythonPath) await this.prepare(signal);
             await this.flush();
@@ -547,6 +563,7 @@ export class SyncWorker {
             );
             await this.saveStatus();
           } else {
+            this.barFeed.close();
             await this.stopChild();
             this.store.clearLive(this.config.engine);
             this.status.state = 'standby';
@@ -555,6 +572,8 @@ export class SyncWorker {
             await this.saveStatus();
           }
         } catch {
+          this.collecting = false;
+          this.barFeed.close();
           this.store.clearLive(this.config.engine);
           this.status.state = 'error';
           this.status.message = this.pythonPath
@@ -582,6 +601,8 @@ export class SyncWorker {
         }).catch(() => {});
       }
     } finally {
+      this.collecting = false;
+      this.barFeed.close();
       await this.stopChild();
       try {
         await this.flush();

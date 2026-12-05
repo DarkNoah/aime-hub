@@ -1348,6 +1348,7 @@ test(
               state: 'syncing',
               message: '实时订阅已连接',
             },
+            engines: ['tqsdk'],
             quotes: subscribed.map((symbol) => ({
               symbol,
               time: start,
@@ -1656,6 +1657,7 @@ test(
       if (url.pathname.endsWith('/snapshot'))
         json = {
           status: { engine: 'tqsdk' },
+          engines: ['tqsdk'],
           quotes: [{ symbol: main, underlying: actual }],
           orderBooks: [],
         };
@@ -1718,10 +1720,7 @@ test(
     );
     await select.click();
     await page.getByRole('option', { name: '智能选约 · 关闭' }).click();
-    assert.equal(
-      await page.getByText('CFFEX.MO2701-C-7000', { exact: true }).count(),
-      0,
-    );
+    await page.getByText('CFFEX.MO2701-C-7000', { exact: true }).waitFor({ state: 'detached' });
     const stockCheck = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return (
@@ -1774,6 +1773,7 @@ test(
       if (url.pathname.endsWith('/snapshot'))
         json = {
           status: { engine: 'tqsdk', state: 'syncing' },
+          engines: ['tqsdk'],
           quotes: [],
           orderBooks: [],
         };
@@ -1844,7 +1844,7 @@ test(
     const menu = page.getByRole('button', { name: '主图指标', exact: true });
     await menu.click({ timeout: 60000 });
     assert.equal(seen.length, 0);
-    await page.getByRole('menuitemcheckbox', { name: 'GEX · MO 期权' }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'GEX · 期权 Gamma 敞口' }).click();
     await page.keyboard.press('Escape');
     const panel = page.getByRole('region', {
         name: 'GEX · MO 期权',
@@ -1933,7 +1933,7 @@ test(
         await rsi(false);
         await menu.click();
         const gex = page.getByRole('menuitemcheckbox', {
-          name: 'GEX · MO 期权',
+          name: 'GEX · 期权 Gamma 敞口',
         });
         assert.equal(await gex.getAttribute('aria-checked'), 'false');
         await gex.click();
@@ -1984,7 +1984,7 @@ test(
     );
     assert.ok(Math.abs(reset.x - initial.x) < 5);
     await menu.click();
-    await page.getByRole('menuitemcheckbox', { name: 'GEX · MO 期权' }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'GEX · 期权 Gamma 敞口' }).click();
     await panel.waitFor({ state: 'hidden' });
     assert.deepEqual(errors, []);
   },
@@ -2008,9 +2008,15 @@ test(
       underlying: '',
       expired: false,
       enabled: true,
-      cryptoRules: { step: 0.001, min: 0.001, max: 100, minNotional: 5 },
+      cryptoRules: {
+        step: 0.001,
+        min: 0.001,
+        max: 100,
+        minNotional: symbol === perp ? 100 : 5,
+      },
     }));
     let account;
+    let opening;
     const orders = [],
       fills = [];
     await page.route('**/api/plugins/vibe-quant/**', async (route) => {
@@ -2100,6 +2106,10 @@ test(
       } else if (path === 'paper-trading/marks')
         json = request.postDataJSON().symbols.map((symbol) => ({
           symbol,
+          ...(symbol === request.postDataJSON().openingSymbol &&
+            opening && {
+              perpetualOpening: { ...opening, validUntil: time + 15 },
+            }),
           price: 50000,
           buy: 50001,
           sell: 49999,
@@ -2151,6 +2161,23 @@ test(
     const ticket = records.getByRole('region', { name: '模拟下单' });
     await ticket.getByRole('button', { name: '做空' }).click();
     const size = ticket.getByLabel('开仓数量（BTC）');
+    const submitShort = ticket.getByRole('button', { name: '卖出开空' });
+    await ticket.getByText('等待 Binance Demo 更新永续标记价格').waitFor();
+    assert.equal(await size.inputValue(), '');
+    assert.ok(await submitShort.isDisabled());
+    opening = { markPrice: 40000, minQuantity: 0.003 };
+    await ticket.getByText(/最低开仓数量 0\.003 BTC/).waitFor();
+    assert.equal(await size.inputValue(), '0.003');
+    opening = { markPrice: 30000, minQuantity: 0.004 };
+    await ticket.getByText(/最低开仓数量 0\.004 BTC/).waitFor();
+    assert.equal(await size.inputValue(), '0.004');
+    await size.fill('0.002');
+    await ticket.getByText('永续开仓至少需要 0.004 BTC').waitFor();
+    assert.ok(await submitShort.isDisabled());
+    assert.equal(orders.length, 0);
+    opening = { markPrice: 40000, minQuantity: 0.003 };
+    await ticket.getByText('永续开仓至少需要 0.003 BTC').waitFor();
+    assert.equal(await size.inputValue(), '0.002');
     await size.fill('0.005');
     const leverage = ticket.getByLabel('杠杆（倍）');
     assert.equal(await leverage.inputValue(), '5');
@@ -2163,6 +2190,7 @@ test(
       .getByRole('button', { name: /BINANCE\.BTCUSDT BTC\/USDT/ })
       .click();
     await ticket.getByText('USDT 现货 · 1×').waitFor();
+    assert.equal(await size.inputValue(), '0.001');
     assert.equal(await leverage.count(), 0);
     assert.equal(await ticket.getByRole('button', { name: '做空' }).count(), 0);
     await size.fill('0.003');

@@ -21,6 +21,7 @@ export function usePaperMarks(
   pluginId: string,
   engine: Engine | undefined,
   symbols: string[],
+  openingSymbol?: string,
 ) {
   const key = [...new Set(symbols.filter(Boolean))].sort().join(',');
   const [snapshot, setSnapshot] = useState<{
@@ -41,7 +42,11 @@ export function usePaperMarks(
             pluginRequest<PaperMark[]>(pluginId, '/paper-trading/marks', {
               method: 'POST',
               signal: abort.signal,
-              body: JSON.stringify({ engine, symbols: items.slice(i, i + 64) }),
+              body: JSON.stringify({
+                engine,
+                symbols: items.slice(i, i + 64),
+                openingSymbol,
+              }),
             }),
           );
         }
@@ -60,6 +65,6 @@ export function usePaperMarks(
       abort.abort();
       clearTimeout(timer);
     };
-  }, [pluginId, engine, key]);
+  }, [pluginId, engine, key, openingSymbol]);
   return snapshot?.key === key ? snapshot : undefined;
 }

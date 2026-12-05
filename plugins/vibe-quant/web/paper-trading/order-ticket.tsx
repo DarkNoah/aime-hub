@@ -13,6 +13,8 @@ import {
   paperCloseLots,
   paperFee,
   isPerpetual,
+  demoMinimumError,
+  minimumOpenQuantityMessage,
   paperMaxLeverage,
   paperQuantityUnit,
   validPaperSize,
@@ -35,6 +37,8 @@ import { useMarketView } from '../use-market-view';
 import { priceText } from './records';
 
 const messages: Record<string, string> = {
+  DEMO_MARK_PRICE_UNAVAILABLE: '等待 Binance Demo 更新永续标记价格',
+  'DEMO_EXCHANGE_-4164': '标记价格已变化，请按最新最低开仓数量重新确认',
   DEMO_RECORD_CLEARED: '该历史委托的本地记录已清空',
   DEMO_ORDER_NOT_FOUND: 'Binance Demo 已确认未收到该笔委托，可重新下单',
   PAPER_SIGNAL_EXPIRED: '委托已过期，可核对行情后重新下单',
@@ -139,9 +143,17 @@ export function OrderTicket({
       Number(leverageInput ?? account.settings.leverage ?? 1))
     : 1;
   const step = item?.cryptoRules?.step ?? (stock ? 100 : 1);
-  const defaultSize = item?.cryptoRules
-    ? Math.max(step, item.cryptoRules.min)
-    : step;
+  const now = Date.now() / 1000;
+  const openingPerpetual = demo && perpetual && !closeId;
+  const opening =
+    mark?.perpetualOpening && mark.perpetualOpening.validUntil > now
+      ? mark.perpetualOpening
+      : undefined;
+  const defaultSize = openingPerpetual
+    ? opening?.minQuantity
+    : item?.cryptoRules
+      ? Math.max(step, item.cryptoRules.min)
+      : step;
   const quantityUnit = item
     ? paperQuantityUnit(
         item.kind === 'continuous' ? 'future' : item.kind,
@@ -157,9 +169,8 @@ export function OrderTicket({
           ).toPrecision(15),
         )
       : closing?.remaining;
-  const size =
-    quantity === undefined ? (closeSize ?? defaultSize) : Number(quantity);
-  const now = Date.now() / 1000;
+  const inputSize = quantity ?? closeSize ?? defaultSize ?? '';
+  const size = Number(inputSize);
   const { settings } = account;
   const price = executionPrice(
     mark,
@@ -210,6 +221,13 @@ export function OrderTicket({
       return settings.slippageTicks
         ? '等待可按账户滑点成交的实时报价'
         : '等待可成交的实时报价';
+    if (openingPerpetual) {
+      if (!opening) return messages.DEMO_MARK_PRICE_UNAVAILABLE;
+      if (item.cryptoRules && opening.minQuantity > item.cryptoRules.max)
+        return '当前最低开仓数量超过该合约的市价单上限';
+      if (size < opening.minQuantity)
+        return minimumOpenQuantityMessage(opening.minQuantity, symbol);
+    }
     if (!validPaperSize(item, size) || (closing && size > closing.remaining))
       return '请核对交易数量';
     if (
@@ -231,6 +249,13 @@ export function OrderTicket({
   const blocked = orderIssue();
   async function submit() {
     if (pending.current || blocked || !fills) return;
+    if (
+      openingPerpetual &&
+      (!opening || opening.validUntil <= Date.now() / 1000)
+    ) {
+      toast.error(messages.DEMO_MARK_PRICE_UNAVAILABLE);
+      return;
+    }
     pending.current = true;
     onBusy(true);
     const order = {
@@ -272,13 +297,15 @@ export function OrderTicket({
       );
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
+      const minimumError = demoMinimumError(code, symbol);
       if (
         error instanceof PluginRequestError &&
-        (messages[code] || code.startsWith('DEMO_EXCHANGE_'))
+        (minimumError || messages[code] || code.startsWith('DEMO_EXCHANGE_'))
       )
         attempt.current = undefined;
       toast.error(
-        messages[code] ||
+        minimumError ||
+          messages[code] ||
           (code.startsWith('DEMO_EXCHANGE_')
             ? 'Binance Demo 拒绝委托，错误码 ' + code.slice(14)
             : '') ||
@@ -379,6 +406,12 @@ export function OrderTicket({
                   ` · 最高成交额 ${priceText(item.cryptoRules.maxNotional)} USDT`}
               </span>
             )}
+            {openingPerpetual && opening && (
+              <span>
+                标记价格 {priceText(opening.markPrice)} USDT · 最低开仓数量{' '}
+                {opening.minQuantity} {quantityUnit}
+              </span>
+            )}
             {closing && (
               <span>
                 可离场 {closing.remaining} {quantityUnit} ·{' '}
@@ -412,10 +445,17 @@ export function OrderTicket({
                 id="paper-size"
                 type="number"
                 className="w-28"
-                min={step}
+                min={openingPerpetual ? opening?.minQuantity : step}
                 step={step}
                 max={closing?.remaining}
-                value={quantity ?? closeSize ?? defaultSize}
+                value={inputSize}
+                aria-invalid={
+                  openingPerpetual &&
+                  !!opening &&
+                  quantity !== undefined &&
+                  size < opening.minQuantity
+                }
+                aria-describedby="paper-order-status"
                 disabled={busy}
                 onChange={(e) => setQuantity(e.target.value)}
               />
@@ -476,7 +516,11 @@ export function OrderTicket({
               )}
             </p>
           )}
-          <p role="status" className="text-xs text-muted-foreground">
+          <p
+            id="paper-order-status"
+            role="status"
+            className="text-xs text-muted-foreground"
+          >
             {blocked ||
               (demo
                 ? '由 Binance Demo 按市价撮合'

@@ -4,6 +4,20 @@ import { barStartTime } from './chart-time';
 export type PageDirection = 'before' | 'after';
 
 export function mergeBars(current: Bar[], incoming: Bar[]): Bar[] {
+  if (!incoming.length) return current;
+  // The usual SSE update replaces the forming candle or appends its successor.
+  // Reuse the sorted prefix without rebuilding a map of the entire chart.
+  const last = current.at(-1);
+  if (
+    last &&
+    incoming.length <= 2 &&
+    incoming[0].time >= last.time &&
+    (incoming.length === 1 || incoming[1].time > incoming[0].time)
+  ) {
+    return incoming[0].time === last.time
+      ? current.slice(0, -1).concat(incoming)
+      : current.concat(incoming);
+  }
   return [
     ...new Map(
       [...current, ...incoming].map((bar) => [bar.time, bar]),

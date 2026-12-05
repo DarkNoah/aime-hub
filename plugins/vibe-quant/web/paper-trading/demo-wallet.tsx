@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Badge, ScrollArea } from '@app/plugin-ui';
 import { pluginRequest } from '@app/plugin-sdk/web';
-import type { DemoWallet } from '../../paper-trading';
+import { demoMinimumError, type DemoWallet } from '../../paper-trading';
 
 interface Snapshot {
   wallet: DemoWallet | null;
@@ -106,7 +106,8 @@ export function DemoWalletPanel({
             {o.state === 'rejected' ? '已拒绝' : '等待确认'}
           </Badge>
           <span>
-            {o.symbol} · {o.reason ?? '正在提交委托'}
+            {o.symbol} ·{' '}
+            {demoMinimumError(o.reason, o.symbol) ?? o.reason ?? '正在提交委托'}
           </span>
         </div>
       ))}

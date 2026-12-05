@@ -1,9 +1,10 @@
 import type { SeriesMarker, UTCTimestamp } from 'lightweight-charts';
+import { optionContractTargets } from '../option-families';
 import { paperQuantityUnit, type PaperFill } from '../paper-trading';
 import type { TradeRecord, TradeReplay } from '../strategy-types';
 import { tradeExitAnchor } from '../strategy-types';
 import { exitMarkerLabel } from './trade-exit';
-import { MONTH_DURATION, type Bar } from '../shared';
+import { isPerpetual, MONTH_DURATION, type Bar, type Engine } from '../shared';
 import { barIndexAtOrBefore, barLabelTime } from './chart-time';
 import { pricePrecision } from './readout-format';
 
@@ -23,27 +24,80 @@ export function tradeCandleTime(time: number, bars: Bar[], duration: number) {
   return time < end ? bar.time : null;
 }
 
-export function paperTradeMarkers(
+export interface PaperChartFills {
+  symbol: string;
+  fills: readonly PaperFill[];
+}
+
+function matchesPaperChart(fill: PaperFill, symbol: string, engine: Engine) {
+  const sameEngine = fill.engine === engine;
+  if (fill.symbol === symbol) return sameEngine;
+  if (fill.kind === 'crypto')
+    return (
+      sameEngine && isPerpetual(fill.symbol) && fill.symbol === symbol + '-PERP'
+    );
+
+  let contract = fill.symbol;
+  if (fill.kind === 'option') {
+    const targets = optionContractTargets(fill.symbol);
+    const underlying = fill.underlying || targets?.underlying;
+    if (underlying === symbol) {
+      // Equity underlyings can be charted by a different provider than their TqSdk options.
+      return (
+        sameEngine ||
+        (fill.engine === 'tqsdk' &&
+          (engine === 'tdx' || engine === 'tushare') &&
+          /^(SSE|SZSE)\.\d{6}$/.test(symbol))
+      );
+    }
+    contract = targets?.future ?? underlying ?? '';
+    if (contract === symbol) return sameEngine;
+  } else if (fill.kind !== 'future') return false;
+
+  return (
+    sameEngine &&
+    /^KQ\.[im]@/.test(symbol) &&
+    /^([A-Za-z]+\.[A-Za-z]+(?:-[A-Za-z]+)?)\d{3,4}$/.exec(contract)?.[1] ===
+      symbol.slice(5)
+  );
+}
+
+export function selectPaperChartFills(
   fills: readonly PaperFill[],
+  symbol: string,
+  engine: Engine,
+): PaperChartFills {
+  return {
+    symbol,
+    fills: fills.filter((fill) => matchesPaperChart(fill, symbol, engine)),
+  };
+}
+
+export function paperTradeMarkers(
+  { symbol, fills }: PaperChartFills,
   bars: Bar[],
   duration: number,
   priceTick: number,
 ): SeriesMarker<UTCTimestamp>[] {
   const markers: SeriesMarker<UTCTimestamp>[] = [];
+  if (bars[0]?.symbol !== symbol) return markers;
   const precision = pricePrecision(priceTick);
   for (const fill of fills) {
-    if (fill.symbol !== bars[0]?.symbol) continue;
     const anchor = tradeCandleTime(fill.quoteTime, bars, duration);
     if (anchor === null) continue;
     const opening = fill.entryId === null;
     const buy = opening === (fill.side === 'long');
+    const execution =
+      fill.symbol === symbol
+        ? fill.price.toFixed(precision)
+        : `${fill.symbol} @ ${Number(fill.price.toFixed(8))}`;
     markers.push({
       id: 'paper:' + fill.id,
       time: barLabelTime(anchor, duration) as UTCTimestamp,
       position: buy ? 'belowBar' : 'aboveBar',
       shape: buy ? 'arrowUp' : 'arrowDown',
       color: opening ? '#2563eb' : '#d97706',
-      text: `模拟${opening ? '入场' : '离场'} ${fill.price.toFixed(precision)} × ${fill.quantity}${paperQuantityUnit(fill.kind, fill.symbol)}`,
+      text: `模拟${opening ? '入场' : '离场'} ${execution} × ${fill.quantity}${paperQuantityUnit(fill.kind, fill.symbol)}`,
     });
   }
   return markers;

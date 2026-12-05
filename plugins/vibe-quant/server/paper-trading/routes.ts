@@ -24,7 +24,7 @@ import {
 import { ReadCache } from '../read-cache.js';
 import type { PaperStrategyStore } from '../paper-strategies/store.js';
 import { messages, registrations } from '../paper-strategies/migration.js';
-import { paperInstruments } from './instruments.js';
+import { paperInstruments, withOptionUnderlyings } from './instruments.js';
 import { demoOrders } from './migration.js';
 import { paperAccounts, selectPaperAccount } from './accounts.js';
 
@@ -214,7 +214,8 @@ export function paperTradingRoutes(
       [id.data, c.get('userId')],
     );
     if (!group) throw new TradeError('PAPER_GROUP_MISSING', 404);
-    return c.json(await accountFills(database, id.data));
+    const ledger = await accountFills(database, id.data);
+    return c.json(await withOptionUnderlyings(get().store, ledger));
   });
   api.delete('/groups/:id/fills', async (c) => {
     const id = z.uuid().safeParse(c.req.param('id'));
@@ -344,6 +345,7 @@ export function paperTradingRoutes(
       .strictObject({
         engine: engineSchema,
         symbols: z.array(symbolSchema).min(1).max(64),
+        openingSymbol: symbolSchema.optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
@@ -354,7 +356,7 @@ export function paperTradingRoutes(
       const symbols = input.data.symbols.filter((s) =>
         /^BINANCE\.[A-Z0-9]+USDT(?:-PERP)?$/.test(s),
       );
-      return c.json(await get().demo!.marks(symbols));
+      return c.json(await get().demo!.marks(symbols, input.data.openingSymbol));
     }
     return c.json(
       await readByEngine(config, input.data.symbols, (source, symbols) =>

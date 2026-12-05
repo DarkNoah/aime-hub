@@ -1,7 +1,12 @@
 import type { FeedBatch } from '../sdk/feed.js';
 import { ReadCache } from '../read-cache.js';
 import type { Instrument, Bar } from '../../shared.js';
-import { isPerpetual, type PaperMark } from '../../paper-trading.js';
+import {
+  demoMinimumOpenCode,
+  isPerpetual,
+  type PaperMark,
+  type PerpetualOpening,
+} from '../../paper-trading.js';
 import { randomUUID } from 'node:crypto';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { PluginContext } from '@app/plugin-sdk/server';
@@ -44,6 +49,7 @@ export class DemoBroker {
     private subscriptionLimit: () => number = () => 100,
   ) {}
   private catalogs = new ReadCache<Instrument[]>(300000, 2);
+  private openings = new ReadCache<PerpetualOpening>(2000, 512);
   private tickers = new ReadCache<Awaited<ReturnType<BinanceDemo['ticker']>>>(
     2000,
     512,
@@ -101,6 +107,11 @@ export class DemoBroker {
   private ticker(symbol: string) {
     return this.tickers.read(symbol, () => this.api().ticker(symbol));
   }
+  private async opening(symbol: string) {
+    const rules = (await this.instrument(symbol))?.cryptoRules;
+    if (!rules) throw new DemoReject('PAPER_UNTRADEABLE');
+    return this.api().perpetualOpening(symbol, rules);
+  }
   async quotes(symbols: string[]) {
     const results = await Promise.allSettled(
       symbols.map((s) => this.ticker(s)),
@@ -109,17 +120,27 @@ export class DemoBroker {
       r.status === 'fulfilled' ? [r.value.quote] : [],
     );
   }
-  async marks(symbols: string[]): Promise<PaperMark[]> {
+  async marks(symbols: string[], openingSymbol?: string): Promise<PaperMark[]> {
     const results = await Promise.allSettled(
-      symbols.map((s) => this.ticker(s)),
+      symbols.map((symbol) =>
+        Promise.all([
+          this.ticker(symbol),
+          symbol === openingSymbol && isPerpetual(symbol)
+            ? this.openings
+                .read(symbol, () => this.opening(symbol))
+                .catch(() => undefined)
+            : undefined,
+        ]),
+      ),
     );
     return results.flatMap((r) => {
       if (r.status !== 'fulfilled') return [];
-      const { quote, book } = r.value;
+      const [{ quote, book }, perpetualOpening] = r.value;
       const executionTime = book.sourceTime ?? quote.time;
       return [
         {
           symbol: quote.symbol,
+          perpetualOpening,
           price: quote.last!,
           time: quote.time,
           executionTime,
@@ -348,6 +369,11 @@ export class DemoBroker {
         if (Date.now() - task.created_at.getTime() > 90_000)
           throw new DemoReject('PAPER_SIGNAL_EXPIRED');
         await this.access(task.owner);
+        if (isPerpetual(task.intent.symbol) && !task.intent.entryId) {
+          const { minQuantity } = await this.opening(task.intent.symbol);
+          if (task.intent.quantity < minQuantity)
+            throw new DemoReject(demoMinimumOpenCode + minQuantity);
+        }
         const params = await api.prepare(key, task.intent, id);
         const [claimed] = await this.db.query(
           `WITH claimed AS (UPDATE ${demoOrders} SET state='sent' WHERE group_id=$1 AND id=$2 AND claim=$3 AND state='queued' RETURNING id) SELECT id FROM claimed`,

@@ -4,6 +4,7 @@ import { Button } from '@app/plugin-ui';
 import type { Engine } from '../../shared';
 import {
   availablePaperCash,
+  isPerpetual,
   paperLedger,
   type PaperAccount,
   type PaperFill,
@@ -77,7 +78,16 @@ export function TradingPanel({
         .map((p) => p.entry.symbol),
     ),
   ];
-  const snapshot = usePaperMarks(pluginId, engine, [activeSymbol, ...held]);
+  const snapshot = usePaperMarks(
+    pluginId,
+    engine,
+    [activeSymbol, ...held],
+    account.settings.execution === 'binance-demo' &&
+      !target?.entryId &&
+      isPerpetual(activeSymbol)
+      ? activeSymbol
+      : undefined,
+  );
 
   const reload = useCallback(() => setRevision((r) => r + 1), []);
   function recordFill(fill: PaperFill) {

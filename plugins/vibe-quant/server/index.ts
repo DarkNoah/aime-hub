@@ -217,6 +217,8 @@ export default function createServer(context: PluginContext): PluginServer {
       monitors,
       trades,
       status: collectorStatus,
+      collectorFor: (engine) => collectors.get(engine),
+      checkAccess: (userId) => context.assertEnabled(userId),
       subscriptionsFor: (engine) => sessions.get(engine),
     })),
   );

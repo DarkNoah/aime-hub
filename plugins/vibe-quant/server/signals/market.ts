@@ -5,13 +5,11 @@ import { StrategyError } from '../strategies/schema.js';
 import type { MonitorStore } from './store.js';
 
 /** Read the source engine, including historical contracts outside the watchlist. */
-export async function readMonitorMarketBars(
+export async function monitorMarketEngine(
   monitors: MonitorStore,
-  market: MarketStore,
   owner: string,
   id: string,
   symbol: string,
-  query: z.infer<typeof marketBarsQuery>,
 ) {
   let monitor = await monitors.get(id, owner);
   // Signal notifications and bookmarked chart URLs retain the original run ID.
@@ -27,5 +25,22 @@ export async function readMonitorMarketBars(
       !(await monitors.history.hasSymbol(monitor.id, symbol)))
   )
     throw new StrategyError('MONITOR_NOT_FOUND', 404);
-  return readMarketBars(market, monitor.engine, symbol, query);
+  return monitor.engine;
+}
+
+export async function readMonitorMarketBars(
+  monitors: MonitorStore,
+  market: MarketStore,
+  owner: string,
+  id: string,
+  symbol: string,
+  query: z.infer<typeof marketBarsQuery>,
+  read = readMarketBars,
+) {
+  return read(
+    market,
+    await monitorMarketEngine(monitors, owner, id, symbol),
+    symbol,
+    query,
+  );
 }

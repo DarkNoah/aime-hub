@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { pluginRequest } from '@app/plugin-sdk/web';
 import { toast } from 'sonner';
 import { BAR_PAGE_SIZE, type Bar, type BarWindow } from '../shared';
+import { followMarketBars, type ChartBarBatch } from './live-bars';
 import { intradayBars } from './chart-period';
 import { mergeBars, type PageDirection } from './chart-navigation';
 
@@ -42,6 +43,8 @@ interface Session {
   disposed: boolean;
   navigating: boolean;
   requests: Set<AbortController>;
+  refresh: () => void;
+  pause: () => void;
 }
 
 export function useMarketBars({
@@ -54,6 +57,7 @@ export function useMarketBars({
   barsPath,
   initialTime = null,
   live = true,
+  stream = true,
 }: {
   pluginId: string;
   symbol: string;
@@ -65,6 +69,7 @@ export function useMarketBars({
   barsPath?: string;
   initialTime?: number | null;
   live?: boolean;
+  stream?: boolean;
 }) {
   const [view, setView] = useState(() => emptyView(identity));
   const session = useRef<Session | null>(null);
@@ -101,59 +106,98 @@ export function useMarketBars({
       disposed: false,
       navigating: false,
       requests: new Set(),
+      refresh: () => {},
+      pause: () => {},
     };
     session.current = active;
     commit(active, { loading: !!symbol });
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      const revision = active.revision;
-      if (!active.navigating && !active.view.historical) {
-        try {
-          const [data, daily] = await Promise.all([
-            request<Bar[]>(
-              active,
-              `${active.url}&limit=${intraday ? minuteLimit : BAR_PAGE_SIZE}`,
-            ),
-            intraday && !crypto
-              ? request<Bar[]>(active, active.dailyUrl)
-              : Promise.resolve([] as Bar[]),
-          ]);
-          if (!active.disposed && revision === active.revision) {
-            commit(active, {
-              bars: intraday
-                ? intradayBars(data, daily)
-                : mergeBars(active.view.bars, data),
-              ...(!active.view.bars.length
-                ? { hasBefore: data.length === BAR_PAGE_SIZE }
-                : {}),
-              loading: false,
-              error: '',
-            });
-          }
-        } catch {
-          if (!active.disposed && revision === active.revision)
-            commit(active, {
-              loading: false,
-              error: intraday
-                ? '分时行情读取失败，正在重试'
-                : 'K 线读取失败，正在重试',
-            });
-        }
-      }
-      if (!active.disposed && live)
-        timer = setTimeout(() => void poll(), document.hidden ? 10000 : 3000);
+    const limit = intraday ? minuteLimit : BAR_PAGE_SIZE;
+    let stop: (() => void) | undefined;
+    let days: Bar[] = [];
+    let receivedSnapshot = false;
+    function apply(batch: ChartBarBatch, full: boolean) {
+      if (active.disposed || active.navigating || active.view.historical)
+        return;
+      days = (full ? batch.daily : mergeBars(days, batch.daily)).slice(-2);
+      const existing = active.view.bars;
+      // A long outage can exceed one page. Drop a disconnected old tail on resnapshot.
+      const separated =
+        full &&
+        batch.bars.length >= limit &&
+        existing.length &&
+        batch.bars[0].time > existing[existing.length - 1].time;
+      const merged = mergeBars(separated ? [] : existing, batch.bars);
+      commit(active, {
+        bars: intraday
+          ? intradayBars(merged.slice(-minuteLimit), days)
+          : merged,
+        ...(!receivedSnapshot && full
+          ? { hasBefore: batch.bars.length >= limit }
+          : {}),
+        loading: false,
+        error: '',
+      });
+      if (full) receivedSnapshot = true;
     }
-    if (symbol) {
-      if (initialTime !== null && focus.current !== null) {
-        commit(active, { historical: true });
-        void navigate(focus.current);
+    const read = async (): Promise<ChartBarBatch> => {
+      const [bars, daily] = await Promise.all([
+        request<Bar[]>(active, active.url + '&limit=' + limit),
+        intraday && !crypto
+          ? request<Bar[]>(active, active.dailyUrl)
+          : Promise.resolve([]),
+      ]);
+      return { bars, daily };
+    };
+    active.pause = () => {
+      stop?.();
+      stop = undefined;
+    };
+    active.refresh = () => {
+      if (
+        !symbol ||
+        active.disposed ||
+        active.navigating ||
+        active.view.historical ||
+        stop
+      )
+        return;
+      const failed = () =>
+        commit(active, { loading: false, error: 'K 线读取失败，请重试' });
+      if (live && stream && path.startsWith('/bars?')) {
+        const streamPath =
+          active.url.replace('/bars?', '/bars/stream?') +
+          '&limit=' +
+          limit +
+          (intraday && !crypto ? '&daily=1' : '');
+        stop = followMarketBars(
+          '/api/plugins/' + encodeURIComponent(pluginId) + streamPath,
+          read,
+          (batch) => apply(batch, true),
+          (batch) => apply(batch, false),
+          failed,
+        );
+      } else {
+        let cancelled = false;
+        stop = () => {
+          cancelled = true;
+        };
+        void read()
+          .then((batch) => {
+            if (!cancelled) apply(batch, true);
+          })
+          .catch(() => {
+            if (!cancelled) failed();
+          });
       }
-      void poll();
-    }
+    };
+    if (symbol && initialTime !== null && focus.current !== null) {
+      commit(active, { historical: true });
+      void navigate(focus.current);
+    } else active.refresh();
     return () => {
       active.disposed = true;
+      active.pause();
       for (const controller of active.requests) controller.abort();
-      clearTimeout(timer);
     };
     // Each identity owns its requests, pagination and polling lifetime.
   }, [
@@ -166,6 +210,7 @@ export function useMarketBars({
     barsPath,
     initialTime,
     live,
+    stream,
     crypto,
     minuteLimit,
   ]);
@@ -182,6 +227,7 @@ export function useMarketBars({
     if (!active) return false;
     const revision = ++active.revision;
     active.navigating = true;
+    active.pause();
     focus.current = time;
     for (const controller of active.requests) controller.abort();
     commit(active, {
@@ -228,6 +274,7 @@ export function useMarketBars({
       if (!active.disposed && revision === active.revision) {
         active.navigating = false;
         commit(active, { loading: false });
+        active.refresh();
       }
     }
   }
@@ -277,11 +324,12 @@ export function useMarketBars({
       commit(active, {
         bars: mergeBars(active.view.bars, data),
         [hasKey]: data.length === BAR_PAGE_SIZE,
-        // Once the forward page reaches the live tail, polling can safely resume.
+        // Resume the feed after the forward page reaches the live tail.
         ...(live && direction === 'after' && data.length < BAR_PAGE_SIZE
           ? { historical: false }
           : {}),
       });
+      active.refresh();
     } catch {
       if (!active.disposed && revision === active.revision)
         toast.error('读取历史行情失败，请再次拖动或点击重试');

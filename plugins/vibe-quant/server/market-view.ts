@@ -13,12 +13,17 @@ import type { TradeReader } from './trades/service.js';
 import { supports, symbolSchema } from './symbols.js';
 import {
   marketBarsQuery,
-  readMarketBars,
+  readChartBars,
   spotMinuteQuery,
 } from './market-bars.js';
 import { footprintQuery, readFootprint } from './footprint.js';
 import { readVolumeProfile, volumeProfileQuery } from './volume-profile.js';
-import { readMonitorMarketBars } from './signals/market.js';
+import type { SyncWorker } from './worker.js';
+import { streamBars } from './bar-stream.js';
+import {
+  monitorMarketEngine,
+  readMonitorMarketBars,
+} from './signals/market.js';
 import { StrategyError } from './strategies/schema.js';
 import { basisProduct, parseBasisReferences } from '../rolling-basis.js';
 import { basisQuery, readRollingBasis } from './rolling-basis.js';
@@ -41,6 +46,10 @@ export function marketViewRoutes(
     monitors: MonitorStore;
     trades: TradeReader;
     status: (engine?: Engine) => SyncStatus;
+    collectorFor?: (
+      engine: Engine,
+    ) => Pick<SyncWorker, 'collecting' | 'barFeed' | 'pendingBars'> | undefined;
+    checkAccess?: (userId: string) => Promise<void>;
     subscriptionsFor?: (engine: Engine) => StrategySubscriptions | undefined;
   },
 ) {
@@ -214,8 +223,10 @@ export function marketViewRoutes(
       ),
     });
   });
-  api.get('/bars', async (c) => {
-    const { config, store, state, monitors } = get();
+  api.get('/bars/:mode?', async (c) => {
+    const mode = c.req.param('mode');
+    if (mode && mode !== 'stream') return c.notFound();
+    const { config, store, state, monitors, collectorFor, checkAccess } = get();
     const symbol = symbolSchema.safeParse(c.req.query('symbol'));
     const schema =
       symbol.data?.startsWith('BINANCE.') && c.req.query('duration') === '60'
@@ -224,29 +235,62 @@ export function marketViewRoutes(
     const query = schema.safeParse(c.req.query());
     if (!symbol.success || !query.success)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    const monitorId = c.req.query('monitor');
-    if (monitorId) {
+    const { duration, before, after, around, limit } = query.data;
+    const monitor = c.req.query('monitor');
+    const owner = c.get('userId');
+    let engine = marketEngine(config, symbol.data);
+    if (monitor) {
       try {
-        return c.json(
-          await readMonitorMarketBars(
-            monitors,
-            store,
-            c.get('userId'),
-            monitorId,
-            symbol.data,
-            query.data,
-          ),
+        if (!mode)
+          return c.json(
+            await readMonitorMarketBars(
+              monitors,
+              store,
+              owner,
+              monitor,
+              symbol.data,
+              query.data,
+              readChartBars,
+            ),
+          );
+        engine = await monitorMarketEngine(
+          monitors,
+          owner,
+          monitor,
+          symbol.data,
         );
       } catch (error) {
         if (error instanceof StrategyError)
           return c.json({ code: error.code }, error.status);
         throw error;
       }
-    }
-    const engine = marketEngine(config, symbol.data);
-    if (!(await state.viewInstrument(engine, symbol.data)))
+    } else if (!(await state.viewInstrument(engine, symbol.data))) {
       return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
-    return c.json(await readMarketBars(store, engine, symbol.data, query.data));
+    }
+    if (mode === 'stream') {
+      if (before !== undefined || after !== undefined || around !== undefined)
+        return c.json({ code: 'VALIDATION_ERROR' }, 400);
+      const collector = collectorFor?.(engine);
+      if (!collector?.collecting)
+        return c.json({ code: 'REMOTE_COLLECTOR' }, 503);
+      return streamBars({
+        engine,
+        symbol: symbol.data,
+        duration,
+        limit,
+        store,
+        daily: duration === 60 && c.req.query('daily') === '1',
+        feed: collector.barFeed,
+        pending: () => collector.pendingBars(symbol.data),
+        signal: c.req.raw.signal,
+        check: async () => {
+          await checkAccess?.(owner);
+          if (monitor)
+            await monitorMarketEngine(monitors, owner, monitor, symbol.data);
+        },
+      });
+    }
+    return c.json(await readChartBars(store, engine, symbol.data, query.data));
   });
   api.post('/footprint', async (c) => {
     const symbol = symbolSchema.safeParse(c.req.query('symbol'));

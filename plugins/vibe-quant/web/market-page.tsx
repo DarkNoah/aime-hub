@@ -37,6 +37,7 @@ import { isBinanceAnalytics, supportsGex } from '../gex';
 import { ProductSyncPicker } from './components/product-sync-picker';
 import { PaperTradingSection } from './paper-trading/section';
 import type { PaperFill } from '../paper-trading';
+import { selectPaperChartFills } from './trade-markers';
 import type { PaperOrderTarget } from './paper-trading/order-ticket';
 import { MarketOptionPreview } from './components/market-option-preview';
 import { useMarketSearch } from './use-market-search';
@@ -174,6 +175,12 @@ export function MarketPage({
   const marketBars = useMarketBars({
     pluginId,
     symbol: readableSymbol,
+    stream: !(
+      watched?.expired ||
+      watched?.historyOnly ||
+      view?.mode === 'history' ||
+      view?.mode === 'limit'
+    ),
     duration,
     intraday: isIntraday,
     identity,
@@ -228,10 +235,10 @@ export function MarketPage({
     : status?.engine;
   const chartFills = useMemo(
     () =>
-      paperFills?.filter(
-        (fill) => fill.engine === chartEngine && fill.symbol === selected,
-      ),
-    [paperFills, chartEngine, selected],
+      paperFills && chartEngine
+        ? selectPaperChartFills(paperFills, selected, chartEngine)
+        : undefined,
+    [paperFills, selected, chartEngine],
   );
   async function removeMonitor(monitor: NamedMonitor) {
     if (!(await hints.change(monitor, { deleted: true, enabled: false })))

@@ -293,6 +293,10 @@ export async function recordPaperOrder(
     symbol,
     engine,
     kind: instrument.kind,
+    ...(instrument.kind === 'option' &&
+      instrument.underlying && {
+        underlying: instrument.underlying,
+      }),
     name: instrument.name,
     side,
     price,

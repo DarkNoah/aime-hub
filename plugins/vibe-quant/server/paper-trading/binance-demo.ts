@@ -1,6 +1,7 @@
 import type { Instrument, Quote, OrderBook, Bar } from '../../shared.js';
 import { createHmac } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { BigNumber } from 'bignumber.js';
 import {
   isPerpetual,
   type DemoCredentials,
@@ -241,6 +242,40 @@ export class BinanceDemo {
         },
       ];
     });
+  }
+  async perpetualOpening(
+    symbol: string,
+    rules: NonNullable<Instrument['cryptoRules']>,
+  ) {
+    const data = await this.request<{
+      symbol: string;
+      markPrice: string;
+      time: number;
+    }>('futures', '/fapi/v1/premiumIndex', { symbol: apiSymbol(symbol) });
+    const price = new BigNumber(data.markPrice);
+    const validUntil = Number(data.time) / 1000 + 15;
+    if (
+      data.symbol !== apiSymbol(symbol) ||
+      !price.isFinite() ||
+      !price.gt(0) ||
+      !Number.isFinite(validUntil) ||
+      validUntil <= Date.now() / 1000
+    )
+      throw new DemoReject('DEMO_MARK_PRICE_UNAVAILABLE');
+    // Compare whole steps in USDT so an exactly divisible decimal never rounds up.
+    const stepValue = price.times(rules.step);
+    const firstLot = rules.min || rules.step;
+    const extraValue = BigNumber.maximum(
+      0,
+      new BigNumber(rules.minNotional).minus(price.times(firstLot)),
+    );
+    const extraSteps = extraValue
+      .dividedToIntegerBy(stepValue)
+      .plus(extraValue.mod(stepValue).isZero() ? 0 : 1);
+    const minQuantity = extraSteps.times(rules.step).plus(firstLot).toNumber();
+    if (!Number.isFinite(minQuantity) || minQuantity <= 0)
+      throw new DemoReject('PAPER_UNTRADEABLE');
+    return { markPrice: price.toNumber(), validUntil, minQuantity };
   }
   async ticker(symbol: string): Promise<{ quote: Quote; book: OrderBook }> {
     const future = isPerpetual(symbol);

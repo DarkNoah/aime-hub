@@ -1,5 +1,5 @@
 import type { MarketStrategyHint } from '../../signal-types';
-import type { PaperFill } from '../../paper-trading';
+import type { PaperChartFills } from '../trade-markers';
 import { useRef, useState, type ReactNode } from 'react';
 import {
   Button,
@@ -70,7 +70,7 @@ interface MarketChartPanelProps {
   markerTimes?: TradeReplay['markerTimes'];
   riskLevels?: readonly RiskLevelRecord[];
   strategyHints?: readonly MarketStrategyHint[];
-  paperFills?: readonly PaperFill[];
+  paperFills?: PaperChartFills;
   hiddenStrategyIds?: ReadonlySet<string>;
   replayLeadingAction?: ReactNode;
   toolbarActions?: ReactNode | ((replay?: StrategyReplayView) => ReactNode);
