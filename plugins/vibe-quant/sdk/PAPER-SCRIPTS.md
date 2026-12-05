@@ -4,7 +4,9 @@
 
 用 `paper_strategy_list` 取得当前用户的账户 ID。用 `paper_strategy_create(group_id, name, description, source, starts_at?, ends_at?)` 注册。时间用带 UTC 偏移的 ISO 日期时间。提前注册时填写计划生效的具体交易日和时刻，例如北京时间后缀 `+08:00`。省略开始时间立即监听，省略结束时间持续运行。允许跨日、多次进出场。宿主绑定创建时的聊天线程。
 
-脚本是同步 JavaScript。在源码中声明 `const signalSymbol`（智能选约的信号品种，如 IM 主连或实际期货合约）、可选的 `const symbols`（补充监听的完整标的代码）和 `function onMarket(market)`。可以监听 IM、MO、指数和股票，以账户当前行情源及采集订阅为准。不得访问网络、文件、TqSdk 或调用其他工具。脚本在每个非空行情批次重新求值，跨批次状态写入 JSON 对象 `state`。
+加密货币账户使用 USDT。币安现货使用 `BINANCE.BTCUSDT` 等代码，`enter("long", 0.001)` 买入基础币，`exit(entryId, quantity?)` 卖出。USDT 永续使用 `BINANCE.BTCUSDT-PERP`，`enter("short", 0.001, 5)` 以 5 倍开空，`long` 开多，省略杠杆使用账户默认值。加密策略直接交易 `signalSymbol`，监听、成交和持仓使用同一市场代码。数量遵循交易对的市价单步长和限额。开平仓用当时的买一或卖一加滑点，现货买卖费率和永续费率可分别设置。账户共用 USDT 可用余额，各笔永续开仓记录独立杠杆。永续浮盈按最新成交价估值，资金费、维持保证金和自动强平暂未模拟。
+
+脚本是同步 JavaScript。在源码中声明 `const signalSymbol`（国内账户的选约信号品种，或加密账户的交易对）、可选的 `const symbols`（补充监听的完整标的代码）和 `function onMarket(market)`。可监听的标的由账户类型和已启用的行情源决定。不得访问网络、文件、TqSdk 或调用其他工具。脚本在每个非空行情批次重新求值，跨批次状态写入 JSON 对象 `state`。
 
 | 接口 | 含义 |
 | --- | --- |
@@ -12,8 +14,8 @@
 | `market.ticks` | 采集器提供的逐笔快照，含 symbol、timeNs、tickId（十进制字符串）、last、bid、ask、volume、amount、tradingDay。量额是累计值。主连的 Tick 使用实际合约代码。 |
 | `market.bars`、`market.orderBooks` | 新收盘的日内 K 线（time 是起始秒，duration 是周期秒）和盘口快照。 |
 | `market.receivedAt`、`market.gap` | 批次接收时间（Unix 秒）。服务重启、切换采集器或游标失效后，第一批新行情携带 gap；重新开始计时、区间计数等连续条件。 |
-| `enter("long", lots=1)`、`enter("short", lots=1)` | 方向信号分别买入 Call、Put。后台将信号品种解析为实际合约，用用户已同步的期权链、最近已收盘的同一分钟行情和 SDK 的“三分之一时间价值”规则选约。每次调用是一次开仓，请用条件边沿或持仓判断控制重复。 |
-| `positions` | 本账户本策略名的实际持仓快照，包括 entryId、symbol（买入的期权）、direction（信号方向）、quantity、entryPrice（权利金成本）、entryTime（该仓位首笔未平开仓的模拟成交时间，Unix 秒）。持仓合约自动加入监听。 |
+| `enter("long", lots=1)`、`enter("short", lots=1)` | 国内账户的方向信号分别买入 Call、Put。后台将信号品种解析为实际合约，用用户已同步的期权链、最近已收盘的同一分钟行情和 SDK 的“三分之一时间价值”规则选约。每次调用是一次开仓，请用条件边沿或持仓判断控制重复。 |
+| `positions` | 本账户本策略名的实际持仓快照，包括 entryId、symbol（实际成交标的）、direction（信号方向）、quantity、entryPrice（开仓成本价）、leverage（永续开仓杠杆）、entryTime（该仓位首笔未平开仓的模拟成交时间，Unix 秒）。持仓合约自动加入监听。 |
 | `exit(entryId, lots?)` | 平指定的实际持仓，默认全部，按模拟交易模块的最新有效报价成交。可在信号价格、实际权利金或移动止盈止损条件到达时调用。 |
 | `lastOrders` | 最近一批委托结果，每条含 action 和 fill 或 error。无合格合约、报价过期等会拒单。positions 和 lastOrders 在下一批行情更新，以实际成交确认仓位。 |
 | `triggerAgent(prompt)` | 把 prompt 作为用户消息投递到创建线程，由该线程的 Agent 处理。交易与投递意图随脚本状态一起保存。一次触发一次消息；持续触发应按用户要求设置冷却、重新武装条件及交易时段。 |

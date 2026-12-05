@@ -23,7 +23,7 @@ export function createPaperStrategyTools(
         id: 'plugin_vibe_quant_paper_strategy_guide',
         title: '临时模拟策略脚本指南',
         description:
-          '编写或修改实时临时脚本前读取。包含监听缓存行情、智能选约入场、持仓风控、持续事件和主动触发原会话的脚本接口与例子。',
+          '编写或修改实时临时脚本前读取。包含监听行情、国内期权智能选约、Binance 现货和 USDT 永续下单、持仓风控及触发原会话的接口与例子。',
         inputSchema: z.object({}),
         execute: (_, execution) =>
           run(execution, async (_deps, _actor, signal) => {

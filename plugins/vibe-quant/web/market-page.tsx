@@ -390,7 +390,7 @@ export function MarketPage({
     if (!paperBusy) setPaperTicket({ symbol });
   }
   const crypto = item?.kind === 'crypto';
-  const tradeButton = !crypto && (
+  const tradeButton = (
     <Button
       size="sm"
       variant={paperTicket ? 'secondary' : 'outline'}

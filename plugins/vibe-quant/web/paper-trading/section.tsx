@@ -151,13 +151,20 @@ export function PaperTradingSection({
     try {
       if (form === 'edit') {
         if (!account) return;
-        const { entryFee, exitFee, slippageTicks } = settings;
+        const { entryFee, exitFee, slippageTicks, leverage, perpetualFeePct } =
+          settings;
         const updated = await pluginRequest<PaperAccount>(
           pluginId,
           '/paper-trading/groups/' + account.id,
           {
             method: 'PATCH',
-            body: JSON.stringify({ entryFee, exitFee, slippageTicks }),
+            body: JSON.stringify({
+              entryFee,
+              exitFee,
+              slippageTicks,
+              leverage,
+              perpetualFeePct,
+            }),
           },
         );
         setList(
@@ -249,6 +256,9 @@ export function PaperTradingSection({
                     {list.groups.map((g) => (
                       <SelectItem key={g.id} value={g.id}>
                         {g.name}
+                        {g.settings.accountType === 'crypto'
+                          ? ' · 加密货币'
+                          : ''}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -300,6 +310,12 @@ export function PaperTradingSection({
             {(form === 'create' || (form === 'edit' && account)) && (
               <AccountDialog
                 account={form === 'edit' ? account : undefined}
+                initialType={
+                  form === 'create' &&
+                  (ticket?.symbol || marketSymbol).startsWith('BINANCE.')
+                    ? 'crypto'
+                    : 'domestic'
+                }
                 busy={busy}
                 onClose={() => setForm(undefined)}
                 onSave={saveAccount}
@@ -315,7 +331,9 @@ export function PaperTradingSection({
                 key={selected + ':' + engine + ':' + ledgerVersion}
                 pluginId={pluginId}
                 account={account}
-                engine={engine}
+                engine={
+                  account.settings.accountType === 'crypto' ? 'binance' : engine
+                }
                 target={ticket}
                 onTargetChange={onTicketChange}
                 busy={busy}

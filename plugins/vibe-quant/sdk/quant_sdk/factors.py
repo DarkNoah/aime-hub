@@ -6,7 +6,6 @@ from math import isfinite
 from pathlib import Path
 import sys
 import types
-from uuid import UUID
 
 
 class Factor:
@@ -95,19 +94,24 @@ class PublishedFactor(Factor):
 
 
 def load_factor(version_id):
-    """Use a literal published UUID: load_factor('...'). Host bundles it per run.
+    """Load a published factor by name, factor ID or pinned version ID.
 
-    For standalone SDK use, export factor-library.json beside your run command.
-    Network lookup and mutable 'latest' references are intentionally unsupported.
+    Use a literal such as load_factor("均线偏离度"). The host resolves names
+    before each run. Standalone runs use the same exported factor-library.json.
     """
-    if str(UUID(version_id)) != version_id:
-        raise ValueError('请使用已发布因子的完整版本 ID')
+    reference = version_id  # Keep the existing version_id keyword for SDK callers.
+    if not isinstance(reference, str) or not reference.strip():
+        raise ValueError('请输入因子名称、因子 ID 或版本 ID')
     path = Path.cwd() / 'factor-library.json'
     if not path.is_file():
-        raise ValueError('缺少因子版本快照；请使用 load_factor("版本ID") 的字面量调用')
-    record = json.loads(path.read_text(encoding='utf-8')).get(version_id)
-    if not record:
-        raise ValueError(f'运行快照不包含因子版本 {version_id}，请使用字面量版本 ID')
+        raise ValueError('缺少因子版本快照，请使用 load_factor("因子名称") 的字面量调用')
+    records = json.loads(path.read_text(encoding='utf-8'))
+    if reference not in records:
+        version_id = next((key for key, row in records.items()
+                           if reference in row.get('references', [])), None)
+    if version_id is None:
+        raise ValueError(f'运行快照不包含因子「{reference}」，请使用因子名称或 ID 的字面量调用')
+    record = records[version_id]
     if sha256(record['source'].encode()).hexdigest() != record['source_hash']:
         raise ValueError('因子版本源码校验失败')
     return PublishedFactor(factor_from_source(record['source'], 'factor_' + version_id.replace('-', '_')),

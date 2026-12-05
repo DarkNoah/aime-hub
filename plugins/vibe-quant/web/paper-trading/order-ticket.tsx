@@ -10,6 +10,13 @@ import {
   paperCapitalRequired,
   paperCloseLots,
   paperFee,
+  isPerpetual,
+  paperMaxLeverage,
+  paperQuantityUnit,
+  validPaperSize,
+  withinPaperNotionalLimits,
+  paperCurrency,
+  paperExecutionFee,
   paperFutureProduct,
   paperPnl,
   type PaperMark,
@@ -23,7 +30,7 @@ import {
 import { PaperInstrumentPicker } from './instrument-picker';
 import { dateTime, number } from '../strategies/format';
 import { useMarketView } from '../use-market-view';
-import { priceText, unit } from './records';
+import { priceText } from './records';
 
 const messages: Record<string, string> = {
   PAPER_QUOTE_UNAVAILABLE: '当前合约暂无可成交的实时报价',
@@ -33,7 +40,9 @@ const messages: Record<string, string> = {
   PAPER_ENGINE_CHANGED: '行情源已切换，请重新打开交易单',
   PAPER_GROUP_MISSING: '交易账户不存在或无权访问',
   PAPER_INSUFFICIENT_FUNDS: '账户可用资金不足',
-  PAPER_UNTRADEABLE: '请选择可交易的股票、期货或期权合约',
+  PAPER_UNTRADEABLE: '该标的当前不可交易，请检查交易规则和行情状态',
+  PAPER_ACCOUNT_TYPE_MISMATCH: '请选择与标的市场匹配的模拟账户',
+  PAPER_NOTIONAL_LIMIT: '成交额超出该交易对的市价单限额',
   PAPER_INVALID_ORDER: '请核对交易方向和数量',
 };
 
@@ -91,9 +100,28 @@ export function OrderTicket({
   const view = useMarketView(pluginId, activeSymbol, 0, engine, 'paper');
   const item = view?.view?.instrument;
   const stock = item?.kind === 'stock';
-  const step = stock ? 100 : 1;
+  const crypto = account.settings.accountType === 'crypto';
+  const perpetual = isPerpetual(symbol);
+  const currency = paperCurrency(account.settings);
+  const [leverageInput, setLeverage] = useState<string>();
+  const leverage = perpetual
+    ? (closing?.entry.leverage ??
+      Number(leverageInput ?? account.settings.leverage ?? 1))
+    : 1;
+  const step = item?.cryptoRules?.step ?? (stock ? 100 : 1);
+  const defaultSize = item?.cryptoRules
+    ? Math.max(step, item.cryptoRules.min)
+    : step;
+  const quantityUnit = item
+    ? paperQuantityUnit(
+        item.kind === 'continuous' ? 'future' : item.kind,
+        symbol,
+      )
+    : '手';
   const size =
-    quantity === undefined ? (closing?.remaining ?? step) : Number(quantity);
+    quantity === undefined
+      ? (closing?.remaining ?? defaultSize)
+      : Number(quantity);
   const now = Date.now() / 1000;
   const { settings } = account;
   const price = executionPrice(
@@ -108,24 +136,30 @@ export function OrderTicket({
   const multiplier =
     sale?.cost.multiplier ??
     closing?.cost.multiplier ??
-    (stock ? 1 : item?.volumeMultiple);
+    (stock || item?.kind === 'crypto' ? 1 : item?.volumeMultiple);
   const notional =
     price !== null && multiplier && size > 0 ? price * size * multiplier : null;
   const fee =
     notional === null
       ? null
-      : paperFee(closeId ? settings.exitFee : settings.entryFee, notional);
+      : paperFee(
+          paperExecutionFee(settings, symbol, !!closeId),
+          notional,
+          crypto,
+        );
   const required =
     item && paperTradable(item) && !closeId && notional !== null && fee !== null
-      ? paperCapitalRequired(item.kind, notional, fee)
+      ? paperCapitalRequired(item.kind, notional, fee, leverage)
       : null;
   function orderIssue() {
     if (!engine) return '等待行情引擎连接';
+    if (symbol && crypto !== symbol.startsWith('BINANCE.'))
+      return '请选择与标的市场匹配的模拟账户，或切换交易标的';
     if (!activeSymbol) return '请选择交易标的';
     if (view?.error) return '行情连接失败，正在重试';
     if (!item) return '正在读取合约…';
     if (view?.view?.mode === 'history') return '此标的仅有历史行情';
-    if (!paperTradable(item)) return '请选择实际合约或股票';
+    if (!paperTradable(item)) return '该标的暂不可交易，请检查交易规则及行情';
     if (view?.view?.mode === 'limit') return '实时订阅名额已满';
     if (!multiplier) return '等待合约乘数同步';
     if (closeId && !closing) return '该笔持仓已平仓';
@@ -136,14 +170,19 @@ export function OrderTicket({
       return settings.slippageTicks
         ? '等待可按账户滑点成交的实时报价'
         : '等待可成交的实时报价';
-    if (
-      !Number.isSafeInteger(size) ||
-      size <= 0 ||
-      size > 2147483647 ||
-      size % step !== 0 ||
-      (closing && size > closing.remaining)
-    )
+    if (!validPaperSize(item, size) || (closing && size > closing.remaining))
       return '请核对交易数量';
+    if (
+      !Number.isInteger(leverage) ||
+      leverage < 1 ||
+      leverage > paperMaxLeverage
+    )
+      return '请核对永续杠杆倍数';
+    if (
+      notional !== null &&
+      !withinPaperNotionalLimits(item, notional, !!closing)
+    )
+      return '请核对交易对的最小或最大成交额';
     if (required !== null && required > availableCash)
       return messages.PAPER_INSUFFICIENT_FUNDS;
     return '';
@@ -157,6 +196,7 @@ export function OrderTicket({
       engine: view?.view?.engine ?? engine,
       symbol: activeSymbol,
       quantity: size,
+      ...(perpetual && !closeId && { leverage }),
       side,
       entryId: closeId,
     };
@@ -179,7 +219,7 @@ export function OrderTicket({
       onFill(fill);
       if (closing) onChange({ symbol });
       toast.success(
-        `已模拟成交 ${fill.symbol} · ${fill.quantity} ${unit(fill.kind)} · ${priceText(fill.price)}`,
+        `已模拟成交 ${fill.symbol} · ${fill.quantity} ${paperQuantityUnit(fill.kind, fill.symbol)} · ${priceText(fill.price)}`,
       );
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
@@ -217,6 +257,7 @@ export function OrderTicket({
               </Button>
             )}
           <PaperInstrumentPicker
+            crypto={crypto}
             pluginId={pluginId}
             product={
               paperFutureProduct(symbol) ??
@@ -258,24 +299,40 @@ export function OrderTicket({
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {item && (
               <Badge variant="secondary">
-                {stock
-                  ? '股票 · T+1'
-                  : item.kind === 'option'
-                    ? '期权'
-                    : '期货'}
+                {item.kind === 'crypto'
+                  ? perpetual
+                    ? 'USDT 永续'
+                    : 'USDT 现货 · 1×'
+                  : stock
+                    ? '股票 · T+1'
+                    : item.kind === 'option'
+                      ? '期权'
+                      : '期货'}
               </Badge>
             )}
-            {!!multiplier && !stock && <span>每手乘数 {multiplier}</span>}
+            {!!multiplier && !stock && !crypto && (
+              <span>每手乘数 {multiplier}</span>
+            )}
+            {item?.cryptoRules && (
+              <span>
+                数量步长 {priceText(step)} {quantityUnit}
+                {(!perpetual || !closing) &&
+                  item.cryptoRules.minNotional > 0 &&
+                  ` · 最低成交额 ${priceText(item.cryptoRules.minNotional)} USDT`}
+                {item.cryptoRules.maxNotional !== undefined &&
+                  ` · 最高成交额 ${priceText(item.cryptoRules.maxNotional)} USDT`}
+              </span>
+            )}
             {closing && (
               <span>
-                可离场 {closing.remaining} {unit(closing.entry.kind)} ·{' '}
+                可离场 {closing.remaining} {quantityUnit} ·{' '}
                 {closing.entry.kind === 'option' ? '持仓均价' : '开仓价'}{' '}
                 {priceText(closing.cost.entryPrice)}
               </span>
             )}
           </div>
           <div className="flex flex-wrap items-end gap-3">
-            {!closing && item?.kind === 'future' && (
+            {!closing && (item?.kind === 'future' || perpetual) && (
               <div className="flex gap-1">
                 {(['long', 'short'] as const).map((s) => (
                   <Button
@@ -293,7 +350,7 @@ export function OrderTicket({
             )}
             <div className="grid gap-1.5">
               <Label htmlFor="paper-size">
-                {closing ? '离场数量' : '开仓数量'}（{stock ? '股' : '手'}）
+                {closing ? '离场数量' : '开仓数量'}（{quantityUnit}）
               </Label>
               <Input
                 id="paper-size"
@@ -302,11 +359,26 @@ export function OrderTicket({
                 min={step}
                 step={step}
                 max={closing?.remaining}
-                value={quantity ?? closing?.remaining ?? step}
+                value={quantity ?? closing?.remaining ?? defaultSize}
                 disabled={busy}
                 onChange={(e) => setQuantity(e.target.value)}
               />
             </div>
+            {perpetual && (
+              <Label className="grid gap-1.5">
+                杠杆（倍）
+                <Input
+                  className="w-24"
+                  type="number"
+                  min="1"
+                  max={paperMaxLeverage}
+                  step="1"
+                  value={leverageInput ?? leverage}
+                  disabled={busy || !!closing}
+                  onChange={(e) => setLeverage(e.target.value)}
+                />
+              </Label>
+            )}
             <Button
               disabled={!!blocked || !ready || busy}
               onClick={() => void submit()}
@@ -314,12 +386,12 @@ export function OrderTicket({
               {busy
                 ? '成交中…'
                 : closing
-                  ? stock || item?.kind === 'option'
+                  ? stock || item?.kind === 'option' || (crypto && !perpetual)
                     ? '卖出离场'
                     : side === 'long'
                       ? '卖出平多'
                       : '买入平空'
-                  : stock || item?.kind === 'option'
+                  : stock || item?.kind === 'option' || (crypto && !perpetual)
                     ? '买入'
                     : side === 'long'
                       ? '买入开多'
@@ -343,19 +415,27 @@ export function OrderTicket({
                         0,
                       ),
                   )}{' '}
-                  元
+                  {currency}
                 </>
               )}
             </p>
           )}
           <p role="status" className="text-xs text-muted-foreground">
             {blocked ||
-              (engine === 'tdx'
+              (engine === 'tdx' || crypto
                 ? '按实时对手价模拟成交'
                 : '按提交时的最新价模拟成交')}
             {!blocked && ' · 参考成交价 ' + priceText(price)}
-            {fee !== null && ' · 预计手续费 ' + number(fee) + ' 元'}
-            {required !== null && ' · 所需资金 ' + number(required) + ' 元'}
+            {fee !== null &&
+              ' · 预计手续费 ' +
+                (crypto ? priceText(fee) : number(fee)) +
+                ' ' +
+                currency}
+            {required !== null &&
+              ' · 所需资金 ' +
+                (crypto ? priceText(required) : number(required)) +
+                ' ' +
+                currency}
           </p>
         </>
       )}

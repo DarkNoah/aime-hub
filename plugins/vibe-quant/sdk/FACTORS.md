@@ -24,14 +24,18 @@ class MovingAverageDistance(Factor):
 
 ## 策略调用
 
-先发布因子，取得版本 ID。使用 `load_factor("完整版本ID")` 字面量调用，主机自动收集该版本及其依赖的源代码与默认参数，写入本次运行的 `factor-library.json`，并保存在回测产物与 manifest.factor_versions 中。不支持动态拼接、变量版本 ID、别名函数名或隐式最新版本。因子间引用也使用同样语法，不允许循环依赖。
+将上面的示例以“均线偏离度”为名称保存并发布，策略中就可以写 `load_factor("均线偏离度")`。因子名称和因子 ID 都指向本次运行开始时的最新已发布版本。需要跨运行固定某一版时，传该版本的 ID。因子间引用使用同样的字符串字面量写法。
+
+创建或改名时，名称在整个因子库中查重，忽略首尾空格和大小写。内置库中有同名公式时，用库名限定，例如 `load_factor("WorldQuant Alpha101/ALPHA001")`。已有同名的自定义因子可通过因子 ID 区分。
+
+主机会收集脚本中直接调用 `load_factor` 的字符串字面量，递归保存实际版本、引用名称、源码和默认参数。本次运行使用同一份 `factor-library.json` 快照，回测产物的 `manifest.factor_versions` 也会记录这些版本。动态拼接、变量引用和循环依赖均不支持。
 
 ```python
 from quant_sdk import Strategy, load_factor
 
 class FactorStrategy(Strategy):
     def on_start(self, ctx):
-        self.factor = load_factor("替换为已发布版本ID")
+        self.factor = load_factor("均线偏离度")
         ctx.data.subscribe(ctx.params['symbol'], ctx.params.get('duration', 86400))
 
     def on_bar(self, ctx, bar):
@@ -65,7 +69,7 @@ class FactorStrategy(Strategy):
 内置时序因子继承 `quant_sdk.alpha.ExpressionFactor`，适用前述 `value()` 调用。横截面因子需要固定合约池同日数据，不能以单合约时序排名替代；宿主分析会调用 `evaluate_panel`，独立 SDK 用法：
 
 ```python
-factor = load_factor("已发布的横截面因子版本ID")
+factor = load_factor("WorldQuant Alpha101/ALPHA001")
 # histories 的每个值都是按时间递增、只包含当前时钟已收盘日线的 Bar 列表。
 # 不要传入未来数据。每个所选合约每天只能有一根日线。
 values = factor.evaluate_panel(histories)  # pandas.DataFrame：交易日 × 合约

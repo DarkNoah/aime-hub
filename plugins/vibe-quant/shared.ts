@@ -1,6 +1,10 @@
 export type InstrumentKind =
   'stock' | 'future' | 'option' | 'continuous' | 'crypto';
 export type Engine = 'tqsdk' | 'tushare' | 'tdx' | 'binance';
+export const isPerpetual = (symbol: string) =>
+  symbol.startsWith('BINANCE.') && symbol.endsWith('-PERP');
+export const marketDayOffset = (symbol: string) =>
+  isPerpetual(symbol) ? 0 : 8 * 3600;
 export interface Instrument {
   symbol: string;
   name: string;
@@ -8,6 +12,14 @@ export interface Instrument {
   exchange: string;
   product: string;
   priceTick: number;
+  /** Public Binance exchangeInfo limits for a market order in base-asset units. */
+  cryptoRules?: {
+    step: number;
+    min: number;
+    max: number;
+    minNotional: number;
+    maxNotional?: number;
+  };
   underlying: string;
   assetClass?: 'stock' | 'index' | 'fund';
   optionRight?: 'C' | 'P';

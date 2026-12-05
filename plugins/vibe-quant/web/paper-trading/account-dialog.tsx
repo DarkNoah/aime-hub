@@ -18,6 +18,9 @@ import {
 } from '@app/plugin-ui';
 import {
   defaultPaperSettings,
+  defaultCryptoSettings,
+  paperMaxLeverage,
+  type PaperAccountType,
   type PaperAccount,
   type PaperAccountSettings,
   type PaperFeeRule,
@@ -67,16 +70,24 @@ function FeeField({
 
 export function AccountDialog({
   account,
+  initialType,
   busy,
   onClose,
   onSave,
 }: {
   account?: PaperAccount;
+  initialType?: PaperAccountType;
   busy: boolean;
   onClose: () => void;
   onSave: (name: string, settings: PaperAccountSettings) => void;
 }) {
-  const settings = account?.settings ?? defaultPaperSettings;
+  const [type, setType] = useState<PaperAccountType>(
+    account?.settings.accountType ?? initialType ?? 'domestic',
+  );
+  const crypto = type === 'crypto';
+  const settings: PaperAccountSettings =
+    account?.settings ??
+    (crypto ? defaultCryptoSettings : defaultPaperSettings);
   return (
     <Dialog
       open
@@ -91,8 +102,8 @@ export function AccountDialog({
           </DialogTitle>
           <DialogDescription className="break-words">
             {account
-              ? `「${account.name}」的新设置从下一笔手动或策略成交开始生效。`
-              : '手动下单和账户内的策略共用资金与成交设置。'}
+              ? `「${account.name}」的新设置从下一笔成交开始生效。`
+              : '手动下单、AI 下单和模拟策略共用本账户的资金与成交设置。'}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -102,13 +113,20 @@ export function AccountDialog({
             const form = new FormData(event.currentTarget);
             const fee = (field: string): PaperFeeRule => ({
               mode:
-                form.get(field + 'Mode') === 'percent' ? 'percent' : 'fixed',
+                crypto || form.get(field + 'Mode') === 'percent'
+                  ? 'percent'
+                  : 'fixed',
               value: Number(form.get(field)),
             });
             onSave(account?.name ?? String(form.get('name')).trim(), {
               initialCapital:
                 account?.settings.initialCapital ??
                 Number(form.get('initialCapital')),
+              ...(crypto && {
+                accountType: 'crypto' as const,
+                leverage: Number(form.get('leverage')),
+                perpetualFeePct: Number(form.get('perpetualFeePct')),
+              }),
               entryFee: fee('entryFee'),
               exitFee: fee('exitFee'),
               slippageTicks: Number(form.get('slippageTicks')),
@@ -132,29 +150,102 @@ export function AccountDialog({
                       autoComplete="off"
                     />
                   </Label>
+                  <div className="grid gap-2">
+                    <Label htmlFor="paper-account-type">账户类型</Label>
+                    <Select
+                      value={type}
+                      onValueChange={(value) =>
+                        setType(value as PaperAccountType)
+                      }
+                    >
+                      <SelectTrigger id="paper-account-type">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="domestic">
+                          国内期权（含股票、期货）
+                        </SelectItem>
+                        <SelectItem value="crypto">
+                          加密货币（Binance）
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                   <Label className="grid gap-2">
-                    初始资金（元）
+                    初始资金（{crypto ? 'USDT' : '元'}）
                     <Input
+                      key={type}
                       name="initialCapital"
                       type="number"
                       required
                       min="0.01"
                       step="0.01"
-                      defaultValue={defaultPaperSettings.initialCapital}
+                      defaultValue={settings.initialCapital}
                     />
                   </Label>
                 </>
               )}
-              <FeeField
-                label="入场手续费"
-                field="entryFee"
-                rule={settings.entryFee}
-              />
-              <FeeField
-                label="离场手续费"
-                field="exitFee"
-                rule={settings.exitFee}
-              />
+              {crypto ? (
+                <>
+                  {(
+                    [
+                      [
+                        'entryFee',
+                        '现货买入手续费（%）',
+                        settings.entryFee.value,
+                      ],
+                      [
+                        'exitFee',
+                        '现货卖出手续费（%）',
+                        settings.exitFee.value,
+                      ],
+                      [
+                        'perpetualFeePct',
+                        '永续开平仓手续费（%）',
+                        settings.perpetualFeePct,
+                      ],
+                    ] as const
+                  ).map(([field, label, value]) => (
+                    <Label key={field} className="grid gap-2">
+                      {label}
+                      <Input
+                        name={field}
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="any"
+                        required
+                        defaultValue={value}
+                      />
+                    </Label>
+                  ))}
+                  <Label className="grid gap-2">
+                    永续默认杠杆（倍）
+                    <Input
+                      name="leverage"
+                      type="number"
+                      min="1"
+                      max={paperMaxLeverage}
+                      step="1"
+                      required
+                      defaultValue={settings.leverage}
+                    />
+                  </Label>
+                </>
+              ) : (
+                <>
+                  <FeeField
+                    label="入场手续费"
+                    field="entryFee"
+                    rule={settings.entryFee}
+                  />
+                  <FeeField
+                    label="离场手续费"
+                    field="exitFee"
+                    rule={settings.exitFee}
+                  />
+                </>
+              )}
               <Label className="grid gap-2">
                 滑点（最小跳动数）
                 <Input

@@ -59,6 +59,7 @@ plugins/vibe-quant/**/__pycache__/
 !apps/server/src/modules/group-chats/*.test.ts
 !apps/server/src/modules/agents/hidden.test.ts
 !plugins/vibe-quant/tests/strategy-notifications.test.ts
+!plugins/vibe-quant/tests/factor-references.test.ts
 !plugins/vibe-quant/tests/signal-monitor.test.ts
 !plugins/vibe-quant/tests/signal-worker.test.ts
 !plugins/vibe-quant/tests/order-book-query.test.ts

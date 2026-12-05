@@ -8,11 +8,13 @@ import type {
   BacktestLogs,
   BacktestTradePage,
   BacktestView,
+  PeriodTradeCounts,
 } from '../../backtest-view-types.js';
 import {
   closedTradeWinRate,
   resultTradeRecords,
 } from '../../strategy-trades.js';
+import { dateAt } from '../trades/types.js';
 import type { StrategyStore } from './store.js';
 
 export const TRADE_PAGE_SIZE = 20;
@@ -70,6 +72,66 @@ export function tradePage(
   };
 }
 
+// Older reports may lack a matching fill. Use the first account observation
+// at or after execution, which also carries the exchange's night-session date.
+function observedTradingDay(
+  curve: BacktestResult['equity_curve'],
+  time: number,
+) {
+  let low = 0;
+  let high = curve.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (curve[mid].time < time) low = mid + 1;
+    else high = mid;
+  }
+  return curve[low]?.trading_day || dateAt(time);
+}
+
+function periodTradeCounts(result: BacktestResult) {
+  const fillDays = new Map<string, string>();
+  const fillKey = (symbol: string, time: number, signal: unknown) =>
+    JSON.stringify([symbol, time, signal]);
+  for (const fill of result.fills ?? []) {
+    if (
+      fill.offset === 'close' &&
+      typeof fill.symbol === 'string' &&
+      typeof fill.time === 'number' &&
+      typeof fill.trading_day === 'string' &&
+      fill.trading_day
+    ) {
+      fillDays.set(
+        fillKey(fill.symbol, fill.time, fill.signal_id),
+        fill.trading_day,
+      );
+    }
+  }
+  const periods: Record<string, PeriodTradeCounts> = {};
+  for (const trade of result.trades) {
+    if (!Number.isFinite(trade.net_pnl) || !Number.isFinite(trade.exit_time))
+      continue;
+    const day =
+      fillDays.get(
+        fillKey(trade.symbol, trade.exit_time, trade.exit_signal_id),
+      ) ?? observedTradingDay(result.equity_curve ?? [], trade.exit_time);
+    const outcome =
+      trade.net_pnl > 0
+        ? 'winning_trades'
+        : trade.net_pnl < 0
+          ? 'losing_trades'
+          : 'breakeven_trades';
+    for (const period of [day.slice(0, 7), day.slice(0, 4)]) {
+      const counts = (periods[period] ??= {
+        winning_trades: 0,
+        losing_trades: 0,
+        breakeven_trades: 0,
+      });
+      counts[outcome]++;
+    }
+  }
+  return periods;
+}
+
 export function prepareResultView(
   result: BacktestResult,
   manifest: Record<string, unknown> | null,
@@ -89,6 +151,7 @@ export function prepareResultView(
       curve_points: result.equity_curve?.length ?? 0,
       monthly_returns: result.monthly_returns,
       yearly_returns: result.yearly_returns,
+      period_trade_counts: periodTradeCounts(result),
       closed_win_rate: closedTradeWinRate(result),
       trades: tradePage(trades, 0),
     },

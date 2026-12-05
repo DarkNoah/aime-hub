@@ -455,14 +455,14 @@ export class MarketStore extends ClickHouseClient {
       before === undefined
         ? Math.floor(Date.now() / 1000) + 86400
         : period
-          ? Math.max(0, periodStart(before, duration))
+          ? Math.max(0, periodStart(before, duration, symbol))
           : before;
     // Derived periods must start at a full group when paging forward.
     const lowerBoundary =
       after === undefined
         ? undefined
         : period
-          ? nextPeriodStart(after, duration) - 1
+          ? nextPeriodStart(after, duration, symbol) - 1
           : after;
     const text = await this.request(
       // The column matcher also reads older schemas through SELECT-only accounts.
@@ -515,7 +515,7 @@ export class MarketStore extends ClickHouseClient {
     const [left, right] = await Promise.all([
       this.bars(engine, symbol, duration, {
         before: derivedPeriod(duration, undefined, engine)
-          ? nextPeriodStart(time, duration)
+          ? nextPeriodStart(time, duration, symbol)
           : time + 1,
         limit,
       }),
@@ -529,7 +529,7 @@ export class MarketStore extends ClickHouseClient {
       previous &&
       time <
         (derivedPeriod(duration, undefined, engine)
-          ? nextPeriodStart(previous.time, duration)
+          ? nextPeriodStart(previous.time, duration, symbol)
           : previous.time + duration);
     const usePrevious =
       previous &&

@@ -1989,3 +1989,172 @@ test(
     assert.deepEqual(errors, []);
   },
 );
+
+test(
+  'Binance paper trading creates a crypto account and submits perpetual and spot orders',
+  { timeout: 90000 },
+  async (t) => {
+    const { page, marketUrl, errors } = await marketBrowser(t);
+    const spot = 'BINANCE.BTCUSDT';
+    const perp = spot + '-PERP';
+    const pairs = [spot, perp].map((symbol) => ({
+      symbol,
+      name: symbol === spot ? 'BTC/USDT' : 'BTC/USDT 永续',
+      exchange: 'BINANCE',
+      product: 'BTC',
+      kind: 'crypto',
+      priceTick: 0.1,
+      volumeMultiple: 1,
+      underlying: '',
+      expired: false,
+      enabled: true,
+      cryptoRules: { step: 0.001, min: 0.001, max: 100, minNotional: 5 },
+    }));
+    let account;
+    const orders = [],
+      fills = [];
+    await page.route('**/api/plugins/vibe-quant/**', async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const path = url.pathname.replace('/api/plugins/vibe-quant/', '');
+      const time = Date.now() / 1000;
+      let json = [];
+      if (path === 'watchlist') json = pairs;
+      else if (path === 'snapshot')
+        json = {
+          status: {
+            engine: 'binance',
+            state: 'syncing',
+            message: 'Binance 行情采集中',
+          },
+          engines: ['tqsdk', 'binance'],
+          quotes: pairs.map(({ symbol }) => ({ symbol, time, last: 50000 })),
+          orderBooks: [],
+        };
+      else if (path.startsWith('market-view/') && request.method() === 'POST')
+        json = {
+          instrument: pairs.find(
+            (i) => i.symbol === request.postDataJSON().symbol,
+          ),
+          engine: 'binance',
+          mode: 'live',
+          availableDurations: [60],
+        };
+      else if (path === 'product-sync')
+        json = { options: [], matched: 0, ready: 0 };
+      else if (path.endsWith('monitors/positions'))
+        json = {
+          strategies: [],
+          monitors: [],
+          open: [],
+          history: [],
+          monthly: [],
+          next: null,
+        };
+      else if (path === 'paper-trading/groups') {
+        if (request.method() === 'POST') {
+          account = { id: 'crypto-account', ...request.postDataJSON() };
+          json = account;
+        } else
+          json = {
+            owner: 'market-reader',
+            groups: account ? [account] : [],
+            selectedGroupId: account?.id ?? null,
+          };
+      } else if (path.endsWith('/activity'))
+        json = { latest: fills.at(-1)?.id ?? null, strategies: [] };
+      else if (path === 'paper-trading/groups/crypto-account') json = fills;
+      else if (path === 'paper-trading/instruments') {
+        assert.equal(url.searchParams.get('accountType'), 'crypto');
+        json = { items: pairs, nextCursor: null };
+      } else if (path === 'paper-trading/marks')
+        json = request.postDataJSON().symbols.map((symbol) => ({
+          symbol,
+          price: 50000,
+          buy: 50001,
+          sell: 49999,
+          time,
+          executionTime: time,
+          validUntil: time + 90,
+        }));
+      else if (path.endsWith('/orders')) {
+        const order = request.postDataJSON();
+        orders.push(order);
+        json = {
+          ...order,
+          name: order.symbol,
+          kind: 'crypto',
+          multiplier: 1,
+          entryId: null,
+          time,
+          quoteTime: time,
+          price: 50000,
+          entryPrice: 50000,
+          fee: 0.1,
+        };
+        fills.push(json);
+      }
+      return route.fulfill({ json });
+    });
+    await page.goto(marketUrl + '?symbol=' + perp, {
+      waitUntil: 'domcontentloaded',
+      timeout: 60_000,
+    });
+    await page.getByRole('button', { name: '模拟交易', exact: true }).click();
+    const records = page.getByRole('region', { name: '模拟交易记录' });
+    await records.getByRole('button', { name: '创建账户' }).click();
+    const dialog = page.getByRole('dialog', { name: '创建模拟交易账户' });
+    assert.match(await dialog.getByLabel('账户类型').innerText(), /加密货币/);
+    await dialog.getByLabel('账户名称').fill('加密账户');
+    await dialog.getByLabel('永续默认杠杆（倍）').fill('5');
+    await dialog.getByLabel('现货买入手续费（%）').fill('0.08');
+    await dialog.getByRole('button', { name: '创建账户' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(account.settings, {
+      accountType: 'crypto',
+      initialCapital: 10000,
+      leverage: 5,
+      perpetualFeePct: 0.05,
+      entryFee: { mode: 'percent', value: 0.08 },
+      exitFee: { mode: 'percent', value: 0.1 },
+      slippageTicks: 0,
+    });
+    const ticket = records.getByRole('region', { name: '模拟下单' });
+    await ticket.getByRole('button', { name: '做空' }).click();
+    const size = ticket.getByLabel('开仓数量（BTC）');
+    await size.fill('0.005');
+    const leverage = ticket.getByLabel('杠杆（倍）');
+    assert.equal(await leverage.inputValue(), '5');
+    await leverage.fill('7');
+    await ticket.getByRole('button', { name: '卖出开空' }).click();
+    await records.getByRole('tab', { name: '成交记录 · 1' }).waitFor();
+    await ticket.getByRole('button', { name: '选择标的' }).click();
+    await page
+      .getByRole('dialog', { name: '选择交易标的' })
+      .getByRole('button', { name: /BINANCE\.BTCUSDT BTC\/USDT/ })
+      .click();
+    await ticket.getByText('USDT 现货 · 1×').waitFor();
+    assert.equal(await leverage.count(), 0);
+    assert.equal(await ticket.getByRole('button', { name: '做空' }).count(), 0);
+    await size.fill('0.003');
+    await ticket.getByRole('button', { name: '买入', exact: true }).click();
+    await records.getByRole('tab', { name: '成交记录 · 2' }).waitFor();
+    assert.deepEqual(
+      orders.map(({ id, ...payload }) => {
+        assert.ok(id);
+        return payload;
+      }),
+      [
+        {
+          engine: 'binance',
+          symbol: perp,
+          quantity: 0.005,
+          side: 'short',
+          leverage: 7,
+        },
+        { engine: 'binance', symbol: spot, quantity: 0.003, side: 'long' },
+      ],
+    );
+    assert.deepEqual(errors, []);
+  },
+);

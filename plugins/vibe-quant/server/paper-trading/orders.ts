@@ -1,9 +1,20 @@
-import { marketEngine } from '../market-engines.js';
+import {
+  marketEngine,
+  marketEngines,
+  type MarketSources,
+} from '../market-engines.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { EntityManager } from 'typeorm';
 import {
   availablePaperCash,
+  isPerpetual,
+  paperExecutionFee,
+  paperMaxLeverage,
+  paperQuantityUnit,
+  validPaperSize,
+  withinPaperNotionalLimits,
+  paperCurrency,
   executionPrice,
   paperCapitalRequired,
   paperCloseLots,
@@ -29,13 +40,14 @@ const fillTime = new Intl.DateTimeFormat('zh-CN', {
 export const groups = 'plugin_vibe_quant_paper_groups';
 export const fills = 'plugin_vibe_quant_paper_fills';
 export const fillColumns = `details || jsonb_build_object('id', id, 'entryId', entry_id, 'quantity', quantity) AS fill`;
-export const engineSchema = z.enum(['tqsdk', 'tushare', 'tdx']);
+export const engineSchema = z.enum(['tqsdk', 'tushare', 'tdx', 'binance']);
 export const orderSchema = z.strictObject({
   id: z.uuid(),
   symbol: symbolSchema,
   engine: engineSchema,
   side: z.enum(['long', 'short']),
-  quantity: z.number().int().positive().max(2147483647),
+  quantity: z.number().positive(),
+  leverage: z.number().int().min(1).max(paperMaxLeverage).optional(),
   entryId: z.uuid().optional(),
 });
 export class TradeError extends Error {
@@ -47,8 +59,17 @@ export class TradeError extends Error {
   }
 }
 
+export class PaperQuoteUnavailable extends TradeError {
+  constructor(
+    readonly symbol: string,
+    readonly buy: boolean,
+  ) {
+    super('PAPER_QUOTE_UNAVAILABLE');
+  }
+}
+
 export type PaperMarket = {
-  config: { engine: Engine };
+  config: MarketSources;
   state: Pick<StateStore, 'instrument'>;
   store: Pick<MarketStore, 'quotes' | 'orderBooks' | 'rows' | 'table'>;
 };
@@ -106,7 +127,9 @@ export async function recordPaperOrder(
       (contract &&
         (old.engine !== contract.engine ||
           old.symbol !== contract.symbol ||
-          old.side !== contract.side)) ||
+          old.side !== contract.side ||
+          (contract.leverage !== undefined &&
+            old.leverage !== contract.leverage))) ||
       (input.quantity !== undefined && old.quantity !== input.quantity) ||
       (input.quantity === undefined) !== (old.closeAll === true) ||
       old.entryId !== (entryId ?? null)
@@ -124,7 +147,19 @@ export async function recordPaperOrder(
   if (!target || quantity === undefined)
     throw new TradeError('PAPER_POSITION_CHANGED');
   const { engine, symbol, side } = target;
-  if (engine !== marketEngine(market.config, symbol))
+  const crypto = engine === 'binance';
+  const perpetual = isPerpetual(symbol);
+  if (crypto !== (settings.accountType === 'crypto'))
+    throw new TradeError('PAPER_ACCOUNT_TYPE_MISMATCH');
+  if (contract?.leverage !== undefined && (!perpetual || entryId))
+    throw new TradeError('PAPER_INVALID_ORDER');
+  const leverage = perpetual
+    ? (position?.entry.leverage ?? contract?.leverage ?? settings.leverage ?? 1)
+    : 1;
+  if (
+    !marketEngines(market.config).includes(engine) ||
+    engine !== marketEngine(market.config, symbol)
+  )
     throw new TradeError('PAPER_ENGINE_CHANGED');
   const closing = position && paperCloseLots(position, quantity);
   if (
@@ -137,7 +172,6 @@ export async function recordPaperOrder(
       (strategy && position.entry.strategyName !== strategy.name))
   )
     throw new TradeError('PAPER_POSITION_CHANGED');
-  if (quantity > 2147483647) throw new TradeError('PAPER_INVALID_ORDER');
   const { instrument, mark } =
     observation ?? (await paperOrderQuote(market, engine, symbol));
   if (
@@ -148,8 +182,8 @@ export async function recordPaperOrder(
     throw new TradeError('PAPER_UNTRADEABLE');
   const stock = instrument.kind === 'stock';
   if (
-    (side === 'short' && instrument.kind !== 'future') ||
-    (stock && quantity % 100 !== 0)
+    (side === 'short' && instrument.kind !== 'future' && !perpetual) ||
+    !validPaperSize(instrument, quantity)
   )
     throw new TradeError('PAPER_INVALID_ORDER');
   const now = Date.now() / 1000;
@@ -172,26 +206,31 @@ export async function recordPaperOrder(
     price === null ||
     closing?.lots.some(({ entry }) => mark.executionTime < entry.quoteTime)
   )
-    throw new TradeError('PAPER_QUOTE_UNAVAILABLE');
+    throw new PaperQuoteUnavailable(symbol, (side === 'long') !== !!entryId);
   const multiplier =
-    closing?.cost.multiplier ?? (stock ? 1 : instrument.volumeMultiple);
+    closing?.cost.multiplier ??
+    (stock || crypto ? 1 : instrument.volumeMultiple);
   if (!multiplier || !Number.isFinite(multiplier) || multiplier <= 0)
     throw new TradeError('PAPER_MULTIPLIER_MISSING');
   const notional = price * quantity * multiplier;
+  if (!withinPaperNotionalLimits(instrument, notional, !!entryId))
+    throw new TradeError('PAPER_NOTIONAL_LIMIT');
   const fee = paperFee(
-    entryId ? settings.exitFee : settings.entryFee,
+    paperExecutionFee(settings, symbol, !!entryId),
     notional,
+    crypto,
   );
   if (!Number.isFinite(notional) || !Number.isFinite(fee))
     throw new TradeError('PAPER_INVALID_ORDER');
   if (
     !entryId &&
-    paperCapitalRequired(instrument.kind, notional, fee) >
+    paperCapitalRequired(instrument.kind, notional, fee, leverage) >
       availablePaperCash(settings.initialCapital, ledger)
   )
     throw new TradeError('PAPER_INSUFFICIENT_FUNDS');
   const opened = closing?.lots[0].entry;
   const details = {
+    ...(perpetual && { leverage }),
     ...(input.quantity === undefined && { closeAll: true }),
     ...(opened?.strategyName && {
       strategyName: opened.strategyName,
@@ -233,7 +272,7 @@ export async function recordPaperOrder(
     const prompt = [
       `模拟${entryId ? '离场' : '入场'}已成交（${strategy ? '策略委托' : '手动委托'}）`,
       `账户 ${owned.name}（${groupId}）`,
-      `合约 ${symbol} · 信号${fill.signalDirection === 'short' ? '看跌' : '看涨'} · ${quantity} ${stock ? '股' : '手'} · 成交价 ${price} · 手续费 ${fee} 元`,
+      `合约 ${symbol} · 信号${fill.signalDirection === 'short' ? '看跌' : '看涨'} · ${quantity} ${paperQuantityUnit(instrument.kind, symbol)} · 成交价 ${price} · 手续费 ${fee} ${paperCurrency(settings)}`,
       `北京时间 ${fillTime.format(now * 1000)} · 成交编号 ${id}`,
     ].join('\n');
     await tx.query(

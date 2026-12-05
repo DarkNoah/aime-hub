@@ -574,6 +574,7 @@ export function ResultView({
                 points={points}
                 monthly={result.monthly_returns}
                 yearly={result.yearly_returns}
+                tradeCounts={result.period_trade_counts}
               />
             </TabsContent>
             <TabsContent value="logs" className="mt-3 space-y-3">

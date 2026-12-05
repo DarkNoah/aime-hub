@@ -19,6 +19,7 @@ import { sha256 } from '../strategies/sources.js';
 import { FactorError } from './schema.js';
 import {
   builtinDetail,
+  builtinReferences,
   builtinSummaries,
   builtinVersion,
   builtinVersions,
@@ -76,24 +77,38 @@ export class FactorStore extends ClickHouseClient {
     actor: string,
     value: T,
     previous: number,
+    uniqueName?: string,
   ) {
     const exists = `SELECT 1 FROM ${this.table(table)} FINAL WHERE id={id:String}`;
+    const duplicate = `SELECT 1 FROM ${this.table(table)} FINAL WHERE id!={id:String}
+      AND lowerUTF8(JSONExtractString(payload, 'name'))=lowerUTF8({name:String}) LIMIT 1`;
     const result = await this.execute(
       `INSERT INTO ${this.table(table)}
       SELECT {id:String}, {actor:String}, payload, {next:UInt64} FROM input('payload String')
       WHERE ${previous ? `EXISTS (${exists} AND revision={previous:UInt64})` : `NOT EXISTS (${exists})`}
+      ${uniqueName ? `AND NOT EXISTS (${duplicate})` : ''}
       FORMAT JSONEachRow`,
       {
         id: value.id,
         actor,
         next: String(previous + 1),
         previous: String(previous),
+        ...(uniqueName && { name: uniqueName }),
       },
       JSON.stringify({ payload: JSON.stringify(value) }),
-      `factor-state:${table}:${value.id}`,
+      // Names are shared across factor IDs. Serialize the CAS and name check together.
+      table === 'quant_factors'
+        ? 'factor-state:quant_factors'
+        : `factor-state:${table}:${value.id}`,
     );
-    if (result.writtenRows !== 1)
+    if (result.writtenRows !== 1) {
+      if (
+        uniqueName &&
+        (await this.rows(duplicate, { id: value.id, name: uniqueName })).length
+      )
+        throw new FactorError(`因子名称「${uniqueName}」已存在`, 409);
       throw new FactorError('记录已被修改，请重新加载后保存', 409);
+    }
   }
 
   async list(): Promise<FactorSummary[]> {
@@ -235,11 +250,23 @@ export class FactorStore extends ClickHouseClient {
     const previous = revision ? await this.detail(id) : null;
     if (previous && previous.revision !== revision)
       throw new FactorError('记录已被修改，请重新加载后保存', 409);
+    const name = draft.name.trim();
+    const uniqueName = previous?.name === name ? undefined : name;
+    if (
+      uniqueName &&
+      builtinReferences.some((row) =>
+        [row.name, row.qualifiedName].some(
+          (alias) => alias.toLowerCase() === name.toLowerCase(),
+        ),
+      )
+    )
+      throw new FactorError(`因子名称「${name}」已存在于内置因子库`, 409);
     const groupId = draft.group_id ?? previous?.group_id ?? UNGROUPED;
     if (!(await this.groups()).groups.some((g) => g.id === groupId))
       throw new FactorError('分组不存在，请重新选择');
     const next: FactorDetail = {
       ...draft,
+      name,
       group_id: groupId,
       id,
       revision: revision + 1,
@@ -247,7 +274,7 @@ export class FactorStore extends ClickHouseClient {
       version_count: previous?.version_count ?? 0,
       updated_at: new Date().toISOString(),
     };
-    await this.put('quant_factors', actor, next, revision);
+    await this.put('quant_factors', actor, next, revision, uniqueName);
     return next;
   }
 
@@ -281,6 +308,20 @@ export class FactorStore extends ClickHouseClient {
     };
     await this.put('quant_factors', actor, next, revision);
     return next;
+  }
+
+  async referenceCatalog() {
+    const custom = await this.rows<{
+      id: string;
+      name: string;
+      version_id: string;
+      qualifiedName?: string;
+    }>(
+      `SELECT id, JSONExtractString(payload, 'name') AS name,
+       JSONExtractString(payload, 'versions', 1, 'id') AS version_id
+       FROM ${this.table('quant_factors')} FINAL`,
+    );
+    return [...custom, ...builtinReferences];
   }
 
   async version(id: string) {

@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 from threading import Event as StopEvent
 
-from .hub import DataError, PERIODS, convert_bar, event_for, aggregate_minutes, mapped_future, spot_day
+from .hub import DataError, PERIODS, convert_bar, event_for, aggregate_minutes, mapped_future, crypto_day
 from .models import Bar, InstrumentUpdate, Quote, Roll
 
 
@@ -71,7 +71,7 @@ class HubStream:
                 if symbol not in self._instruments:
                     continue
                 item = self._instruments[symbol]
-                day = spot_day(row['time']) if item.kind == 'crypto' else self.calendar.trading_day(row['time'], futures=item.kind != 'stock')
+                day = crypto_day(symbol, row['time']) if item.kind == 'crypto' else self.calendar.trading_day(row['time'], futures=item.kind != 'stock')
                 received = max(received, row['time'])
                 if item.kind == 'continuous':
                     contract = row.get('underlying')

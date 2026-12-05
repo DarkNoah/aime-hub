@@ -132,7 +132,7 @@ export class MarketChartImageTool extends PluginTool {
               after: start === undefined ? undefined : start - 1,
               before:
                 end !== undefined && derivedPeriod(duration, undefined, engine)
-                  ? nextPeriodStart(end - 1, duration)
+                  ? nextPeriodStart(end - 1, duration, code)
                   : end,
               order: 'desc',
               limit: start === undefined ? 120 : MAX_BARS + 1,

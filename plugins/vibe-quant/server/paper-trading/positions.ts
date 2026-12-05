@@ -55,6 +55,8 @@ export async function readPaperPositions(
   return {
     group_id: account.id,
     group_name: account.name,
+    account_type: account.settings.accountType ?? 'domestic',
+    currency: account.settings.accountType === 'crypto' ? 'USDT' : 'CNY',
     initial_capital: capital,
     available_cash: availablePaperCash(capital, ledger),
     equity: total === null ? null : capital + total,
@@ -73,6 +75,7 @@ export async function readPaperPositions(
       side: entry.side,
       strategy_name: entry.strategyName ?? null,
       quantity: position.remaining,
+      ...(entry.leverage && { leverage: entry.leverage }),
       multiplier: position.cost.multiplier,
       entry_price: position.cost.entryPrice,
       entry_time: entry.time,

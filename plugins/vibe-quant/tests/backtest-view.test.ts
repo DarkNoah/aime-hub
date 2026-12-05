@@ -14,14 +14,14 @@ import {
   prepareResultView,
 } from '../server/strategies/result-view.js';
 
-function result(): BacktestResult {
+function result(curvePoints = 248_400): BacktestResult {
   return {
     schema_version: 1,
     run_id: randomUUID(),
     status: 'completed',
     message: '',
     metrics: { max_drawdown: 0.37, total_pnl: 42, win_rate: 0.5 },
-    equity_curve: Array.from({ length: 248_400 }, (_, i) => ({
+    equity_curve: Array.from({ length: curvePoints }, (_, i) => ({
       time: 1_700_000_000 + i * 60,
       trading_day: '2023-11-14',
       equity: 1000 + (i % 100),
@@ -98,6 +98,11 @@ test('multi-year overview bounds the curve while preserving extrema, metrics, pe
   assert.deepEqual(summary.metrics, full.metrics);
   assert.deepEqual(summary.monthly_returns, full.monthly_returns);
   assert.deepEqual(summary.yearly_returns, full.yearly_returns);
+  assert.deepEqual(summary.period_trade_counts['2023-11'], {
+    winning_trades: 23,
+    losing_trades: 22,
+    breakeven_trades: 0,
+  });
   assert.equal(summary.closed_win_rate, closedTradeWinRate(full));
   assert.equal(summary.curve_points, 248_400);
   assert.equal(summary.equity_curve[0].time, full.equity_curve[0].time);
@@ -122,6 +127,50 @@ test('multi-year overview bounds the curve while preserving extrema, metrics, pe
   // Creating the view must never rewrite the stored/raw result.
   assert.equal(full.equity_curve.length, 248_400);
   assert.equal(full.logs.length, 200);
+});
+
+test('period counts group FIFO fragments by exit trading day across months and years', () => {
+  const full = result(0);
+  const exit = Date.parse('2025-12-31T21:10:00+08:00') / 1000;
+  const base = { ...full.trades[0], entry_time: exit - 86400, gross_pnl: 5 };
+  const feb = Date.parse('2026-02-02T14:30:00+08:00') / 1000;
+  full.trades = [
+    { ...base, exit_time: exit - 86400, net_pnl: 3 },
+    { ...base, exit_time: exit, quantity: 5, net_pnl: -2 },
+    { ...base, exit_time: exit, net_pnl: 0 },
+    { ...base, exit_time: feb, net_pnl: 4 },
+  ];
+  full.fills.push({
+    symbol: base.symbol,
+    offset: 'close',
+    time: exit,
+    trading_day: '2026-01-05',
+    signal_id: base.exit_signal_id,
+  });
+  full.equity_curve = [
+    {
+      time: exit - 86400,
+      trading_day: '2025-12-30',
+      equity: 100,
+      benchmark_equity: null,
+    },
+    {
+      time: exit,
+      trading_day: '2025-12-31',
+      equity: 100,
+      benchmark_equity: null,
+    },
+  ];
+  const summary = prepareResultView(full, null).view.result!;
+  const win = { winning_trades: 1, losing_trades: 0, breakeven_trades: 0 };
+  assert.deepEqual(summary.period_trade_counts, {
+    '2025': win,
+    '2025-12': win,
+    '2026-01': { winning_trades: 0, losing_trades: 1, breakeven_trades: 1 },
+    '2026-02': win,
+    '2026': { winning_trades: 1, losing_trades: 1, breakeven_trades: 1 },
+  });
+  assert.equal(summary.closed_win_rate, 0.5);
 });
 
 test('small curves retain every unique time and the latest value at repeated timestamps', () => {

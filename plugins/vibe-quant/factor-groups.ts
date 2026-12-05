@@ -1,4 +1,4 @@
-import type { FactorGroup } from './factor-types.js';
+import type { FactorGroup, FactorSummary } from './factor-types.js';
 
 export const UNGROUPED = '00000000-0000-4000-8000-000000000001';
 export const FACTOR_GROUPS: readonly FactorGroup[] = [
@@ -28,6 +28,15 @@ export const FACTOR_GROUPS: readonly FactorGroup[] = [
     builtin: true,
   },
 ];
+
+export function factorReferenceName(
+  factor: Pick<FactorSummary, 'name' | 'builtin' | 'group_id'>,
+) {
+  const library =
+    factor.builtin &&
+    FACTOR_GROUPS.find((group) => group.id === factor.group_id);
+  return library ? `${library.name}/${factor.name}` : factor.name;
+}
 
 export function groupDescendants(
   groups: readonly FactorGroup[],

@@ -12,6 +12,7 @@ import type { PaperMarket } from '../server/paper-trading/orders.js';
 import {
   availablePaperCash,
   defaultPaperSettings,
+  defaultCryptoSettings,
   executionPrice,
   paperCloseLots,
   paperFee,
@@ -27,6 +28,7 @@ import {
   PaperAccountSelection1796515200000,
   PaperAccounts1796428800000,
   PaperTrading1796256000000,
+  PaperCryptoQuantities1796515201000,
 } from '../server/paper-trading/migration.js';
 import {
   messages,
@@ -334,6 +336,7 @@ test(
         await new PaperAccounts1796428800000().up(runner);
         await new PaperStrategies1796342400000().up(runner);
         await new PaperFillEvents1796428801000().up(runner);
+        await new PaperCryptoQuantities1796515201000().up(runner);
         await new PaperAccountSelection1796515200000().up(runner);
       } finally {
         await runner.release();
@@ -403,12 +406,17 @@ test(
       ]);
       await t.test(
         'manual tools scope orders and net P&L to the selected account',
-        async () => {
+        async (t) => {
           const context = {
             database: db,
             assertEnabled: async () => {},
           } as PluginContext;
-          const get = () => ({ paperMarket: market }) as QuantDependencies;
+          let binanceSubscriptions: QuantDependencies['binanceSubscriptions'];
+          const get = () =>
+            ({
+              paperMarket: market,
+              binanceSubscriptions,
+            }) as QuantDependencies;
           const registered = createQuantMastra(context, get).tools;
           const tool = async (id: string) => {
             const definition = registered.find(
@@ -533,6 +541,214 @@ test(
             '用户中止了操作',
           );
           prices.set(option, 100);
+          await t.test(
+            'Binance spot and perpetual HTTP and agent orders share market-specific fees and collateral',
+            async () => {
+              market.config.binanceEnabled = true;
+              const spot = 'BINANCE.BTCUSDT',
+                perp = spot + '-PERP';
+              const domesticInstrument = market.state.instrument;
+              const domesticQuotes = market.store.quotes;
+              market.state.instrument = async (engine, symbol) =>
+                engine === 'binance'
+                  ? ({
+                      symbol,
+                      kind: 'crypto',
+                      priceTick: 0.1,
+                      expired: false,
+                      cryptoRules: {
+                        min: 0.001,
+                        max: 100,
+                        step: 0.001,
+                        minNotional: symbol === spot ? 50 : 90,
+                      },
+                    } as Instrument)
+                  : domesticInstrument(engine, symbol);
+              market.store.quotes = async (engine, symbols) =>
+                engine === 'binance'
+                  ? symbols.map((symbol) => ({
+                      ...quote(symbol, 20000, Date.now() / 1000 - age),
+                      ask: 20001,
+                      bid: 19999,
+                    }))
+                  : domesticQuotes(engine, symbols);
+              const crypto = await (
+                await req('/groups', {
+                  name: 'Binance',
+                  settings: {
+                    ...defaultCryptoSettings,
+                    initialCapital: 100,
+                    leverage: 5,
+                  },
+                })
+              ).json();
+              const url = '/groups/' + crypto.id + '/orders';
+              const payload = {
+                id: randomUUID(),
+                symbol: spot,
+                engine: 'binance',
+                side: 'long',
+                quantity: 0.003,
+              };
+              const opened = await (await req(url, payload)).json();
+              assert.deepEqual(
+                [opened.quantity, opened.price, opened.fee],
+                [0.003, 20001, 0.060003],
+              );
+              assert.equal(
+                (await call(positions, { group_id: crypto.id })).available_cash,
+                39.936997,
+              );
+              const tryOrder = async (change: object) =>
+                (
+                  await (
+                    await req(url, { ...payload, id: randomUUID(), ...change })
+                  ).json()
+                ).code;
+              assert.equal(
+                await tryOrder({ side: 'short' }),
+                'PAPER_INVALID_ORDER',
+              );
+              assert.equal(
+                await tryOrder({ leverage: 2 }),
+                'PAPER_INVALID_ORDER',
+              );
+              assert.equal(
+                await tryOrder({ quantity: 0.0015 }),
+                'PAPER_INVALID_ORDER',
+              );
+              assert.equal(
+                await tryOrder({ quantity: 0.001 }),
+                'PAPER_NOTIONAL_LIMIT',
+              );
+              assert.equal(
+                await tryOrder({ symbol: stock, engine: 'tqsdk' }),
+                'PAPER_ACCOUNT_TYPE_MISMATCH',
+              );
+              assert.equal(
+                (
+                  await call(order, {
+                    action: 'buy',
+                    symbol: spot,
+                    group_id: legacyId,
+                    quantity: 0.001,
+                  })
+                ).error,
+                'PAPER_ACCOUNT_TYPE_MISMATCH',
+              );
+              const shortOrder = {
+                group_id: crypto.id,
+                action: 'short',
+                symbol: perp,
+                quantity: 0.005,
+                leverage: 10,
+                order_id: randomUUID(),
+              };
+              const short = (await call(order, shortOrder)).fill;
+              assert.deepEqual(
+                [short.side, short.price, short.leverage, short.fee],
+                ['short', 19999, 10, 0.0499975],
+              );
+              assert.equal((await call(order, shortOrder)).fill.id, short.id);
+              assert.equal(
+                (await call(order, { ...shortOrder, leverage: 2 })).error,
+                'PAPER_ORDER_CONFLICT',
+              );
+              const held = await call(positions, { group_id: crypto.id });
+              assert.equal(held.currency, 'USDT');
+              assert.equal(held.available_cash, 29.8874995);
+              const edited = await app.request('/groups/' + crypto.id, {
+                method: 'PATCH',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                  entryFee: { mode: 'percent', value: 0.08 },
+                  exitFee: { mode: 'percent', value: 0.09 },
+                  slippageTicks: 2,
+                  perpetualFeePct: 0.04,
+                  leverage: 3,
+                }),
+              });
+              assert.equal(edited.status, 200);
+              assert.equal(
+                (await edited.json()).settings.accountType,
+                'crypto',
+              );
+              const exit = await call(order, {
+                group_id: crypto.id,
+                action: 'close',
+                entry_id: short.id,
+                quantity: 0.002,
+              });
+              assert.deepEqual(
+                [
+                  exit.fill.side,
+                  exit.fill.price,
+                  exit.fill.leverage,
+                  exit.fill.fee,
+                ],
+                ['short', 20001.2, 10, 0.01600096],
+              );
+              assert.equal(
+                (
+                  await call(order, {
+                    group_id: crypto.id,
+                    action: 'close',
+                    entry_id: short.id,
+                  })
+                ).fill.quantity,
+                0.003,
+              );
+              assert.equal(
+                (
+                  await call(order, {
+                    group_id: crypto.id,
+                    action: 'close',
+                    entry_id: opened.id,
+                  })
+                ).fill.price,
+                19998.8,
+              );
+              age = 180;
+              assert.equal(await tryOrder({}), 'PAPER_QUOTE_UNAVAILABLE');
+              let released = '';
+              let retained = '';
+              binanceSubscriptions = {
+                async retain(_owner, id, symbols) {
+                  assert.deepEqual(symbols, [perp]);
+                  retained = id;
+                  age = 0;
+                  return true;
+                },
+                async release(_owner, id) {
+                  released = id;
+                },
+              };
+              const cold = await call(order, {
+                ...shortOrder,
+                leverage: undefined,
+                order_id: randomUUID(),
+              });
+              assert.equal(cold.fill.leverage, 3);
+              assert.ok(retained);
+              assert.equal(released, retained);
+              assert.ok(
+                (
+                  await call(order, {
+                    group_id: crypto.id,
+                    action: 'close',
+                    entry_id: cold.fill.id,
+                  })
+                ).fill.id,
+              );
+              binanceSubscriptions = undefined;
+              assert.deepEqual(
+                (await call(positions, { group_id: crypto.id })).positions,
+                [],
+              );
+              market.state.instrument = domesticInstrument;
+              market.store.quotes = domesticQuotes;
+            },
+          );
         },
       );
       const settings = {

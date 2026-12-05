@@ -531,7 +531,7 @@ export class SyncWorker {
               !this.child &&
               Date.now() >= this.restartAfter
             ) {
-              if (liveControl && this.catalogDay !== tradingDate)
+              if (liveControl && !binance && this.catalogDay !== tradingDate)
                 this.catalogDay =
                   (await this.state.catalogDay(this.config.engine)) ?? '';
               if (!signal.aborted) this.launch(plan, tradingDate);

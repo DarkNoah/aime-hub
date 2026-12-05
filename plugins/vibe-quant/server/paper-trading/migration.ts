@@ -50,3 +50,20 @@ export class PaperAccounts1796428800000 implements MigrationInterface {
     );
   }
 }
+
+export class PaperCryptoQuantities1796515201000 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(
+      'ALTER TABLE plugin_vibe_quant_paper_fills ALTER COLUMN quantity TYPE numeric',
+    );
+  }
+  async down(db: QueryRunner) {
+    // Refuse a lossy downgrade of existing fractional fills.
+    await db.query(
+      `ALTER TABLE plugin_vibe_quant_paper_fills ADD CONSTRAINT paper_integer_quantity CHECK (quantity = trunc(quantity))`,
+    );
+    await db.query(
+      'ALTER TABLE plugin_vibe_quant_paper_fills ALTER COLUMN quantity TYPE integer, DROP CONSTRAINT paper_integer_quantity',
+    );
+  }
+}

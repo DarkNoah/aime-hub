@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'sdk'))
 sys.path.insert(0, str(ROOT / 'worker'))
 from quant_sdk import Bar, DataView, Event, Factor, Instrument, load_factor
-from quant_sdk.factors import factor_from_source
+from quant_sdk.factors import factor_from_source, snapshot_factors
 from factor_analysis import analyze, correlation, ranks, performance
 
 
@@ -92,10 +92,22 @@ class FactorsTest(unittest.TestCase):
                 factor = load_factor(version)
                 self.assertEqual(factor.lookback({}), 3)
                 self.assertEqual(factor.lookback({'window': 5}), 5)
+                name, factor_id = '均线"偏离度"', str(uuid4())
+                row['references'] = [name, factor_id]
+                Path('factor-library.json').write_text(json.dumps({version: row}))
+                with tempfile.TemporaryDirectory() as artifacts:
+                    self.assertEqual(snapshot_factors(artifacts), {version: row})
+                    os.chdir(artifacts)
+                    self.assertEqual(load_factor(name).version_id, version)
+                    self.assertEqual(load_factor(factor_id).lookback({}), 3)
+                    self.assertEqual(load_factor(version_id=version).lookback({}), 3)
+                    os.chdir(directory)
+                with self.assertRaisesRegex(ValueError, '不包含'):
+                    load_factor('未知因子')
                 row['source'] += '\n# modified'
                 Path('factor-library.json').write_text(json.dumps({version: row}))
                 with self.assertRaisesRegex(ValueError, '校验'):
-                    load_factor(version)
+                    load_factor(name)
             finally:
                 os.chdir(original)
 

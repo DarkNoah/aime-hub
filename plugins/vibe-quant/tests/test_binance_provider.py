@@ -7,10 +7,72 @@ from urllib.error import HTTPError, URLError
 from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'worker'))
-from binance_provider import BASE, Collector, request
+from binance_provider import BASE, FUTURES_BASE, Collector, catalog, request
 
 
 class BinanceTest(unittest.TestCase):
+    def test_catalog_keeps_spot_and_linear_perpetual_rules_separate(self):
+        spot = dict(symbol='BTCUSDT', status='TRADING', isSpotTradingAllowed=True,
+                    quoteAsset='USDT', baseAsset='BTC', filters=[
+                        dict(filterType='PRICE_FILTER', tickSize='0.01'),
+                        dict(filterType='LOT_SIZE', minQty='.00001', maxQty='1000', stepSize='.00001'),
+                        dict(filterType='MARKET_LOT_SIZE', minQty='0', maxQty='50', stepSize='0'),
+                        dict(filterType='NOTIONAL', minNotional='5', applyMinToMarket=True,
+                             maxNotional='10000000', applyMaxToMarket=False)])
+        perp = dict(spot, contractType='PERPETUAL', marginAsset='USDT', filters=[
+            dict(filterType='PRICE_FILTER', tickSize='0.10'),
+            dict(filterType='LOT_SIZE', minQty='.001', maxQty='1000', stepSize='.001'),
+            dict(filterType='MARKET_LOT_SIZE', minQty='.001', maxQty='25', stepSize='.001'),
+            dict(filterType='MIN_NOTIONAL', notional='100')])
+        def fetch(path, **params):
+            self.assertEqual(path, 'exchangeInfo')
+            if params == {'base': FUTURES_BASE}:
+                return {'symbols': [perp, dict(perp, contractType='CURRENT_QUARTER'), dict(perp, marginAsset='USDC')]}
+            self.assertEqual(params, {'permissions': 'SPOT'})
+            return {'symbols': [spot, dict(spot, isSpotTradingAllowed=False), dict(spot, status='BREAK')]}
+        with patch('binance_provider.emit') as emit:
+            pending = {False, True}
+            def partial(path, **params):
+                if params.get('base') == FUTURES_BASE:
+                    raise HTTPError(FUTURES_BASE, 451, 'unavailable', {}, None)
+                return fetch(path, **params)
+            self.assertFalse(catalog(partial, pending))
+            self.assertEqual(pending, {True})
+            self.assertTrue(catalog(fetch, pending))
+            cash, future = [i for e in emit.call_args_list for i in e.kwargs.get('instruments', [])]
+            self.assertEqual((cash['symbol'], cash['priceTick']), ('BINANCE.BTCUSDT', .01))
+            self.assertEqual(cash['cryptoRules'], dict(step=.00001, min=.00001, max=50, minNotional=5))
+            self.assertEqual((future['symbol'], future['priceTick']), ('BINANCE.BTCUSDT-PERP', .1))
+            self.assertEqual(future['cryptoRules'], dict(step=.001, min=.001, max=25, minNotional=100))
+            self.assertEqual(emit.call_args, call('catalog_complete'))
+
+    def test_independent_books_and_perpetual_utc_day(self):
+        spot, perp = 'BINANCE.BTCUSDT', 'BINANCE.BTCUSDT-PERP'
+        def fetch(path, **params):
+            if path == 'klines':
+                self.assertEqual(params, dict(base=FUTURES_BASE, symbol='BTCUSDT', interval='1d',
+                                              startTime=86400000, limit=1))
+                return [[86400000, '1', '2', '1', '2', '.05', 0, '.10']]
+            if params.get('base') != FUTURES_BASE:
+                self.assertEqual(params, {'symbols': '["BTCUSDT"]'})
+                return [dict(symbol='BTCUSDT', closeTime=120000, lastPrice='100', bidPrice='99', askPrice='101')]
+            if params['symbol'] == 'BADUSDT':
+                raise URLError('unavailable perpetual')
+            self.assertEqual(params['symbol'], 'BTCUSDT')
+            if path == 'ticker/bookTicker':
+                return dict(symbol='BTCUSDT', time=119000, bidPrice='104', askPrice='106')
+            self.assertEqual(path, 'ticker/24hr')
+            return dict(symbol='BTCUSDT', closeTime=120000, lastPrice='105')
+        collector = Collector(1, fetch)
+        collector.configure({'symbols': [spot, perp]})
+        with patch('binance_provider.emit') as emit:
+            self.assertEqual(collector.quotes([spot, 'BINANCE.BADUSDT-PERP', perp]), 1)
+            quotes = [q for e in emit.call_args_list for q in e.kwargs['quotes']]
+            self.assertEqual([(q['symbol'], q['last'], q['bid'], q['ask'], q['time']) for q in quotes],
+                             [(spot, 100, 99, 101, 120), (perp, 105, 104, 106, 119)])
+            collector.candles(perp, 86400, 100000)
+            self.assertEqual(emit.call_args.kwargs['bars'][0]['symbol'], perp)
+
     def test_empty_proxy_keeps_default_transport(self):
         with patch('binance_provider.urlopen', return_value=io.BytesIO(b'{"ok":true}')) as direct:
             self.assertEqual(request('exchangeInfo', proxy_url=''), {'ok': True})
@@ -71,10 +133,11 @@ class BinanceTest(unittest.TestCase):
         from datetime import datetime
         from quant_sdk.calendar import TradingCalendar
         from quant_sdk.models import Instrument
-        from quant_sdk.hub import aggregate_minutes, convert_bar
+        from quant_sdk.hub import aggregate_minutes, convert_bar, crypto_day
         btc = Instrument('BINANCE.BTCUSDT', 'crypto', .01)
         self.assertFalse(btc.tradable)
         start = int(datetime.fromisoformat('2026-12-05T00:00:00+08:00').timestamp())
+        self.assertEqual(crypto_day('BINANCE.BTCUSDT-PERP', start), '2026-12-04')
         def minute(i, duration=60):
             return convert_bar(dict(symbol=btc.symbol, time=start + i * 60, duration=duration,
                                     open=1, high=1, low=1, close=1, volume=.1, amount=.2),

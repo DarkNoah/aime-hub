@@ -18,12 +18,14 @@ import { useMarketSearch } from '../use-market-search';
 export function PaperInstrumentPicker({
   pluginId,
   product,
+  crypto,
   symbol,
   disabled,
   onSelect,
 }: {
   pluginId: string;
   product?: string;
+  crypto: boolean;
   symbol: string;
   disabled: boolean;
   onSelect: (symbol: string) => void;
@@ -32,9 +34,12 @@ export function PaperInstrumentPicker({
   const [query, setQuery] = useState('');
   const term = query.trim();
   const params = new URLSearchParams({ q: term });
+  if (crypto) params.set('accountType', 'crypto');
   if (product) params.set('product', product);
   const path =
-    open && (product || term) ? '/paper-trading/instruments?' + params : null;
+    open && (crypto || product || term)
+      ? '/paper-trading/instruments?' + params
+      : null;
   const results = useMarketSearch<Instrument>(
     pluginId,
     path,
@@ -58,7 +63,9 @@ export function PaperInstrumentPicker({
           <DialogDescription>
             {product
               ? `${product} 的在市期货与关联期权合约。输入代码或名称也可搜索其他标的。`
-              : '输入代码或名称搜索股票、期货或期权。'}
+              : crypto
+                ? '搜索 USDT 现货或永续交易对。永续代码以 -PERP 结尾。'
+                : '输入代码或名称搜索股票、期货或期权。'}
           </DialogDescription>
         </DialogHeader>
         <div className="relative">
@@ -71,7 +78,11 @@ export function PaperInstrumentPicker({
             className="pl-9"
             value={query}
             maxLength={100}
-            placeholder="代码或名称，如 IM、MO、600000"
+            placeholder={
+              crypto
+                ? '代码或名称，如 BTCUSDT、ETH'
+                : '代码或名称，如 IM、MO、600000'
+            }
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>

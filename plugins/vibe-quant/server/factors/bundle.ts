@@ -1,83 +1,127 @@
+import { execFile } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import type { FactorVersion } from '../../factor-types.js';
+import { FactorError } from './schema.js';
 import type { FactorStore } from './store.js';
 
-/** Only literal pinned versions are supported; no mutable lookup during strategy execution. */
-export function factorReferences(source: string): string[] {
-  // Tokenize comments and strings rather than matching examples inside docstrings.
-  const tokens: { kind: 'string' | 'other'; value: string }[] = [];
-  for (let i = 0; i < source.length;) {
-    const char = source[i];
-    if (/\s/.test(char)) {
-      i++;
-      continue;
-    }
-    if (char === '#') {
-      while (i < source.length && source[i] !== '\n') i++;
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      const quote =
-        source.slice(i, i + 3) === char.repeat(3) ? char.repeat(3) : char;
-      i += quote.length;
-      let value = '';
-      while (i < source.length && source.slice(i, i + quote.length) !== quote) {
-        if (source[i] === '\\') {
-          value += source.slice(i, i + 2);
-          i += 2;
-        } else value += source[i++];
-      }
-      i += quote.length;
-      tokens.push({ kind: 'string', value });
-    } else {
-      const word = /^[A-Za-z_][A-Za-z_0-9]*/.exec(source.slice(i))?.[0] ?? char;
-      tokens.push({ kind: 'other', value: word });
-      i += word.length;
-    }
-  }
-  const ids = new Set<string>();
-  tokens.forEach((token, i) => {
-    const argument = tokens[i + 2];
-    if (
-      token.kind === 'other' &&
-      token.value === 'load_factor' &&
-      tokens[i + 1]?.value === '(' &&
-      argument?.kind === 'string' &&
-      /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(argument.value) &&
-      (tokens[i + 3]?.value === ')' ||
-        (tokens[i + 3]?.value === ',' && tokens[i + 4]?.value === ')'))
-    )
-      ids.add(argument.value);
+const execute = promisify(execFile);
+const readReferences = `
+import ast, json, sys
+tree = ast.parse(sys.stdin.buffer.read().decode('utf-8'))
+loaders = {'load_factor', 'quant_sdk.load_factor', 'quant_sdk.factors.load_factor'}
+for node in ast.walk(tree):
+    if isinstance(node, ast.Import):
+        for item in node.names:
+            if item.name in ('quant_sdk', 'quant_sdk.factors') and item.asname:
+                loaders.add(item.asname + '.load_factor')
+    elif isinstance(node, ast.ImportFrom) and node.module == 'quant_sdk':
+        for item in node.names:
+            if item.name == 'factors':
+                loaders.add((item.asname or item.name) + '.load_factor')
+refs = []
+for call in ast.walk(tree):
+    if isinstance(call, ast.Call) and ast.unparse(call.func) in loaders:
+        args = call.args or [kw.value for kw in call.keywords if kw.arg == 'version_id']
+        if len(args) == 1 and isinstance(args[0], ast.Constant) and isinstance(args[0].value, str):
+            refs.append(args[0].value)
+print(json.dumps(list(dict.fromkeys(refs))))
+`;
+
+/** Python parses its own literals (including quotes, escapes and Unicode) without executing the source. */
+export async function factorReferences(source: string): Promise<string[]> {
+  if (!source.includes('load_factor')) return [];
+  const result = execute(
+    process.platform === 'win32' ? 'python' : 'python3',
+    ['-I', '-S', '-c', readReferences],
+    { timeout: 10_000, maxBuffer: 2_000_000 },
+  );
+  result.child.stdin?.on('error', () => {
+    /* execFile reports interpreter failures. */
   });
-  return [...ids];
+  result.child.stdin?.end(source);
+  return JSON.parse((await result).stdout);
 }
 
+type ReferenceStore = Pick<FactorStore, 'version' | 'referenceCatalog'>;
+
 export async function writeFactorBundle(
-  store: Pick<FactorStore, 'version'>,
+  store: ReferenceStore,
   source: string,
   directory: string,
 ) {
-  const roots = factorReferences(source);
+  const roots = await factorReferences(source);
   if (!roots.length) return;
-  const versions: Record<string, FactorVersion> = {};
+  const versions = new Map<string, FactorVersion & { references: string[] }>();
   const visiting = new Set<string>();
-  const visit = async (id: string) => {
-    if (visiting.has(id)) throw new Error('因子版本存在循环依赖');
-    if (versions[id]) return;
-    if (Object.keys(versions).length >= 50)
-      throw new Error('一次运行最多引用 50 个因子版本');
-    visiting.add(id);
-    const version = await store.version(id);
-    versions[id] = version;
-    for (const dependency of factorReferences(version.source))
-      await visit(dependency);
-    visiting.delete(id);
+  let catalog:
+    Awaited<ReturnType<ReferenceStore['referenceCatalog']>> | undefined;
+
+  const resolve = async (reference: string) => {
+    const key = reference.trim().toLowerCase();
+    const uuid =
+      key
+        .match(
+          /^([\da-f]{8})([\da-f]{4})([\da-f]{4})([\da-f]{4})([\da-f]{12})$/,
+        )
+        ?.slice(1)
+        .join('-') ?? key;
+    if (/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/.test(uuid)) {
+      // Existing version IDs keep their exact meaning, even after a rename or new publication.
+      try {
+        return versions.get(uuid) ?? (await store.version(uuid));
+      } catch (error) {
+        if (!(error instanceof FactorError) || error.status !== 404)
+          throw error;
+      }
+    }
+    catalog ??= await store.referenceCatalog();
+    const byId = catalog.find((row) => row.id === uuid);
+    const matches = byId
+      ? [byId]
+      : catalog.filter(
+          (row) =>
+            row.name.toLowerCase() === key ||
+            row.qualifiedName?.toLowerCase() === key,
+        );
+    if (!matches.length)
+      throw new FactorError(`找不到因子「${reference}」`, 404);
+    if (matches.length > 1) {
+      const qualified = matches.flatMap((row) =>
+        row.qualifiedName ? [row.qualifiedName] : [],
+      );
+      throw new FactorError(
+        `因子名称「${reference}」有重名，请使用${[...qualified, '因子 ID 或版本 ID'].join('、')}`,
+        409,
+      );
+    }
+    const id = matches[0].version_id;
+    if (!id) throw new FactorError(`因子「${reference}」尚未发布`);
+    return versions.get(id) ?? (await store.version(id));
   };
-  for (const id of roots) await visit(id);
+
+  const visit = async (reference: string) => {
+    const version = await resolve(reference);
+    if (visiting.has(version.id)) throw new FactorError('因子版本存在循环依赖');
+    const existing = versions.get(version.id);
+    if (existing) {
+      if (!existing.references.includes(reference))
+        existing.references.push(reference);
+      return;
+    }
+    if (versions.size >= 50)
+      throw new FactorError('一次运行最多引用 50 个因子版本');
+    versions.set(version.id, { ...version, references: [reference] });
+    visiting.add(version.id);
+    for (const dependency of await factorReferences(version.source))
+      await visit(dependency);
+    visiting.delete(version.id);
+  };
+  for (const reference of roots) await visit(reference);
   await writeFile(
     join(directory, 'factor-library.json'),
-    JSON.stringify(versions),
+    JSON.stringify(Object.fromEntries(versions)),
     { mode: 0o600 },
   );
 }

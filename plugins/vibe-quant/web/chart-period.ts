@@ -1,4 +1,4 @@
-import { CHART_DURATIONS, type Bar } from '../shared';
+import { CHART_DURATIONS, marketDayOffset, type Bar } from '../shared';
 
 export type ChartPeriod = (typeof CHART_DURATIONS)[number] | 'intraday';
 export const CHART_PERIOD_STORAGE_KEY = 'vibe-quant:chart-period:v1';
@@ -30,7 +30,8 @@ export function intradayBars(minutes: Bar[], daily: Bar[]): Bar[] {
   const latest = minutes.at(-1);
   if (!latest) return [];
   const start = daily.findLast((bar) => bar.time <= latest.time)?.time;
+  const offset = marketDayOffset(latest.symbol);
   const calendarStart =
-    Math.floor((latest.time + 8 * 3600) / 86400) * 86400 - 8 * 3600;
+    Math.floor((latest.time + offset) / 86400) * 86400 - offset;
   return minutes.filter((bar) => bar.time >= (start ?? calendarStart));
 }

@@ -31,8 +31,12 @@ import {
 import {
   PaperAccounts1796428800000,
   PaperTrading1796256000000,
+  PaperCryptoQuantities1796515201000,
 } from '../server/paper-trading/migration.js';
-import { defaultPaperSettings } from '../paper-trading.js';
+import {
+  defaultPaperSettings,
+  defaultCryptoSettings,
+} from '../paper-trading.js';
 import {
   groups,
   fills,
@@ -369,6 +373,7 @@ test(
         await new PaperStrategies1796342400000().up(runner);
         await new PaperAccounts1796428800000().up(runner);
         await new PaperFillEvents1796428801000().up(runner);
+        await new PaperCryptoQuantities1796515201000().up(runner);
       } finally {
         await runner.release();
       }
@@ -729,6 +734,103 @@ test(
           assert.match(prompts[2], /离场已成交（手动委托）[\s\S]*2 手/);
           assert.deepEqual(await db.query(`SELECT id FROM ${messages}`), []);
           await retry.shutdown();
+        },
+      );
+      await t.test(
+        'Binance scripts trade the signal pair, open a fractional short and close its remaining lot',
+        async () => {
+          const cryptoId = randomUUID();
+          await db.query(
+            `INSERT INTO ${groups}(id,user_id,name,settings) VALUES($1,'alice','crypto',$2)`,
+            [cryptoId, defaultCryptoSettings],
+          );
+          const btc = 'BINANCE.BTCUSDT';
+          const binance: RunnerMarket = {
+            ...market,
+            config: { engine: 'binance' },
+            feed: new StrategyFeed(50, true),
+            state: {
+              async instrument(_, symbol) {
+                return {
+                  symbol,
+                  kind: 'crypto',
+                  priceTick: 0.01,
+                  cryptoRules: {
+                    step: 0.001,
+                    min: 0.001,
+                    max: 100,
+                    minNotional: 5,
+                  },
+                } as Instrument;
+              },
+            },
+            store: {
+              ...market.store,
+              async quotes(_, symbols) {
+                return symbols.map((s) => ({
+                  ...quote(s, 50000),
+                  bid: 49999,
+                  ask: 50001,
+                }));
+              },
+            },
+            select: async () => {
+              throw Error('Crypto strategies must not select domestic options');
+            },
+          };
+          const store = new PaperStrategyStore(db, () => binance);
+          const worker = new PaperStrategyWorker(db, binance, async () => {});
+          try {
+            for (const [symbol, direction] of [
+              [btc, 'long'],
+              [btc + '-PERP', 'short'],
+            ]) {
+              const registration = {
+                group_id: cryptoId,
+                name: symbol,
+                description: '币本位数量',
+                source: `const signalSymbol='${symbol}'; function onMarket() { if (positions.length) exit(positions[0].entryId); else enter('${direction}', 0.003${direction === 'short' ? ', 4' : ''}); }`,
+              };
+              await assert.rejects(
+                store.create('alice', 'crypto', {
+                  ...registration,
+                  group_id: group,
+                }),
+                /PAPER_ACCOUNT_TYPE_MISMATCH/,
+              );
+              const created = await store.create(
+                'alice',
+                'crypto',
+                registration,
+              );
+              await worker.cycle();
+              const tick = (price: number) =>
+                binance.feed.publish({
+                  quotes: [quote(symbol, price)],
+                  bars: [],
+                });
+              tick(50000);
+              await worker.cycle();
+              const opened = await store.detail('alice', created.id);
+              assert.deepEqual(
+                opened.positions.map((p) => [
+                  p.symbol,
+                  p.direction,
+                  p.quantity,
+                ]),
+                [[symbol, direction, 0.003]],
+              );
+              tick(50001);
+              await worker.cycle();
+              assert.deepEqual(
+                (await store.detail('alice', created.id)).positions,
+                [],
+              );
+              await store.stop('alice', created.id);
+            }
+          } finally {
+            await worker.shutdown();
+          }
         },
       );
       await worker.shutdown();

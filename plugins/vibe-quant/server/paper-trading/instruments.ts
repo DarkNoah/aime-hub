@@ -12,8 +12,10 @@ export async function paperInstruments(
   query: string,
   cursor?: string,
   routing?: MarketSources,
+  accountType: 'domestic' | 'crypto' = 'domestic',
 ) {
-  if (!product && !query) return { items: [], nextCursor: null };
+  if (accountType !== 'crypto' && !product && !query)
+    return { items: [], nextCursor: null };
   const series = indexOptionSeries('KQ.m@' + product);
   const limit = 60;
   const [rank, after] = cursor?.split(':') ?? [];
@@ -27,9 +29,9 @@ export async function paperInstruments(
      SELECT metadata, rank FROM ${store.table('quant_instruments')} FINAL
      WHERE ${routing ? `engine IN (SELECT arrayJoin(JSONExtract({engines:String}, 'Array(String)'))) AND engine = ${catalogEngineSql(routing)}` : 'engine = {engine:String}'} AND NOT JSONExtractBool(metadata, 'expired')
        AND NOT JSONExtractBool(metadata, 'historyOnly')
-       AND (kind = 'stock' OR (engine = 'tqsdk' AND kind IN ('future', 'option')))
+       AND ${accountType === 'crypto' ? "engine='binance' AND kind='crypto' AND JSONHas(metadata,'cryptoRules')" : "(kind = 'stock' OR (engine = 'tqsdk' AND kind IN ('future', 'option')))"}
        AND JSONExtractString(metadata, 'assetClass') IN ('', 'stock') AND NOT match(symbol, {indexPattern:String})
-       AND (rank < 2 OR {query:String} != '')
+       AND (${accountType === 'crypto' ? '1' : "rank < 2 OR {query:String} != ''"})
        AND ({query:String} = '' OR positionCaseInsensitiveUTF8(symbol, {query:String}) > 0
          OR positionCaseInsensitiveUTF8(JSONExtractString(metadata, 'name'), {query:String}) > 0)
        ${cursor ? 'AND (rank, symbol) > ({rank:UInt8}, {after:String})' : ''}

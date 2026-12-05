@@ -49,8 +49,8 @@ export function paperMark(
     symbol: quote.symbol,
     price,
     time: quote.time,
-    buy: price,
-    sell: price,
+    buy: engine === 'binance' ? positive(quote.ask) : price,
+    sell: engine === 'binance' ? positive(quote.bid) : price,
     executionTime: quote.time,
     validUntil: quote.time <= now + 2 ? quote.time + 90 : 0,
   };

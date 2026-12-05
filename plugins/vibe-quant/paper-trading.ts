@@ -1,7 +1,13 @@
 import { isIndexSymbol } from './signal-types.js';
-import type { Engine, Instrument, InstrumentKind } from './shared.js';
+import {
+  isPerpetual,
+  type Engine,
+  type Instrument,
+  type InstrumentKind,
+} from './shared.js';
+export { isPerpetual } from './shared.js';
 
-export type PaperKind = Exclude<InstrumentKind, 'continuous' | 'crypto'>;
+export type PaperKind = Exclude<InstrumentKind, 'continuous'>;
 export function paperFutureProduct(symbol: string) {
   const match =
     /^(?:KQ\.[im]@([A-Z]+\.[A-Za-z]+)|([A-Z]+\.[A-Za-z]+)\d{3,4})$/.exec(
@@ -16,7 +22,7 @@ export function paperTradable(
     !item.expired &&
     !item.historyOnly &&
     item.kind !== 'continuous' &&
-    item.kind !== 'crypto' &&
+    (item.kind !== 'crypto' || !!item.cryptoRules) &&
     !isIndexSymbol(item.symbol) &&
     (!item.assetClass || item.assetClass === 'stock')
   );
@@ -26,18 +32,87 @@ export interface PaperFeeRule {
   mode: 'fixed' | 'percent';
   value: number;
 }
+export type PaperAccountType = 'domestic' | 'crypto';
+export const paperMaxLeverage = 20;
 export interface PaperAccountSettings {
+  /** Absent on existing domestic accounts. */
+  accountType?: PaperAccountType;
+  leverage?: number;
+  perpetualFeePct?: number;
   initialCapital: number;
   entryFee: PaperFeeRule;
   exitFee: PaperFeeRule;
   slippageTicks: number;
 }
-export const defaultPaperSettings: PaperAccountSettings = {
+export const defaultPaperSettings = {
   initialCapital: 1_000_000,
   entryFee: { mode: 'fixed', value: 0 },
   exitFee: { mode: 'fixed', value: 0 },
   slippageTicks: 0,
-};
+} satisfies PaperAccountSettings;
+export const defaultCryptoSettings = {
+  accountType: 'crypto',
+  initialCapital: 10000,
+  entryFee: { mode: 'percent', value: 0.1 },
+  exitFee: { mode: 'percent', value: 0.1 },
+  perpetualFeePct: 0.05,
+  leverage: 1,
+  slippageTicks: 0,
+} satisfies PaperAccountSettings;
+export const paperCurrency = (settings: PaperAccountSettings) =>
+  settings.accountType === 'crypto' ? 'USDT' : '元';
+export function paperQuantityUnit(kind: PaperKind, symbol: string) {
+  if (kind === 'crypto')
+    return symbol.slice('BINANCE.'.length).replace(/USDT(?:-PERP)?$/, '');
+  return kind === 'stock' ? '股' : '手';
+}
+export function paperExecutionFee(
+  settings: PaperAccountSettings,
+  symbol: string,
+  closing: boolean,
+): PaperFeeRule {
+  if (isPerpetual(symbol))
+    return {
+      mode: 'percent',
+      value: settings.perpetualFeePct ?? defaultCryptoSettings.perpetualFeePct,
+    };
+  return closing ? settings.exitFee : settings.entryFee;
+}
+export function validPaperSize(item: Instrument, quantity: number) {
+  if (!(quantity > 0) || !Number.isFinite(quantity)) return false;
+  if (item.kind !== 'crypto')
+    return (
+      Number.isSafeInteger(quantity) &&
+      quantity <= 2147483647 &&
+      (item.kind !== 'stock' || quantity % 100 === 0)
+    );
+  const rules = item.cryptoRules;
+  if (
+    !rules ||
+    !(rules.step > 0) ||
+    quantity < rules.min ||
+    quantity > rules.max
+  )
+    return false;
+  const steps = Math.round(quantity / rules.step);
+  return (
+    Number.isSafeInteger(steps) &&
+    Number((steps * rules.step).toPrecision(15)) === quantity
+  );
+}
+export function withinPaperNotionalLimits(
+  item: Instrument,
+  notional: number,
+  closing: boolean,
+) {
+  const rules = item.cryptoRules;
+  if (!rules) return true;
+  const value = Number(notional.toPrecision(15));
+  return (
+    ((closing && isPerpetual(item.symbol)) || value >= rules.minNotional) &&
+    (rules.maxNotional === undefined || value <= rules.maxNotional)
+  );
+}
 export interface PaperAccount {
   id: string;
   name: string;
@@ -51,6 +126,8 @@ export interface PaperFill {
   entryId: string | null;
   /** The order requested the entire remaining position under the account lock. */
   closeAll?: boolean;
+  /** Opening leverage, fixed for this perpetual lot across partial closes. */
+  leverage?: number;
   /** FIFO matches when one sale consumes multiple opening fills. */
   allocations?: { entryId: string; quantity: number }[];
   engine: Engine;
@@ -61,7 +138,7 @@ export interface PaperFill {
   quantity: number;
   multiplier: number;
   price: number;
-  /** Amount charged for this fill in yuan. Historical fills have no fee. */
+  /** Amount charged in the account currency. Historical fills have no fee. */
   fee?: number;
   entryPrice: number;
   time: number;
@@ -80,7 +157,10 @@ interface PaperLot {
   entry: PaperFill;
   remaining: number;
 }
-type PaperCost = Pick<PaperFill, 'entryPrice' | 'side' | 'multiplier'>;
+type PaperCost = Pick<
+  PaperFill,
+  'entryPrice' | 'side' | 'multiplier' | 'leverage'
+>;
 export interface PaperPosition extends PaperLot {
   lots: PaperLot[];
   cost: PaperCost;
@@ -99,8 +179,9 @@ const yuanPrecision = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 2,
 });
 const cents = (yuan: number) => Number(yuanPrecision.format(yuan));
-export function paperFee(rule: PaperFeeRule, notional: number) {
-  return cents(
+const cryptoPrecision = (value: number) => Number(value.toFixed(8));
+export function paperFee(rule: PaperFeeRule, notional: number, crypto = false) {
+  return (crypto ? cryptoPrecision : cents)(
     rule.mode === 'fixed' ? rule.value : notional * (rule.value / 100),
   );
 }
@@ -109,7 +190,9 @@ export function paperCapitalRequired(
   kind: PaperKind,
   notional: number,
   fee: number,
+  leverage = 1,
 ) {
+  if (kind === 'crypto') return cryptoPrecision(notional / leverage + fee);
   return cents(
     cents(notional * (kind === 'future' ? paperFutureMarginRate : 1)) + fee,
   );
@@ -121,7 +204,9 @@ export function availablePaperCash(
   initialCapital: number,
   ledger: ReturnType<typeof paperLedger>,
 ) {
-  return cents(initialCapital + ledger.realized - ledger.openCapital);
+  return (ledger.crypto ? cryptoPrecision : cents)(
+    initialCapital + ledger.realized - ledger.openCapital,
+  );
 }
 
 function lotCost(lots: PaperLot[]) {
@@ -133,6 +218,7 @@ function lotCost(lots: PaperLot[]) {
         side: entry.side,
         entryPrice: entry.price,
         multiplier: entry.multiplier,
+        ...(entry.leverage && { leverage: entry.leverage }),
       },
     };
   }
@@ -157,7 +243,8 @@ function lotCost(lots: PaperLot[]) {
 
 export function paperCloseLots(position: PaperPosition, quantity: number) {
   if (
-    !Number.isSafeInteger(quantity) ||
+    !Number.isFinite(quantity) ||
+    (position.entry.kind !== 'crypto' && !Number.isSafeInteger(quantity)) ||
     quantity <= 0 ||
     quantity > position.remaining
   )
@@ -194,7 +281,10 @@ export function paperLedger(fills: PaperFill[]) {
         { entryId: fill.entryId, quantity: fill.quantity },
       ]) {
         const lot = lots.get(match.entryId)!;
-        lot.remaining -= match.quantity;
+        lot.remaining =
+          fill.kind === 'crypto'
+            ? cryptoPrecision(lot.remaining - match.quantity)
+            : lot.remaining - match.quantity;
         const pnl =
           paperPnl(lot.entry, match.quantity, fill.price) -
           entryFeeShare(lot.entry, match.quantity) -
@@ -219,6 +309,7 @@ export function paperLedger(fills: PaperFill[]) {
         entry.kind,
         entry.price * lot.remaining * entry.multiplier,
         0,
+        entry.leverage,
       ) + entryFeeShare(entry, lot.remaining);
     const key =
       entry.kind === 'option'
@@ -242,6 +333,7 @@ export function paperLedger(fills: PaperFill[]) {
     }),
   );
   return {
+    crypto: fills.some((f) => f.kind === 'crypto'),
     positions,
     realized,
     realizedByEntry,
@@ -256,7 +348,8 @@ export function paperReturn(
   quantity: number,
   pnl: number | null,
 ) {
-  const cost = fill.entryPrice * quantity * fill.multiplier;
+  const cost =
+    (fill.entryPrice * quantity * fill.multiplier) / (fill.leverage ?? 1);
   return pnl !== null && cost > 0 ? pnl / cost : null;
 }
 

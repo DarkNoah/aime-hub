@@ -38,7 +38,7 @@ import { FactorReportView } from './report';
 import { dateTime, factorError } from './format';
 import { factorStrategySource } from '../../factor-strategy';
 import type { StrategyDetail } from '../../strategy-types';
-import { UNGROUPED } from '../../factor-groups';
+import { UNGROUPED, factorReferenceName } from '../../factor-groups';
 import { BuiltinInfo } from './builtin-info';
 
 export function FactorEditor({
@@ -241,10 +241,8 @@ export function FactorEditor({
       </div>
     );
   const canEdit = canRun && !record.builtin;
-  const pinnedVersion = viewed ?? record.versions[0];
-  const invocation = factorStrategySource(
-    pinnedVersion?.id ?? '发布后获得版本ID',
-  );
+  const reference = viewed?.id ?? factorReferenceName(record);
+  const invocation = factorStrategySource(reference);
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-4 sm:px-5">
@@ -559,8 +557,7 @@ export function FactorEditor({
             <DialogHeader>
               <DialogTitle>发布因子版本</DialogTitle>
               <DialogDescription>
-                保存当前代码和默认参数，校验入口后创建不可变版本。策略通过版本
-                ID 引用。
+                发布当前代码和默认参数。按名称加载的策略会在下次运行时使用这个版本。
               </DialogDescription>
             </DialogHeader>
             <Label className="grid gap-2">
@@ -648,8 +645,10 @@ export function FactorEditor({
             <DialogHeader>
               <DialogTitle>在策略中使用因子</DialogTitle>
               <DialogDescription>
-                先发布版本，在 on_start 中用字面量版本 ID 加载，再于 on_bar
-                中调用 value。策略需订阅对应周期并留足预热数据。
+                {viewed
+                  ? `示例通过版本 ID 固定使用所选的 v${viewed.number}。`
+                  : '在 on_start 中按名称加载因子，每次运行取最新已发布版本。'}
+                在 on_bar 中调用 value 前，需订阅对应周期并留足预热数据。
               </DialogDescription>
             </DialogHeader>
             <CodeEditor
@@ -662,7 +661,7 @@ export function FactorEditor({
               <Button
                 disabled={
                   !canRun ||
-                  !pinnedVersion ||
+                  !record.versions.length ||
                   busy ||
                   !!record.builtin?.cross_sectional
                 }
@@ -675,7 +674,7 @@ export function FactorEditor({
                         method: 'POST',
                         body: JSON.stringify({
                           name: `${record.name.slice(0, 80)} · 因子策略`,
-                          description: `引用因子 v${pinnedVersion!.number}，请补充交易和风控规则。`,
+                          description: `引用「${record.name}」${viewed ? ` v${viewed.number}` : '的最新已发布版本'}，请补充交易和风控规则。`,
                           enabled: true,
                           draft: {
                             source: invocation,

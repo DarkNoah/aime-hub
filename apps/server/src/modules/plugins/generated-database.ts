@@ -33,8 +33,9 @@ export const pluginDatabases: {
         },
         {
           key: 'binanceEnabled',
-          label: '启用 Binance 现货行情',
-          description: '采集 USDT 现货交易对，全天运行，无需 API Key。',
+          label: '启用 Binance 现货与永续行情',
+          description:
+            '采集 USDT 现货交易对及 USDT 本位永续合约，全天运行，无需 API Key。',
           group: '数据引擎',
           required: false,
           type: 'boolean',

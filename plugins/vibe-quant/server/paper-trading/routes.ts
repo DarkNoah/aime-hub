@@ -4,7 +4,11 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { DataSource } from 'typeorm';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
-import { defaultPaperSettings } from '../../paper-trading.js';
+import {
+  defaultPaperSettings,
+  paperMaxLeverage,
+  type PaperAccountSettings,
+} from '../../paper-trading.js';
 import { symbolSchema } from '../symbols.js';
 import { paperMarks } from './marks.js';
 import {
@@ -42,16 +46,34 @@ const executionSettings = z.strictObject({
   exitFee: feeRule,
   slippageTicks: z.number().int().nonnegative(),
 });
+const capital = z
+  .number()
+  .positive()
+  .max(Number.MAX_SAFE_INTEGER / 100)
+  .multipleOf(0.01);
+const percentFee = z.strictObject({
+  mode: z.literal('percent'),
+  value: z.number().min(0).max(100),
+});
+const cryptoExecution = executionSettings.extend({
+  entryFee: percentFee,
+  exitFee: percentFee,
+  leverage: z.number().int().min(1).max(paperMaxLeverage),
+  perpetualFeePct: z.number().min(0).max(100),
+});
 const accountSchema = z.strictObject({
   name: z.string().trim().min(1).max(80),
-  settings: executionSettings
-    .extend({
-      initialCapital: z
-        .number()
-        .positive()
-        .max(Number.MAX_SAFE_INTEGER / 100)
-        .multipleOf(0.01),
-    })
+  settings: z
+    .union([
+      executionSettings.extend({
+        initialCapital: capital,
+        accountType: z.literal('domestic').optional(),
+      }),
+      cryptoExecution.extend({
+        accountType: z.literal('crypto'),
+        initialCapital: capital,
+      }),
+    ])
     .default(defaultPaperSettings),
 });
 
@@ -71,6 +93,7 @@ export function paperTradingRoutes(
   api.get('/instruments', async (c) => {
     const parsed = z
       .object({
+        accountType: z.enum(['domestic', 'crypto']).default('domestic'),
         product: z
           .string()
           .max(40)
@@ -85,12 +108,12 @@ export function paperTradingRoutes(
       .safeParse(c.req.query());
     if (!parsed.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const { config, store } = get();
-    const { product, q, cursor } = parsed.data;
+    const { product, q, cursor, accountType } = parsed.data;
     let cache = pages.get(store);
     if (!cache) pages.set(store, (cache = new ReadCache(30_000, 128)));
     return c.json(
       await cache.read(
-        JSON.stringify([config.engine, product, q, cursor]),
+        JSON.stringify([config.engine, accountType, product, q, cursor]),
         () =>
           paperInstruments(
             store,
@@ -99,6 +122,7 @@ export function paperTradingRoutes(
             q,
             cursor,
             config,
+            accountType,
           ),
       ),
     );
@@ -179,19 +203,28 @@ export function paperTradingRoutes(
   });
   api.patch('/groups/:id', async (c) => {
     const id = z.uuid().safeParse(c.req.param('id'));
-    const input = executionSettings.safeParse(
-      await c.req.json().catch(() => null),
-    );
-    if (!id.success || !input.success)
-      return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    const [updated] = await database.query(
-      `WITH updated AS (
-         UPDATE ${groups} SET settings=settings || $3::jsonb WHERE id=$1 AND user_id=$2
-         RETURNING id, name, settings
-       ) SELECT * FROM updated`,
-      [id.data, c.get('userId'), input.data],
-    );
-    if (!updated) throw new TradeError('PAPER_GROUP_MISSING', 404);
+    if (!id.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    const body = await c.req.json().catch(() => null);
+    const updated = await database.transaction(async (tx) => {
+      const [account] = await tx.query<{ settings: PaperAccountSettings }[]>(
+        `SELECT settings FROM ${groups} WHERE id=$1 AND user_id=$2 FOR UPDATE`,
+        [id.data, c.get('userId')],
+      );
+      if (!account) throw new TradeError('PAPER_GROUP_MISSING', 404);
+      const input = (
+        account.settings.accountType === 'crypto'
+          ? cryptoExecution
+          : executionSettings
+      ).safeParse(body);
+      if (!input.success) return;
+      const [result] = await tx.query(
+        `WITH changed AS (UPDATE ${groups} SET settings=settings || $2::jsonb WHERE id=$1
+         RETURNING id, name, settings) SELECT * FROM changed`,
+        [id.data, input.data],
+      );
+      return result;
+    });
+    if (!updated) return c.json({ code: 'VALIDATION_ERROR' }, 400);
     return c.json(updated);
   });
   api.delete('/groups/:id', async (c) => {

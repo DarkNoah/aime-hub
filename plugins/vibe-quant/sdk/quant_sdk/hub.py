@@ -51,13 +51,14 @@ def event_for(payload, available_at=None, *, revision='') -> Event:
     return Event(identity, available, payload)
 
 
-def spot_day(timestamp):
-    return datetime.fromtimestamp(timestamp, ZoneInfo('Asia/Shanghai')).date().isoformat()
+def crypto_day(symbol, timestamp):
+    zone = 'UTC' if symbol.endswith('-PERP') else 'Asia/Shanghai'
+    return datetime.fromtimestamp(timestamp, ZoneInfo(zone)).date().isoformat()
 
 
 def convert_bar(row: dict, item: Instrument, calendar: TradingCalendar) -> Bar:
     if item.kind == 'crypto':
-        end, day = row['time'] + row['duration'], spot_day(row['time'])
+        end, day = row['time'] + row['duration'], crypto_day(item.symbol, row['time'])
     else:
         end, day = calendar.bar_end(row['time'], row['duration'], futures=item.kind != 'stock')
     return Bar(row['symbol'], row['time'], end, day, row['duration'],

@@ -138,7 +138,7 @@ export function createFactorTools(
           id: 'plugin_vibe_quant_factor_save',
           title: '保存 Python 因子',
           description:
-            '创建因子或更新已读取的草稿。更新时传 factor_id 和 revision；代码及 parameters 整体替换。',
+            '创建因子或更新已读取的草稿，创建和改名时检查全库重名。更新时传 factor_id 和 revision；代码及 parameters 整体替换。',
           inputSchema: z.object({
             name: z.string(),
             description: z.string().default(''),
@@ -178,7 +178,7 @@ export function createFactorTools(
           id: 'plugin_vibe_quant_factor_publish',
           title: '发布因子版本',
           description:
-            '校验 Python 因子入口并发布不可变版本，供策略使用 load_factor("版本ID") 调用。',
+            '校验 Python 因子入口并发布不可变版本，供策略按名称调用，例如 load_factor("均线偏离度")。可传版本 ID 固定某一版。',
           inputSchema: z.object({
             factor_id: z.string(),
             revision: z.number(),

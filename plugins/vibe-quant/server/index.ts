@@ -250,6 +250,7 @@ export default function createServer(context: PluginContext): PluginServer {
     ...createQuantMastra(context, () => ({
       market: store,
       paperMarket: paperMarket(),
+      binanceSubscriptions: sessions.get('binance'),
       paper,
       chartExtras: (request) => readChartExtras(store, config, trades, request),
       factors,
@@ -302,8 +303,7 @@ export default function createServer(context: PluginContext): PluginServer {
 
       for (const engine of engines) {
         const scoped = { ...config, engine };
-        if (engine !== 'binance')
-          paperFeeds.set(engine, new StrategyFeed(100_000, true));
+        paperFeeds.set(engine, new StrategyFeed(100_000, true));
         sessions.set(engine, new StrategySubscriptions(scoped, config));
         const collector = new SyncWorker(
           context,

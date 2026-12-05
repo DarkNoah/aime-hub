@@ -101,7 +101,7 @@ export class MarketBarsTool extends PluginTool {
               end === undefined
                 ? undefined
                 : derivedPeriod(query.duration, undefined, engine)
-                  ? nextPeriodStart(end - 1, query.duration)
+                  ? nextPeriodStart(end - 1, query.duration, query.symbol)
                   : end;
             if (query.cursor !== undefined) {
               if (forward) after = Math.max(after ?? 0, query.cursor);

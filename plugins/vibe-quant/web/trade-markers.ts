@@ -1,5 +1,5 @@
 import type { SeriesMarker, UTCTimestamp } from 'lightweight-charts';
-import type { PaperFill } from '../paper-trading';
+import { paperQuantityUnit, type PaperFill } from '../paper-trading';
 import type { TradeRecord, TradeReplay } from '../strategy-types';
 import { tradeExitAnchor } from '../strategy-types';
 import { exitMarkerLabel } from './trade-exit';
@@ -43,7 +43,7 @@ export function paperTradeMarkers(
       position: buy ? 'belowBar' : 'aboveBar',
       shape: buy ? 'arrowUp' : 'arrowDown',
       color: opening ? '#2563eb' : '#d97706',
-      text: `模拟${opening ? '入场' : '离场'} ${fill.price.toFixed(precision)} × ${fill.quantity}${fill.kind === 'stock' ? '股' : '手'}`,
+      text: `模拟${opening ? '入场' : '离场'} ${fill.price.toFixed(precision)} × ${fill.quantity}${paperQuantityUnit(fill.kind, fill.symbol)}`,
     });
   }
   return markers;

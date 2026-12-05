@@ -10,6 +10,9 @@ import {
 } from '@app/plugin-ui';
 import {
   paperReturn,
+  paperQuantityUnit,
+  paperCurrency,
+  isPerpetual,
   paperFutureMarginRate,
   type paperLedger,
   valuePaperPositions,
@@ -22,14 +25,14 @@ import {
 import type { Engine } from '../../shared';
 import { dateTime, number, percent } from '../strategies/format';
 
-export const unit = (kind: PaperFill['kind']) =>
-  kind === 'stock' ? '股' : '手';
 export const priceText = (v?: number | null) =>
-  v == null ? '—' : v.toLocaleString('zh-CN', { maximumFractionDigits: 6 });
+  v == null ? '—' : v.toLocaleString('zh-CN', { maximumFractionDigits: 8 });
 const feeText = (fee: PaperFeeRule) =>
   fee.mode === 'fixed' ? number(fee.value) + ' 元/笔' : fee.value + '%';
 const direction = (f: PaperFill) =>
-  f.kind === 'stock' || f.kind === 'option'
+  f.kind === 'stock' ||
+  f.kind === 'option' ||
+  (f.kind === 'crypto' && !isPerpetual(f.symbol))
     ? f.entryId
       ? '卖出'
       : '买入'
@@ -84,6 +87,9 @@ export function PaperRecords({
   busy: boolean;
 }) {
   const [page, setPage] = useState(0);
+  const crypto = settings.accountType === 'crypto';
+  const currency = paperCurrency(settings);
+  const money = crypto ? priceText : number;
   const { positions, realized } = ledger;
   const { valued, liveRates, floating, total } = valuePaperPositions(
     ledger,
@@ -94,33 +100,33 @@ export function PaperRecords({
     <section className="min-w-0 space-y-3">
       <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/60 p-3 text-xs @sm/paper:grid-cols-3">
         <div>
-          <dt className="text-muted-foreground">初始资金（元）</dt>
+          <dt className="text-muted-foreground">初始资金（{currency}）</dt>
           <dd className="mt-1 text-base font-semibold tabular-nums">
-            {number(settings.initialCapital)}
+            {money(settings.initialCapital)}
           </dd>
         </div>
         <div>
-          <dt className="text-muted-foreground">账户权益（元）</dt>
+          <dt className="text-muted-foreground">账户权益（{currency}）</dt>
           <dd className="mt-1 text-base font-semibold tabular-nums">
-            {number(total === null ? null : settings.initialCapital + total)}
+            {money(total === null ? null : settings.initialCapital + total)}
           </dd>
         </div>
         <div>
-          <dt className="text-muted-foreground">可用资金（元）</dt>
+          <dt className="text-muted-foreground">可用资金（{currency}）</dt>
           <dd className="mt-1 text-base font-semibold tabular-nums">
-            {number(availableCash)}
+            {money(availableCash)}
           </dd>
         </div>
         <div>
-          <dt className="text-muted-foreground">已实现盈亏（元）</dt>
+          <dt className="text-muted-foreground">已实现盈亏（{currency}）</dt>
           <dd className="mt-1 text-base font-semibold tabular-nums">
-            {signedValue(realized)}
+            {signedValue(realized, money)}
           </dd>
         </div>
         <div>
-          <dt className="text-muted-foreground">浮动盈亏（元）</dt>
+          <dt className="text-muted-foreground">浮动盈亏（{currency}）</dt>
           <dd className="mt-1 text-base font-semibold tabular-nums">
-            {signedValue(floating)}
+            {signedValue(floating, money)}
           </dd>
         </div>
         <div>
@@ -131,14 +137,21 @@ export function PaperRecords({
         </div>
       </dl>
       <p className="text-xs text-muted-foreground">
-        入场手续费 {feeText(settings.entryFee)} · 离场手续费{' '}
-        {feeText(settings.exitFee)} · 累计手续费 {number(ledger.fees)} 元 · 滑点{' '}
+        {crypto ? '现货买入手续费' : '入场手续费'} {feeText(settings.entryFee)}{' '}
+        · {crypto ? '现货卖出手续费' : '离场手续费'} {feeText(settings.exitFee)}{' '}
+        · 累计手续费 {money(ledger.fees)} {currency} · 滑点{' '}
         {settings.slippageTicks} 跳
       </p>
       <p className="text-xs text-muted-foreground">
-        股票与期权按成交额全额占用资金，期货按开仓名义金额的{' '}
-        {paperFutureMarginRate * 100}%
-        占用模拟保证金。账户收益率按扣费后的总盈亏除以初始资金计算。
+        {crypto ? (
+          `现货全额买入。USDT 永续按开仓杠杆占用保证金，默认 ${settings.leverage}×，开平仓手续费 ${settings.perpetualFeePct}%。手续费按成交额折算为 USDT。模拟账本暂未计入永续资金费和自动强平。`
+        ) : (
+          <>
+            股票与期权按成交额全额占用资金，期货按开仓名义金额的{' '}
+            {paperFutureMarginRate * 100}%
+            占用模拟保证金。账户收益率按扣费后的总盈亏除以初始资金计算。
+          </>
+        )}
       </p>
       <Tabs defaultValue="history">
         <TabsList>
@@ -167,13 +180,16 @@ export function PaperRecords({
                     )}
                     <Badge variant="outline">
                       {entry.side === 'long' ? '多头' : '空头'}
+                      {entry.leverage && ` · ${entry.leverage}×`}
                     </Badge>
-                    {position.remaining} {unit(entry.kind)}
+                    {position.remaining}{' '}
+                    {paperQuantityUnit(entry.kind, entry.symbol)}
                   </div>
                   <p>
                     {entry.kind === 'option' ? '持仓均价' : '开仓'}{' '}
                     {priceText(position.cost.entryPrice)} · 最新{' '}
-                    {priceText(mark?.price)} · 浮盈 {signedValue(pnl)} 元
+                    {priceText(mark?.price)} · 浮盈 {signedValue(pnl, money)}{' '}
+                    {currency}
                   </p>
                   <p className="text-muted-foreground">
                     开仓于 {dateTime(entry.time)}
@@ -224,6 +240,7 @@ export function PaperRecords({
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant={f.entryId ? 'outline' : 'secondary'}>
                           {direction(f)}
+                          {f.leverage && ` · ${f.leverage}×`}
                         </Badge>
                         <strong className="break-all">{f.symbol}</strong>
                         {f.strategyName && (
@@ -231,15 +248,18 @@ export function PaperRecords({
                         )}
                       </div>
                       <p className="text-muted-foreground">
-                        {dateTime(f.time)} · {f.quantity} {unit(f.kind)} ×{' '}
-                        {priceText(f.price)} · 手续费 {number(f.fee ?? 0)} 元
+                        {dateTime(f.time)} · {f.quantity}{' '}
+                        {paperQuantityUnit(f.kind, f.symbol)} ×{' '}
+                        {priceText(f.price)} · 手续费 {money(f.fee ?? 0)}{' '}
+                        {currency}
                       </p>
                       {f.entryId && (
                         <p>
                           {f.kind === 'option' && (
                             <>平仓成本均价 {priceText(f.entryPrice)} · </>
                           )}
-                          已实现盈亏 {signedValue(realizedPnl)} 元
+                          已实现盈亏 {signedValue(realizedPnl, money)}{' '}
+                          {currency}
                         </p>
                       )}
                     </div>

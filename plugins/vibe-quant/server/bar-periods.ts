@@ -1,6 +1,9 @@
-import { MONTH_DURATION, type Bar, type Engine } from '../shared.js';
-
-const SHANGHAI_OFFSET = 8 * 3600;
+import {
+  marketDayOffset,
+  MONTH_DURATION,
+  type Bar,
+  type Engine,
+} from '../shared.js';
 
 export function derivedPeriod(duration: number, limit = 1000, engine?: Engine) {
   if (engine === 'binance' && [7200, 10800, 14400].includes(duration))
@@ -15,24 +18,26 @@ export function derivedPeriod(duration: number, limit = 1000, engine?: Engine) {
   return undefined;
 }
 
-export function periodStart(time: number, duration: number) {
-  if (duration !== MONTH_DURATION)
-    return Math.floor(time / duration) * duration;
-  const local = new Date((time + SHANGHAI_OFFSET) * 1000);
+function monthStart(time: number, symbol: string, monthsAhead: number) {
+  const offset = marketDayOffset(symbol);
+  const local = new Date((time + offset) * 1000);
   return (
-    Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), 1) / 1000 -
-    SHANGHAI_OFFSET
+    Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + monthsAhead, 1) /
+      1000 -
+    offset
   );
 }
 
-export function nextPeriodStart(time: number, duration: number) {
+export function periodStart(time: number, duration: number, symbol = '') {
+  if (duration !== MONTH_DURATION)
+    return Math.floor(time / duration) * duration;
+  return monthStart(time, symbol, 0);
+}
+
+export function nextPeriodStart(time: number, duration: number, symbol = '') {
   if (duration !== MONTH_DURATION)
     return periodStart(time, duration) + duration;
-  const local = new Date((time + SHANGHAI_OFFSET) * 1000);
-  return (
-    Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + 1, 1) / 1000 -
-    SHANGHAI_OFFSET
-  );
+  return monthStart(time, symbol, 1);
 }
 
 /** Input is one symbol's chronological, deduplicated source bars. */
@@ -44,7 +49,7 @@ export function aggregateBars(
 ): Bar[] {
   const result: Bar[] = [];
   for (const bar of bars) {
-    const time = periodStart(bar.time, duration);
+    const time = periodStart(bar.time, duration, bar.symbol);
     const previous = result.at(-1);
     if (previous?.time === time) {
       previous.high = Math.max(previous.high, bar.high);

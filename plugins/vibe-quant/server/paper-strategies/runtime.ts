@@ -1,3 +1,4 @@
+import { paperMaxLeverage } from '../../paper-trading.js';
 import { getQuickJS } from 'quickjs-emscripten';
 import { z } from 'zod';
 import { symbolSchema } from '../symbols.js';
@@ -9,7 +10,7 @@ const specSchema = z.object({
   symbols: z.array(symbolSchema).max(100),
 });
 export type ScriptSpec = z.infer<typeof specSchema>;
-const quantity = z.number().int().positive().max(2147483647);
+const quantity = z.number().positive();
 const outputSchema = z.object({
   state: z.record(z.string(), z.unknown()),
   actions: z
@@ -19,6 +20,7 @@ const outputSchema = z.object({
           type: z.literal('enter'),
           direction: z.enum(['long', 'short']),
           quantity,
+          leverage: z.number().int().min(1).max(paperMaxLeverage).optional(),
         }),
         z.strictObject({
           type: z.literal('exit'),
@@ -40,6 +42,7 @@ export interface ScriptPosition {
   direction: 'long' | 'short';
   entryTime: number;
   entryPrice: number;
+  leverage?: number;
   quantity: number;
 }
 export interface ScriptFrame {
@@ -69,7 +72,7 @@ async function evaluate(source: string, frame?: ScriptFrame) {
       const frame = JSON.parse(__frame);
       const state = frame?.state ?? {}, positions = frame?.positions ?? [], lastOrders = frame?.lastOrders ?? [];
       const actions = [];
-      function enter(direction, quantity = 1) { actions.push({ type: 'enter', direction, quantity }); }
+      function enter(direction, quantity = 1, leverage) { actions.push({ type: 'enter', direction, quantity, leverage }); }
       function exit(entryId, quantity) { actions.push({ type: 'exit', entryId, quantity }); }
       function triggerAgent(prompt) { actions.push({ type: 'trigger', prompt }); }
       ${source}

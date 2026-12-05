@@ -31,7 +31,7 @@ interface Registration {
   name: string;
   source: string;
   spec: ScriptSpec;
-  engine: Exclude<Engine, 'binance'>;
+  engine: Engine;
   thread_id: string;
   starts_at: Date;
   ends_at: Date | null;
@@ -112,7 +112,12 @@ export class PaperStrategyWorker {
 
   async cycle(drain = true) {
     const status = this.market.status().state;
-    if (status === 'error' || status === 'starting') return;
+    // Optional Binance analytics can fail while fresh market quotes still arrive.
+    if (
+      status === 'starting' ||
+      (status === 'error' && this.market.config.engine !== 'binance')
+    )
+      return;
     await this.db.query(
       `WITH expired AS (UPDATE ${registrations} SET stopped_at=ends_at WHERE stopped_at IS NULL AND ends_at<=now() RETURNING id) DELETE FROM ${messages} WHERE fill_sequence IS NULL AND strategy_id IN (SELECT id FROM expired)`,
     );
@@ -286,14 +291,16 @@ export class PaperStrategyWorker {
       }
       const symbol =
         action.type === 'enter'
-          ? await market.select(
-              row.owner,
-              row.spec.signalSymbol,
-              action.direction,
-              action.quantity,
-              frame.receivedAt,
-              this.abort.signal,
-            )
+          ? row.engine === 'binance'
+            ? row.spec.signalSymbol
+            : await market.select(
+                row.owner,
+                row.spec.signalSymbol,
+                action.direction,
+                action.quantity,
+                frame.receivedAt,
+                this.abort.signal,
+              )
           : positions.find((p) => p.entryId === action.entryId)?.symbol;
       if (!symbol) {
         prepared.push({
@@ -373,7 +380,13 @@ export class PaperStrategyWorker {
               id: randomUUID(),
               engine: row.engine,
               symbol: held?.symbol ?? symbol!,
-              side: 'long',
+              side:
+                row.engine === 'binance'
+                  ? action.type === 'enter'
+                    ? action.direction
+                    : held!.direction
+                  : 'long',
+              leverage: action.type === 'enter' ? action.leverage : undefined,
               quantity: action.quantity ?? held!.quantity,
               entryId: held?.entryId,
             },

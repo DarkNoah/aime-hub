@@ -10,6 +10,12 @@ export interface BacktestTradePage {
   page_size: number;
 }
 
+export interface PeriodTradeCounts {
+  winning_trades: number;
+  losing_trades: number;
+  breakeven_trades: number;
+}
+
 export interface BacktestOverview extends Pick<
   BacktestResult,
   | 'metrics'
@@ -20,6 +26,7 @@ export interface BacktestOverview extends Pick<
 > {
   curve_points: number;
   closed_win_rate: number | null;
+  period_trade_counts: Record<string, PeriodTradeCounts>;
   trades: BacktestTradePage;
 }
 

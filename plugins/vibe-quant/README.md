@@ -2,7 +2,7 @@
 
 行情入口为 `/vibe-quant`，原入口 `/p/vibe-quant` 仍可使用。在 **后台 → 插件管理 → Vibe Quant → 参数配置** 选择股票与指数行情源，填写连接参数后启用。期货、主连和期权使用 TqSdk；股票可选 TqSdk、Tushare 或通达信。配置天勤账号后，期货可与其他股票行情源并行。
 
-“启用 Binance 现货行情”默认开启。搜索 BTC、ETH、BTC/USDT 或完整代码 `BINANCE.BTCUSDT`，即可和国内合约一起查看或加入自选。Binance 使用无需密钥的公开接口，覆盖在市 USDT 现货交易对，报价统计为滚动 24 小时，盘口为买卖一档，成交量按基础币、成交额按 USDT。日线按北京时间零点切分。
+“启用 Binance 现货与永续行情”默认开启。搜索 BTC、ETH、BTC/USDT 或完整代码 `BINANCE.BTCUSDT`，即可和国内合约一起查看或加入自选。Binance 使用无需密钥的公开接口，覆盖在市 USDT 现货和 USDT 本位永续（如 `BINANCE.BTCUSDT-PERP`），报价统计为滚动 24 小时，盘口为买卖一档，成交量按基础币、成交额按 USDT。现货日线按北京时间零点切分，永续日线沿用 Binance 合约的 UTC 零点。
 
 需要代理时，在参数配置的「数据引擎」中填写「Binance 行情代理地址」，例如 `http://proxy.example:7890` 或 `socks5h://proxy.example:1080`。交易对目录、报价和 K 线共用此地址。支持 HTTP、HTTPS、SOCKS5 和 SOCKS5H，其中 SOCKS5H 由代理解析 Binance 域名。需要认证时可填写 `http://用户名:密码@主机:端口`，凭据中的特殊字符应按 URL 百分号编码。留空使用采集进程原有的网络设置。代理地址须能从采集器访问，容器内的 `127.0.0.1` 指向容器自身。显式代理使用 curl 7.84 或更高版本，服务镜像已包含 curl。
 
@@ -390,10 +390,10 @@ K 线工具 `market_bars` 复用标的对应引擎的行情存储及主连修复
 
 模拟账户支持两个手动交易工具。
 
-- `paper_order` 指定 `group_id`。立即买入传 `action="buy"`、实际标的 `symbol` 和 `quantity`。离场传 `action="close"` 和持仓的 `entry_id`，可传 `quantity` 部分离场，省略则全部离场。重试同一笔委托可复用 `order_id`（UUID）。股票数量按股，期货与期权按手。
-- `paper_positions` 默认查询模拟交易页选中的个人账户，可传 `group_id` 指定其他个人模拟账户。返回每笔持仓的成本均价、剩余数量、最新报价及时间、浮动盈亏和收益率，以及账户权益、可用资金、已实现盈亏和累计手续费。金额按元，`return_pct` 为百分数。缺少持仓估值时，对应盈亏和账户总估值为 `null`。
+- `paper_order` 指定 `group_id`。立即买入传 `action="buy"`、实际标的 `symbol` 和 `quantity`。离场传 `action="close"` 和持仓的 `entry_id`，可传 `quantity` 部分离场，省略则全部离场。重试同一笔委托可复用 `order_id`（UUID）。国内股票按股、期货与期权按手。加密账户用 USDT 结算。现货使用 `BINANCE.BTCUSDT`，USDT 永续使用 `BINANCE.BTCUSDT-PERP`，数量按基础币填写。永续支持 `short` 开空和委托参数 `leverage`（模拟范围 1–20）。手续费按完整名义成交额计收，保证金按开仓杠杆锁定。
+- `paper_positions` 默认查询模拟交易页选中的个人账户，可传 `group_id` 指定其他个人模拟账户。返回每笔持仓的成本均价、剩余数量、最新报价及时间、浮动盈亏和收益率，以及账户权益、可用资金、已实现盈亏和累计手续费。金额单位见 `currency`（CNY 或 USDT），`return_pct` 为百分数。缺少持仓估值时，对应盈亏和账户总估值为 `null`。
 
-临时模拟策略通过 `paper_strategy_guide` 读取脚本接口，`paper_strategy_list` 查询账户与当前注册，`paper_strategy_create` 绑定指定账户和创建线程，`paper_strategy_stop` 立即停止。脚本监听缓存行情、提交方向信号，实际入场合约由 SDK 智能选约，成交与持仓计入账户。完整示例见 [临时模拟交易脚本](sdk/PAPER-SCRIPTS.md)。
+临时模拟策略通过 `paper_strategy_guide` 读取脚本接口，`paper_strategy_list` 查询账户与当前注册，`paper_strategy_create` 绑定指定账户和创建线程，`paper_strategy_stop` 立即停止。脚本监听缓存行情、提交方向信号，国内账户由 SDK 智能选约，加密账户直接交易信号指定的现货或永续，成交与持仓计入账户。完整示例见 [临时模拟交易脚本](sdk/PAPER-SCRIPTS.md)。
 
 以下工具由 `mastra/index.ts` 注册，省略公共 ID 前缀 `plugin_vibe_quant_`。`?` 表示可省略，`=值` 表示省略时的默认值；`object` 表示 JSON 对象。标记必填以工具输入为准，额外业务校验见下文。所有工具都要求登录、账号可用且插件启用；`sql_query`、`backtest_start`、`backtest_optimize`、`factor_save`、`factor_publish`、`factor_analyze` 另要求管理员。
 

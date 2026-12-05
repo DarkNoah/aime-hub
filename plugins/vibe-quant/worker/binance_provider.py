@@ -1,5 +1,6 @@
-"""Public USDT spot market data. Each active pair has one incremental candle cursor."""
+"""Public Binance spot and USDⓈ-M perpetual market data. Each active pair has one incremental candle cursor."""
 import json
+import math
 import os
 import re
 import subprocess
@@ -17,6 +18,8 @@ from order_book import snapshot
 from binance_indicators import OptionChains, PAIRS, TradeMinutes, historical_windows
 
 BASE = 'https://data-api.binance.vision/api/v3/'
+FUTURES_BASE = 'https://fapi.binance.com/fapi/v1/'
+PERP = '-PERP'
 OPTIONS_BASE = 'https://eapi.binance.com/eapi/v1/'
 PERIODS = {60: '1m', 3600: '1h', 86400: '1d'}
 PAIR = re.compile(r'[A-Z0-9]+USDT')
@@ -49,7 +52,7 @@ def request(path, *, proxy_url=None, base=BASE, **params):
         with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
             return json.load(response)
     except HTTPError as error:
-        if base == BASE and error.code in (418, 429):
+        if base in (BASE, FUTURES_BASE) and error.code in (418, 429):
             # Keep the collector alive and respect the exchange's shared-IP cooldown.
             remaining = max(1, int(error.headers.get('Retry-After', 60)))
             while remaining > 0:
@@ -60,21 +63,50 @@ def request(path, *, proxy_url=None, base=BASE, **params):
         raise
 
 
-def catalog(fetch):
-    rows = []
-    for item in fetch('exchangeInfo', permissions='SPOT')['symbols']:
+def market_instruments(items, perpetual):
+    for item in items:
         code = item['symbol']
-        if (item['status'] != 'TRADING' or not item.get('isSpotTradingAllowed') or
-                item['quoteAsset'] != 'USDT' or not PAIR.fullmatch(code)):
+        if (item['status'] != 'TRADING' or item['quoteAsset'] != 'USDT' or not PAIR.fullmatch(code)
+                or (perpetual and (item['contractType'] != 'PERPETUAL' or item['marginAsset'] != 'USDT'))
+                or (not perpetual and not item.get('isSpotTradingAllowed'))):
             continue
-        tick = next(f['tickSize'] for f in item['filters'] if f['filterType'] == 'PRICE_FILTER')
-        rows.append(instrument('BINANCE.' + code, item['baseAsset'] + '/USDT',
-                               'crypto', item['baseAsset'], tick))
-    if not rows:
-        raise ValueError('Empty Binance catalog')
-    for start in range(0, len(rows), 500):
-        emit('catalog', instruments=rows[start:start + 500])
-    emit('catalog_complete')
+        filters = {f['filterType']: f for f in item['filters']}
+        lots = [filters[k] for k in ('LOT_SIZE', 'MARKET_LOT_SIZE') if k in filters]
+        step = max((float(f['stepSize']) for f in lots), default=0)
+        limits = [float(f['maxQty']) for f in lots if float(f['maxQty']) > 0]
+        if not math.isfinite(step) or step <= 0 or not limits:
+            continue
+        bounds = filters.get('NOTIONAL', {})
+        minimum = filters.get('MIN_NOTIONAL', {})
+        rule = dict(step=step, min=max(float(f['minQty']) for f in lots), max=min(limits),
+                    minNotional=max(float(minimum.get('notional', minimum.get('minNotional', 0)))
+                                    if minimum.get('applyToMarket', True) else 0,
+                                    float(bounds.get('minNotional', 0)) if bounds.get('applyMinToMarket') else 0))
+        if bounds.get('applyMaxToMarket'):
+            rule['maxNotional'] = float(bounds['maxNotional'])
+        suffix = PERP if perpetual else ''
+        name = item['baseAsset'] + ('/USDT 永续' if perpetual else '/USDT')
+        yield dict(instrument('BINANCE.' + code + suffix, name, 'crypto', item['baseAsset'],
+                              filters['PRICE_FILTER']['tickSize']), cryptoRules=rule, volumeMultiple=1)
+
+
+def catalog(fetch, pending):
+    for perpetual in sorted(pending):
+        try:
+            params = {'base': FUTURES_BASE} if perpetual else {'permissions': 'SPOT'}
+            rows = list(market_instruments(fetch('exchangeInfo', **params)['symbols'], perpetual))
+            if not rows:
+                raise ValueError('Empty Binance catalog')
+            for start in range(0, len(rows), 500):
+                emit('catalog', instruments=rows[start:start + 500])
+            pending.remove(perpetual)
+        except (URLError, ValueError, OSError, KeyError, TypeError) as error:
+            market = 'USDT 永续' if perpetual else 'USDT 现货'
+            reason = f'（HTTP {error.code}）' if isinstance(error, HTTPError) else ''
+            emit('status', state='error', message=f'Binance {market}目录获取失败{reason}，稍后重试', active=0)
+    if not pending:
+        emit('catalog_complete')
+    return not pending
 
 
 class Collector:
@@ -92,7 +124,7 @@ class Collector:
         seeds = plan.get('barTimes', {})
         self.cursors = {symbol: self.cursors.get(symbol, dict(seeds.get(symbol, {})))
                         for symbol in dict.fromkeys(plan['symbols'] + plan.get('paper', []))
-                        if symbol.startswith('BINANCE.') and PAIR.fullmatch(symbol[8:])}
+                        if symbol.startswith('BINANCE.') and PAIR.fullmatch(symbol[8:].removesuffix(PERP))}
         self.slow_refresh = {s: v for s, v in self.slow_refresh.items() if s in self.cursors}
         active = PAIRS.intersection(self.cursors)
         self.trades = {s: v for s, v in self.trades.items() if s in active}
@@ -109,7 +141,8 @@ class Collector:
             self.option_minute[symbol] = plan.get('optionTimes', {}).get(symbol, 0) // 60
 
     def candles(self, symbol, duration, now):
-        offset = 8 * 3600
+        perpetual = symbol.endswith(PERP)
+        offset = 0 if perpetual else 8 * 3600
         current = (now + offset) // duration * duration - offset
         oldest = current - (self.history - 1) * duration
         cursors = self.cursors[symbol]
@@ -117,8 +150,9 @@ class Collector:
         start = max(oldest, int(cursors.get(str(duration), 0)))
         while start <= current:
             count = min(1000, (current - start) // duration + 1)
-            rows = self.fetch('klines', symbol=symbol[8:], interval=PERIODS[duration],
-                              startTime=start * 1000, limit=count, timeZone='8')
+            params = {'base': FUTURES_BASE} if perpetual else {'timeZone': '8'}
+            rows = self.fetch('klines', symbol=symbol[8:].removesuffix(PERP), interval=PERIODS[duration],
+                              startTime=start * 1000, limit=count, **params)
             if not rows:
                 break
             bars = []
@@ -136,12 +170,32 @@ class Collector:
                 break
 
     def quotes(self, symbols):
-        codes = [s[8:] for s in symbols]
-        data = self.fetch('ticker/24hr', symbols=json.dumps(codes, separators=(',', ':')))
+        spot = [s[8:] for s in symbols if not s.endswith(PERP)]
+        failures = 0
+        if spot:
+            try:
+                rows = self.fetch('ticker/24hr', symbols=json.dumps(spot, separators=(',', ':')))
+                self.emit_quotes(rows, False)
+            except (URLError, ValueError, OSError, KeyError, TypeError):
+                failures += 1
+        for symbol in symbols:
+            if not symbol.endswith(PERP):
+                continue
+            code = symbol[8:].removesuffix(PERP)
+            try:
+                ticker = self.fetch('ticker/24hr', base=FUTURES_BASE, symbol=code)
+                book = self.fetch('ticker/bookTicker', base=FUTURES_BASE, symbol=code)
+                self.emit_quotes([{**ticker, **book}], True)
+            except (URLError, ValueError, OSError, KeyError, TypeError):
+                failures += 1
+        return failures
+
+    @staticmethod
+    def emit_quotes(rows, perpetual):
         quotes, books = [], []
-        for row in data:
-            symbol = 'BINANCE.' + row['symbol']
-            when = row['closeTime'] / 1000
+        for row in rows:
+            symbol = 'BINANCE.' + row['symbol'] + (PERP if perpetual else '')
+            when = min(row['closeTime'], row.get('time', row['closeTime'])) / 1000
             record = quote(symbol, when, row, dict(last='lastPrice', preClose='openPrice',
                            open='openPrice', high='highPrice', low='lowPrice', amount='quoteVolume',
                            bid='bidPrice', ask='askPrice'))
@@ -161,8 +215,8 @@ def run(config):
 
     threading.Thread(target=read_plans, daemon=True).start()
     fetch = partial(request, proxy_url=config.get('binanceProxyUrl'))
-    if config.get('loadCatalog', True):
-        catalog(fetch)
+    catalog_due = 0 if config.get('loadCatalog', True) else float('inf')
+    pending_catalog = {False, True}
     collector = Collector(config['historyBars'], fetch, config.get('tradeHistoryBars'))
     collector.configure(config)
     options = OptionChains(partial(fetch, base=OPTIONS_BASE))
@@ -172,6 +226,8 @@ def run(config):
     next_poll = {}
     while True:
         now = time.monotonic()
+        if now >= catalog_due:
+            catalog_due = float('inf') if catalog(fetch, pending_catalog) else time.monotonic() + 60
         next_poll = {symbol: next_poll.get(symbol, 0) for symbol in collector.cursors}
         symbols = [symbol for symbol, due in next_poll.items() if due <= now]
         active = len(next_poll)
@@ -216,10 +272,7 @@ def run(config):
         analytics_error = analytics_error or '；'.join(option_errors.values())
         for start in range(0, len(symbols), 20):
             batch = symbols[start:start + 20]
-            try:
-                collector.quotes(batch)
-            except (URLError, ValueError, OSError):
-                failed += 1
+            failed += collector.quotes(batch)
             for symbol in batch:
                 now = int(time.time())
                 try:
@@ -231,10 +284,10 @@ def run(config):
                 except (URLError, ValueError, OSError):
                     failed += 1
                 next_poll[symbol] = time.monotonic() + config['pollSeconds']
-                emit('status', state='syncing', message='Binance 现货采集中', active=active)
+                emit('status', state='syncing', message='Binance 行情采集中', active=active)
         emit('status', state='error' if failed or analytics_error else ('syncing' if active else 'idle'),
              message=analytics_error or ('部分 Binance 行情获取失败，正在重试' if failed else
-                     ('Binance 现货采集中' if active else '等待 Binance 现货订阅')), active=active)
+                     ('Binance 行情采集中' if active else '等待 Binance 行情订阅')), active=active)
         try:
             due = [*next_poll.values(), *trade_due.values(), *backfill_due.values()]
             wait = max(0, min(due) - time.monotonic()) if due else config['pollSeconds']

@@ -1,4 +1,4 @@
-import { marketEngine } from '../market-engines.js';
+import { marketEngine, marketEngines } from '../market-engines.js';
 import { randomUUID } from 'node:crypto';
 import type { DataSource, EntityManager } from 'typeorm';
 import { z } from 'zod';
@@ -54,6 +54,7 @@ export async function strategyPositions(
       direction: entry.signalDirection!,
       entryTime: entry.time,
       entryPrice: cost.entryPrice,
+      ...(entry.leverage && { leverage: entry.leverage }),
       quantity: remaining,
     }),
   );
@@ -122,18 +123,27 @@ export class PaperStrategyStore {
     spec.symbols = [...new Set([spec.signalSymbol, ...spec.symbols])];
     const { config, state } = this.market();
     const engine = marketEngine(config, spec.signalSymbol);
+    if (!marketEngines(config).includes(engine))
+      throw new StrategyError('PAPER_ENGINE_CHANGED');
     for (const symbol of spec.symbols) {
       signal?.throwIfAborted();
       const item = await state.instrument(engine, symbol);
-      if (!item || item.kind === 'crypto' || !supports(engine, item))
+      if (
+        !item ||
+        (engine === 'binance') !== symbol.startsWith('BINANCE.') ||
+        !supports(engine, item) ||
+        (engine === 'binance' && !item.cryptoRules)
+      )
         throw new StrategyError('UNSUPPORTED_INSTRUMENT · ' + symbol);
     }
     return this.db.transaction(async (tx) => {
       const [group] = await tx.query(
-        `SELECT id FROM ${groups} WHERE id=$1 AND user_id=$2 FOR UPDATE`,
+        `SELECT id,settings FROM ${groups} WHERE id=$1 AND user_id=$2 FOR UPDATE`,
         [input.group_id, owner],
       );
       if (!group) throw new StrategyError('PAPER_GROUP_MISSING', 404);
+      if ((group.settings.accountType === 'crypto') !== (engine === 'binance'))
+        throw new StrategyError('PAPER_ACCOUNT_TYPE_MISMATCH');
       signal?.throwIfAborted();
       await tx.query(
         `UPDATE ${registrations} SET stopped_at=ends_at WHERE group_id=$1 AND name=$2 AND stopped_at IS NULL AND ends_at<=now()`,

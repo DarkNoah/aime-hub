@@ -4,7 +4,7 @@ import type {
   FactorDetail,
   FactorSummary,
 } from '../../factor-types.js';
-import { FACTOR_GROUPS } from '../../factor-groups.js';
+import { FACTOR_GROUPS, factorReferenceName } from '../../factor-groups.js';
 import formulas from './builtins/formulas.json' with { type: 'json' };
 
 const families: Record<string, { group: number; reference: string }> = {
@@ -112,3 +112,9 @@ export function builtinSummaries(): FactorSummary[] {
 export const builtinDetail = (id: string) => records.get(id);
 export const builtinVersion = (id: string) => versions.get(id);
 export const builtinVersions = () => [...versions.values()];
+export const builtinReferences = [...records.values()].map((factor) => ({
+  id: factor.id,
+  name: factor.name,
+  qualifiedName: factorReferenceName(factor),
+  version_id: factor.versions[0].id,
+}));

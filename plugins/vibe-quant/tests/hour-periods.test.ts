@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { durationLabel, type Bar } from '../shared.js';
+import { durationLabel, MONTH_DURATION, type Bar } from '../shared.js';
 import { marketChartUrl, readMarketChartTarget } from '../market-navigation.js';
-import { parseChartPeriod } from '../web/chart-period.js';
+import { intradayBars, parseChartPeriod } from '../web/chart-period.js';
 import { marketBarsQuery } from '../server/market-bars.js';
 import { MarketStore } from '../server/clickhouse.js';
 import { parseConfig } from '../server/config.js';
-import { aggregateBars } from '../server/bar-periods.js';
+import { aggregateBars, periodStart } from '../server/bar-periods.js';
 import {
   nativeMarketWindow,
   replayQuerySchema,
@@ -193,3 +193,26 @@ for (const hours of [2, 3, 4]) {
     assert.equal(sparse[0].volume, 2);
   });
 }
+
+test('Binance intraday and monthly views use the trading day of each market', () => {
+  const spot = [
+    '2026-11-30T15:59:00Z',
+    '2026-11-30T16:00:00Z',
+    '2026-12-01T00:00:00Z',
+  ].map((time) => ({
+    ...minute(0),
+    time: Date.parse(time) / 1000,
+    symbol: 'BINANCE.BTCUSDT',
+  }));
+  const perp = spot.map((row) => ({ ...row, symbol: row.symbol + '-PERP' }));
+  assert.deepEqual(intradayBars(spot, []), spot.slice(1));
+  assert.deepEqual(intradayBars(perp, []), perp.slice(2));
+  assert.equal(
+    periodStart(spot[1].time, MONTH_DURATION, spot[1].symbol),
+    spot[1].time,
+  );
+  assert.equal(
+    periodStart(perp[1].time, MONTH_DURATION, perp[1].symbol),
+    Date.parse('2026-11-01T00:00:00Z') / 1000,
+  );
+});
