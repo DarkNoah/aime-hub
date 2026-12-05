@@ -27,6 +27,7 @@ import { messages, registrations } from '../paper-strategies/migration.js';
 import { paperInstruments, withOptionUnderlyings } from './instruments.js';
 import { demoOrders } from './migration.js';
 import { paperAccounts, selectPaperAccount } from './accounts.js';
+import { paperRecordReader } from './records.js';
 
 const feeRule = z.discriminatedUnion('mode', [
   z.strictObject({
@@ -97,6 +98,7 @@ export function paperTradingRoutes(
   strategies?: PaperStrategyStore,
 ) {
   const api = new Hono<PluginHttpEnv>();
+  const readRecords = paperRecordReader(database);
   type InstrumentPage = Awaited<ReturnType<typeof paperInstruments>>;
   const pages = new WeakMap<object, ReadCache<InstrumentPage>>();
   api.onError((error, c) => {
@@ -205,6 +207,19 @@ export function paperTradingRoutes(
     ]);
     if (!snapshot.length) return c.json({ code: 'PAPER_GROUP_MISSING' }, 404);
     return c.json({ latest: snapshot[0].latest, strategies: registered });
+  });
+  api.get('/groups/:id/records', async (c) => {
+    const id = z.uuid().safeParse(c.req.param('id'));
+    const query = z
+      .object({
+        page: z.coerce.number().int().positive().default(1),
+        through: z.coerce.number().int().positive().optional(),
+        orderId: z.uuid().optional(),
+      })
+      .safeParse(c.req.query());
+    if (!id.success || !query.success)
+      return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    return c.json(await readRecords(c.get('userId'), id.data, query.data));
   });
   api.get('/groups/:id', async (c) => {
     const id = z.uuid().safeParse(c.req.param('id'));

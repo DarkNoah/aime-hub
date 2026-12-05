@@ -1,20 +1,11 @@
-import { useState } from 'react';
-import {
-  Badge,
-  Button,
-  ScrollArea,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from '@app/plugin-ui';
+import { Badge, Button, ScrollArea } from '@app/plugin-ui';
 import {
   paperReturn,
   paperQuantityUnit,
   paperCurrency,
   isPerpetual,
   paperFutureMarginRate,
-  type paperLedger,
+  type PaperRecordsPage,
   valuePaperPositions,
   type PaperFill,
   type PaperMark,
@@ -68,8 +59,9 @@ function ReturnMetric({ live, rate }: { live: boolean; rate: number | null }) {
 }
 
 export function PaperRecords({
-  fills,
-  ledger,
+  data,
+  loading,
+  onPageChange,
   settings,
   availableCash,
   engine,
@@ -77,8 +69,9 @@ export function PaperRecords({
   onClosePosition,
   busy,
 }: {
-  fills: PaperFill[];
-  ledger: ReturnType<typeof paperLedger>;
+  data: PaperRecordsPage;
+  loading: boolean;
+  onPageChange: (page: number) => void;
   settings: PaperAccountSettings;
   availableCash: number;
   engine?: Engine;
@@ -86,16 +79,14 @@ export function PaperRecords({
   onClosePosition: (p: PaperPosition) => void;
   busy: boolean;
 }) {
-  const [page, setPage] = useState(0);
+  const { ledger, records, page, pages } = data;
   const crypto = settings.accountType === 'crypto';
   const currency = paperCurrency(settings);
   const money = crypto ? priceText : number;
-  const { positions, realized } = ledger;
-  const { valued, liveRates, floating, total } = valuePaperPositions(
-    ledger,
-    (entry) => (entry.engine === engine ? marks?.get(entry.symbol) : undefined),
+  const { realized } = ledger;
+  const { liveLots, floating, total } = valuePaperPositions(ledger, (entry) =>
+    entry.engine === engine ? marks?.get(entry.symbol) : undefined,
   );
-  const start = Math.max(0, fills.length - page * 20);
   return (
     <section className="min-w-0 space-y-3">
       {settings.execution !== 'binance-demo' && (
@@ -128,9 +119,11 @@ export function PaperRecords({
               </dd>
             </div>
             <div>
-              <dt className="text-muted-foreground">浮动盈亏（{currency}）</dt>
+              <dt className="text-muted-foreground">
+                累计手续费（{currency}）
+              </dt>
               <dd className="mt-1 text-base font-semibold tabular-nums">
-                {signedValue(floating, money)}
+                {money(ledger.fees)}
               </dd>
             </div>
             <div>
@@ -146,8 +139,7 @@ export function PaperRecords({
             {crypto ? '现货买入手续费' : '入场手续费'}{' '}
             {feeText(settings.entryFee)} ·{' '}
             {crypto ? '现货卖出手续费' : '离场手续费'}{' '}
-            {feeText(settings.exitFee)} · 累计手续费 {money(ledger.fees)}{' '}
-            {currency} · 滑点 {settings.slippageTicks} 跳
+            {feeText(settings.exitFee)} · 滑点 {settings.slippageTicks} 跳
           </p>
           <p className="text-xs text-muted-foreground">
             {crypto ? (
@@ -168,159 +160,159 @@ export function PaperRecords({
           和基础币手续费，其他币种手续费按原币显示。资金费体现在永续钱包中。
         </p>
       )}
-      <Tabs defaultValue="history">
-        <TabsList>
-          <TabsTrigger value="history">成交记录 · {fills.length}</TabsTrigger>
-          <TabsTrigger value="positions">
-            当前持仓 · {positions.length}
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="positions">
-          <ScrollArea viewportProps={{ className: 'max-h-72 [&>div]:block!' }}>
-            {!positions.length && (
-              <p className="py-5 text-center text-sm text-muted-foreground">
-                此账户暂无持仓
-              </p>
-            )}
-            {valued.map(({ position, entry, mark, pnl, returnRate }) => (
-              <div
-                key={entry.id}
-                className="flex flex-wrap items-center justify-between gap-2 border-b py-3 text-xs"
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-sm font-medium">交易记录 · {data.total}</h3>
+        <dl
+          className="flex items-baseline gap-2 text-sm"
+          title={
+            floating === null
+              ? '部分持仓缺少有效报价'
+              : '当前账户所有未平仓批次的浮动盈亏'
+          }
+        >
+          <dt className="text-muted-foreground">持仓总盈亏</dt>
+          <dd className="font-semibold tabular-nums">
+            {signedValue(floating, money)} {currency}
+          </dd>
+        </dl>
+      </div>
+      <ScrollArea
+        key={page}
+        viewportProps={{ className: 'max-h-72 [&>div]:block!' }}
+      >
+        {!records.length && (
+          <p className="py-5 text-center text-sm text-muted-foreground">
+            此账户暂无交易记录
+          </p>
+        )}
+        <ul aria-label="交易记录" className="divide-y">
+          {records.map(({ fill, realizedPnl }) => {
+            const live = liveLots.get(fill.id);
+            const unit = paperQuantityUnit(fill.kind, fill.symbol);
+            const position = live?.position;
+            const grouped = position && position.lots.length > 1;
+            return (
+              <li
+                key={fill.id}
+                className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs"
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <strong className="break-all">{entry.symbol}</strong>
-                    {entry.strategyName && (
-                      <Badge variant="secondary">{entry.strategyName}</Badge>
-                    )}
+                    <strong className="break-all">{fill.symbol}</strong>
                     <Badge variant="outline">
-                      {entry.side === 'long' ? '多头' : '空头'}
-                      {entry.leverage && ` · ${entry.leverage}×`}
+                      {direction(fill)}
+                      {fill.leverage && ` · ${fill.leverage}×`}
                     </Badge>
-                    {position.remaining}{' '}
-                    {paperQuantityUnit(entry.kind, entry.symbol)}
+                    {!fill.entryId && (
+                      <Badge variant={live ? 'secondary' : 'outline'}>
+                        {live
+                          ? realizedPnl === null
+                            ? '持仓中'
+                            : '部分平仓'
+                          : '已平仓'}
+                      </Badge>
+                    )}
+                    {fill.strategyName && (
+                      <Badge variant="secondary">{fill.strategyName}</Badge>
+                    )}
                   </div>
-                  <p>
-                    {entry.kind === 'option' ? '持仓均价' : '开仓'}{' '}
-                    {priceText(position.cost.entryPrice)} · 最新{' '}
-                    {priceText(mark?.price)} · 浮盈 {signedValue(pnl, money)}{' '}
-                    {currency}
-                  </p>
                   <p className="text-muted-foreground">
-                    开仓于 {dateTime(entry.time)}
-                    {mark
-                      ? ' · 行情于 ' + dateTime(mark.time)
-                      : ' · 暂无该数据源报价'}
+                    {dateTime(fill.time)} · {fill.quantity} {unit} ×{' '}
+                    {priceText(fill.price)} · 手续费{' '}
+                    {fill.commissions
+                      ? fill.commissions
+                          .map((c) => money(c.amount) + ' ' + c.asset)
+                          .join(' + ') || '0'
+                      : money(fill.fee ?? 0) + ' ' + currency}
                   </p>
-                </div>
-                <ReturnMetric live rate={returnRate} />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={
-                    busy ||
-                    entry.engine !== engine ||
-                    (crypto && !entry.exchangeOrderId)
-                  }
-                  title={
-                    entry.engine !== engine
-                      ? '请切回 ' + entry.engine + ' 行情源'
-                      : undefined
-                  }
-                  onClick={() => onClosePosition(position)}
-                >
-                  离场
-                </Button>
-              </div>
-            ))}
-          </ScrollArea>
-        </TabsContent>
-        <TabsContent value="history">
-          <ScrollArea viewportProps={{ className: 'max-h-72 [&>div]:block!' }}>
-            {!fills.length && (
-              <p className="py-5 text-center text-sm text-muted-foreground">
-                此账户暂无成交
-              </p>
-            )}
-            {fills
-              .slice(Math.max(0, start - 20), start)
-              .reverse()
-              .map((f) => {
-                const liveRate = liveRates.get(f.id);
-                const realizedPnl = f.entryId
-                  ? (ledger.realizedByClose.get(f.id) ?? null)
-                  : (ledger.realizedByEntry.get(f.id) ?? null);
-                return (
-                  <div
-                    className="flex flex-wrap items-center justify-between gap-2 border-b py-3 text-xs"
-                    key={f.id}
-                  >
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant={f.entryId ? 'outline' : 'secondary'}>
-                          {direction(f)}
-                          {f.leverage && ` · ${f.leverage}×`}
-                        </Badge>
-                        <strong className="break-all">{f.symbol}</strong>
-                        {f.strategyName && (
-                          <Badge variant="secondary">{f.strategyName}</Badge>
-                        )}
-                      </div>
-                      <p className="text-muted-foreground">
-                        {dateTime(f.time)} · {f.quantity}{' '}
-                        {paperQuantityUnit(f.kind, f.symbol)} ×{' '}
-                        {priceText(f.price)} · 手续费{' '}
-                        {f.commissions
-                          ? f.commissions
-                              .map((c) => money(c.amount) + ' ' + c.asset)
-                              .join(' + ') || '0'
-                          : money(f.fee ?? 0) + ' ' + currency}
-                      </p>
-                      {f.entryId && (
-                        <p>
-                          {f.kind === 'option' && (
-                            <>平仓成本均价 {priceText(f.entryPrice)} · </>
-                          )}
-                          已实现盈亏 {signedValue(realizedPnl, money)}{' '}
-                          {currency}
-                        </p>
+                  {live && (
+                    <p>
+                      剩余 {live.remaining} {unit} · 最新{' '}
+                      {priceText(live.mark?.price)} · 浮盈{' '}
+                      {signedValue(live.pnl, money)} {currency}
+                    </p>
+                  )}
+                  {live && (
+                    <p className="text-muted-foreground">
+                      {grouped && (
+                        <>
+                          合计持仓 {position.remaining} {unit} · 持仓均价{' '}
+                          {priceText(position.cost.entryPrice)} ·{' '}
+                        </>
                       )}
-                    </div>
-                    <ReturnMetric
-                      live={liveRate !== undefined}
-                      rate={
-                        liveRate === undefined
-                          ? paperReturn(f, f.quantity, realizedPnl)
-                          : liveRate
-                      }
-                    />
-                  </div>
-                );
-              })}
-          </ScrollArea>
-          {fills.length > 20 && (
-            <div className="mt-2 flex items-center justify-end gap-3 text-xs">
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={!page}
-                onClick={() => setPage((p) => p - 1)}
-              >
-                上一页
-              </Button>
-              {page + 1} / {Math.ceil(fills.length / 20)}
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={start <= 20}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                下一页
-              </Button>
-            </div>
-          )}
-        </TabsContent>
-      </Tabs>
+                      {live.mark
+                        ? '行情于 ' + dateTime(live.mark.time)
+                        : '暂无该数据源报价'}
+                    </p>
+                  )}
+                  {realizedPnl !== null && (
+                    <p>
+                      {fill.entryId && fill.kind === 'option' && (
+                        <>平仓成本均价 {priceText(fill.entryPrice)} · </>
+                      )}
+                      已实现盈亏 {signedValue(realizedPnl, money)} {currency}
+                    </p>
+                  )}
+                </div>
+                <ReturnMetric
+                  live={!!live}
+                  rate={
+                    live
+                      ? live.returnRate
+                      : paperReturn(fill, fill.quantity, realizedPnl)
+                  }
+                />
+                {position && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={
+                      busy ||
+                      fill.engine !== engine ||
+                      (crypto && !position.entry.exchangeOrderId)
+                    }
+                    title={
+                      fill.engine !== engine
+                        ? '请切回 ' + fill.engine + ' 行情源'
+                        : undefined
+                    }
+                    onClick={() => onClosePosition(position)}
+                  >
+                    {grouped ? '合并持仓离场' : '离场'}
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </ScrollArea>
+      {pages > 1 && (
+        <nav
+          aria-label="交易记录分页"
+          aria-busy={loading}
+          className="flex items-center justify-end gap-3 text-xs"
+        >
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={loading || page === 1}
+            onClick={() => onPageChange(page - 1)}
+          >
+            上一页
+          </Button>
+          <span aria-live="polite">
+            {page} / {pages}
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={loading || page === pages}
+            onClick={() => onPageChange(page + 1)}
+          >
+            下一页
+          </Button>
+        </nav>
+      )}
     </section>
   );
 }

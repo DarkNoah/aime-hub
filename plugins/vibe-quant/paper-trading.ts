@@ -213,6 +213,21 @@ export interface PaperPosition extends PaperLot {
   lots: PaperLot[];
   cost: PaperCost;
 }
+export interface PaperLedgerSummary {
+  crypto: boolean;
+  positions: PaperPosition[];
+  realized: number;
+  fees: number;
+  openCapital: number;
+}
+export interface PaperRecordsPage {
+  page: number;
+  pages: number;
+  total: number;
+  confirmedOrderId: string | null;
+  records: { fill: PaperFill; realizedPnl: number | null }[];
+  ledger: PaperLedgerSummary;
+}
 export function paperPnl(entry: PaperCost, quantity: number, price: number) {
   return (
     (price - entry.entryPrice) *
@@ -251,7 +266,7 @@ export function entryFeeShare(entry: PaperFill, quantity: number) {
 }
 export function availablePaperCash(
   initialCapital: number,
-  ledger: ReturnType<typeof paperLedger>,
+  ledger: PaperLedgerSummary,
 ) {
   return (ledger.crypto ? cryptoPrecision : cents)(
     initialCapital + ledger.realized - ledger.openCapital,
@@ -408,11 +423,20 @@ export function paperReturn(
 }
 
 export function valuePaperPositions(
-  ledger: ReturnType<typeof paperLedger>,
+  ledger: PaperLedgerSummary,
   markFor: (entry: PaperFill) => Pick<PaperMark, 'price' | 'time'> | undefined,
 ) {
   const { positions, realized } = ledger;
-  const liveRates = new Map<string, number | null>();
+  const liveLots = new Map<
+    string,
+    {
+      position: PaperPosition;
+      remaining: number;
+      mark: Pick<PaperMark, 'price' | 'time'> | undefined;
+      pnl: number | null;
+      returnRate: number | null;
+    }
+  >();
   const valued = positions.map((position) => {
     const { entry } = position;
     const mark = markFor(entry);
@@ -427,10 +451,13 @@ export function valuePaperPositions(
         ? paperPnl(lot.entry, lot.remaining, mark.price) -
           entryFeeShare(lot.entry, lot.remaining)
         : null;
-      liveRates.set(
-        lot.entry.id,
-        paperReturn(lot.entry, lot.remaining, lotPnl),
-      );
+      liveLots.set(lot.entry.id, {
+        position,
+        remaining: lot.remaining,
+        mark: current ? mark : undefined,
+        pnl: lotPnl,
+        returnRate: paperReturn(lot.entry, lot.remaining, lotPnl),
+      });
       pnl = pnl === null || lotPnl === null ? null : pnl + lotPnl;
     }
     const returnRate = paperReturn(position.cost, position.remaining, pnl);
@@ -446,7 +473,7 @@ export function valuePaperPositions(
     ? valued.reduce((sum, row) => sum + row.pnl!, 0)
     : null;
   const total = floating === null ? null : realized + floating;
-  return { valued, liveRates, floating, total };
+  return { valued, liveLots, floating, total };
 }
 
 export function shanghaiDay(seconds: number) {

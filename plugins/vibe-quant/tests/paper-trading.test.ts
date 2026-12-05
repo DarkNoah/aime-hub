@@ -22,6 +22,7 @@ import {
   paperPnl,
   type PaperFill,
   type PaperMark,
+  type PaperRecordsPage,
 } from '../paper-trading.js';
 import type { Bar, Quote, OrderBook, Instrument } from '../shared.js';
 import {
@@ -34,6 +35,7 @@ import {
   PaperAccountSelection1796515200000,
   PaperAccounts1796428800000,
   PaperTrading1796256000000,
+  PaperRecordPages1796515203000,
   BinanceDemoOrders1796515202000,
   PaperCryptoQuantities1796515201000,
 } from '../server/paper-trading/migration.js';
@@ -560,6 +562,7 @@ test(
         await new PaperCryptoQuantities1796515201000().up(runner);
         await new BinanceDemoOrders1796515202000().up(runner);
         await new PaperAccountSelection1796515200000().up(runner);
+        await new PaperRecordPages1796515203000().up(runner);
       } finally {
         await runner.release();
       }
@@ -1310,6 +1313,91 @@ test(
           index === 0 ? [[1, 100]] : [],
         );
       }
+      await t.test(
+        'pages mixed fills without repeating holdings and values FIFO lots across pages',
+        async () => {
+          const account = await (
+            await req('/groups', { name: 'Paged options' })
+          ).json();
+          const path = '/groups/' + account.id;
+          const read = async (query = ''): Promise<PaperRecordsPage> => {
+            const response = await req(path + '/records' + query);
+            assert.equal(response.status, 200);
+            return response.json();
+          };
+          const order = async (
+            quantity: number,
+            entryId?: string,
+          ): Promise<PaperFill> => {
+            const response = await req(path + '/orders', {
+              ...put,
+              quantity,
+              entryId,
+              id: randomUUID(),
+            });
+            assert.equal(response.status, 200);
+            return response.json();
+          };
+          prices.set(option, 100);
+          const entries: PaperFill[] = [];
+          for (let i = 0; i < 21; i++) entries.push(await order(2));
+          prices.set(option, 110);
+          const partial = await order(1, entries[0].id);
+          const first = await read();
+          assert.deepEqual([first.page, first.pages, first.total], [1, 2, 22]);
+          assert.deepEqual(
+            first.records.map((r) => r.fill.id),
+            [partial, ...entries.slice(2).reverse()].map((f) => f.id),
+          );
+          assert.equal(first.records[0].realizedPnl, 1000);
+          assert.equal(first.ledger.positions[0].remaining, 41);
+          const older = await read('?page=2&through=22');
+          assert.deepEqual(
+            older.records.map((r) => r.fill.id),
+            [entries[1].id, entries[0].id],
+          );
+          assert.equal(older.records[1].realizedPnl, 1000);
+          assert.equal(older.ledger.positions[0].lots[0].remaining, 1);
+          const nextClose = await order(2, entries[0].id);
+          const refreshed = await read(
+            '?page=2&through=22&orderId=' + nextClose.id,
+          );
+          assert.equal(refreshed.confirmedOrderId, nextClose.id);
+          assert.deepEqual(
+            refreshed.records.map((r) => r.fill.id),
+            older.records.map((r) => r.fill.id),
+          );
+          assert.deepEqual(
+            refreshed.records.map((r) => r.realizedPnl),
+            [1000, 2000],
+          );
+          assert.equal(refreshed.ledger.positions[0].entry.id, entries[1].id);
+          assert.equal(refreshed.ledger.positions[0].remaining, 39);
+          assert.equal((await read()).records[0].fill.id, nextClose.id);
+          assert.equal(
+            (await req(path + '/records', undefined, 'bob')).status,
+            404,
+          );
+          assert.equal((await req(path + '/records?page=0')).status, 400);
+          assert.equal(
+            (await app.request(path + '/fills', { method: 'DELETE' })).status,
+            200,
+          );
+          const cleared = await read(
+            '?page=2&through=22&orderId=' + nextClose.id,
+          );
+          assert.deepEqual(
+            [
+              cleared.page,
+              cleared.total,
+              cleared.confirmedOrderId,
+              cleared.records,
+              cleared.ledger.positions,
+            ],
+            [1, 0, null, [], []],
+          );
+        },
+      );
       await t.test(
         'edit future execution costs, clear one ledger, then delete the account and its strategies',
         async () => {

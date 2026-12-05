@@ -68,6 +68,17 @@ export class PaperCryptoQuantities1796515201000 implements MigrationInterface {
   }
 }
 
+export class PaperRecordPages1796515203000 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(
+      'CREATE INDEX plugin_vibe_quant_paper_fill_sequence ON plugin_vibe_quant_paper_fills(group_id, sequence)',
+    );
+  }
+  async down(db: QueryRunner) {
+    await db.query('DROP INDEX plugin_vibe_quant_paper_fill_sequence');
+  }
+}
+
 export const demoAccounts = 'plugin_vibe_quant_demo_accounts';
 export const demoOrders = 'plugin_vibe_quant_demo_orders';
 

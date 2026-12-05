@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { pluginRequest } from '@app/plugin-sdk/web';
 import { Badge, ScrollArea } from '@app/plugin-ui';
+import { MessageSquare } from 'lucide-react';
 import type { PaperStrategySummary } from '../../paper-trading';
 
 const statusText = {
@@ -75,7 +76,22 @@ export function RegisteredStrategies({
             className="space-y-1 border-b py-2 text-xs last:border-0"
           >
             <div className="flex flex-wrap items-center gap-2">
-              <strong>{s.name}</strong>
+              {s.threadId ? (
+                <a
+                  href={`/threads/${encodeURIComponent(s.threadId)}`}
+                  aria-label={`打开「${s.name}」绑定的聊天`}
+                  title="打开绑定的聊天"
+                  className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm font-semibold text-primary underline-offset-2 hover:underline focus-visible:underline"
+                >
+                  <MessageSquare
+                    aria-hidden="true"
+                    className="size-3.5 shrink-0"
+                  />
+                  <span className="break-words">{s.name}</span>
+                </a>
+              ) : (
+                <strong>{s.name}</strong>
+              )}
               <Badge variant={s.status === 'error' ? 'destructive' : 'outline'}>
                 {statusText[s.status]}
               </Badge>

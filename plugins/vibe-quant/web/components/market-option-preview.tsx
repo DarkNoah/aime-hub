@@ -39,21 +39,24 @@ export function MarketOptionPreview({
   source,
   preferenceSymbol,
   label,
-  revision,
+  revision = 0,
+  disabled,
   onSelectContract,
 }: {
   pluginId: string;
   source: string;
-  preferenceSymbol: string;
+  /** The chart saves a preference. A one-off ticket preview uses the rule directly. */
+  preferenceSymbol?: string;
   label?: string;
-  revision: number;
+  revision?: number;
+  disabled?: boolean;
   onSelectContract: (symbol: string) => void;
 }) {
   const [saving, setSaving] = useState(false);
   const [view, setView] = useState<{
     source: string;
     revision: number;
-    preview: OptionPreview & { mode: 'off' | typeof optionMode };
+    preview?: OptionPreview & { mode?: 'off' | typeof optionMode };
     failed?: boolean;
   }>();
   const current =
@@ -64,12 +67,14 @@ export function MarketOptionPreview({
     let timer: ReturnType<typeof setTimeout>;
     const query = new URLSearchParams({
       symbol: source,
-      preference: preferenceSymbol,
+      ...(preferenceSymbol
+        ? { preference: preferenceSymbol }
+        : { mode: optionMode }),
     });
     async function refresh() {
       try {
         const preview = await pluginRequest<
-          OptionPreview & { mode: 'off' | typeof optionMode }
+          OptionPreview & { mode?: 'off' | typeof optionMode }
         >(pluginId, `/product-sync/option-preview?${query}`, {
           signal: controller.signal,
         });
@@ -79,16 +84,8 @@ export function MarketOptionPreview({
         if (controller.signal.aborted) return;
         setView((previous) =>
           previous?.source === source && previous.revision === revision
-            ? {
-                source,
-                revision,
-                preview: {
-                  available: previous.preview.available,
-                  mode: previous.preview.mode,
-                },
-                failed: true,
-              }
-            : undefined,
+            ? { ...previous, failed: true }
+            : { source, revision, failed: true },
         );
       }
       timer = setTimeout(() => void refresh(), document.hidden ? 60000 : 15000);
@@ -100,49 +97,62 @@ export function MarketOptionPreview({
     };
   }, [pluginId, source, preferenceSymbol, revision, saving]);
 
-  if (!current?.preview.available) return null;
+  if (!current?.preview?.available) {
+    if (preferenceSymbol) return null;
+    return (
+      <span role="status" className="text-sm text-muted-foreground">
+        {current?.failed
+          ? '选约数据读取失败，稍后重试'
+          : current?.preview
+            ? '此标的暂无已同步的期权合约'
+            : '正在选约…'}
+      </span>
+    );
+  }
   const { preview } = current;
   const mode = preview.mode;
   return (
     <>
       {label && <span className="font-mono">{label}</span>}
-      <Select
-        value={mode}
-        disabled={saving}
-        onValueChange={async (value) => {
-          const next = value === optionMode ? optionMode : 'off';
-          if (next === mode) return;
-          setSaving(true);
-          try {
-            await pluginRequest(pluginId, '/product-sync/option-preference', {
-              method: 'PUT',
-              body: JSON.stringify({ symbol: preferenceSymbol, mode: next }),
-            });
-            setView({
-              source,
-              revision,
-              preview: { available: true, mode: next },
-            });
-            toast.success('已保存此标的的智能选约规则');
-          } catch {
-            toast.error('智能选约规则保存失败');
-          } finally {
-            setSaving(false);
-          }
-        }}
-      >
-        <SelectTrigger
-          size="sm"
-          aria-label="智能选约规则"
-          className="h-7 text-xs"
+      {preferenceSymbol && (
+        <Select
+          value={mode}
+          disabled={saving || disabled}
+          onValueChange={async (value) => {
+            const next = value === optionMode ? optionMode : 'off';
+            if (next === mode) return;
+            setSaving(true);
+            try {
+              await pluginRequest(pluginId, '/product-sync/option-preference', {
+                method: 'PUT',
+                body: JSON.stringify({ symbol: preferenceSymbol, mode: next }),
+              });
+              setView({
+                source,
+                revision,
+                preview: { available: true, mode: next },
+              });
+              toast.success('已保存此标的的智能选约规则');
+            } catch {
+              toast.error('智能选约规则保存失败');
+            } finally {
+              setSaving(false);
+            }
+          }}
         >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="off">智能选约 · 关闭</SelectItem>
-          <SelectItem value={optionMode}>{optionModeName}</SelectItem>
-        </SelectContent>
-      </Select>
+          <SelectTrigger
+            size="sm"
+            aria-label="智能选约规则"
+            className="h-7 text-xs"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="off">智能选约 · 关闭</SelectItem>
+            <SelectItem value={optionMode}>{optionModeName}</SelectItem>
+          </SelectContent>
+        </Select>
+      )}
       {mode !== 'off' && (
         <span
           role="status"
@@ -169,6 +179,7 @@ export function MarketOptionPreview({
                     key={right}
                     size="sm"
                     variant="outline"
+                    disabled={disabled}
                     className="h-7 text-xs"
                     aria-label={`选择${right}合约 ${symbol} 模拟交易`}
                     onClick={() => onSelectContract(symbol)}

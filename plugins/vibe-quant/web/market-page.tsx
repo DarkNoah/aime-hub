@@ -98,7 +98,11 @@ export function MarketPage({
 }: PluginPageProps) {
   const strategyVisibility = useStrategyVisibility();
   const [parameterMonitor, setParameterMonitor] = useState<NamedMonitor>();
-  const [paperTicket, setPaperTicket] = useState<PaperOrderTarget | null>(null);
+  const [paperSelection, setPaperSelection] = useState<{
+    chartSymbol: string;
+    target: PaperOrderTarget;
+    followMarket: boolean;
+  } | null>(null);
   const [paperBusy, setPaperBusy] = useState(false);
   const [paperFills, setPaperFills] = useState<PaperFill[]>();
   const [positionsRevision, setPositionsRevision] = useState(0);
@@ -393,8 +397,28 @@ export function MarketPage({
       : selected;
   const marketSymbol =
     item?.kind === 'continuous' ? optionSource || '' : selected;
-  function openPaperTrading(symbol = marketSymbol) {
-    if (!paperBusy) setPaperTicket({ symbol });
+  const paperTicket = paperSelection?.target ?? null;
+  function openMarketTicket() {
+    setPaperSelection({
+      chartSymbol: selected,
+      target: { symbol: marketSymbol },
+      followMarket: true,
+    });
+  }
+  if (
+    paperSelection &&
+    !paperBusy &&
+    !paperSelection.target.entryId &&
+    (paperSelection.chartSymbol !== selected ||
+      (paperSelection.followMarket &&
+        paperSelection.target.symbol !== marketSymbol))
+  ) {
+    openMarketTicket();
+  }
+  function changePaperTicket(target: PaperOrderTarget | null) {
+    setPaperSelection(
+      target ? { chartSymbol: selected, target, followMarket: false } : null,
+    );
   }
   const crypto = item?.kind === 'crypto';
   const tradeButton = (
@@ -404,7 +428,9 @@ export function MarketPage({
       aria-expanded={!!paperTicket}
       aria-controls="market-paper-trading"
       disabled={paperBusy}
-      onClick={() => (paperTicket ? setPaperTicket(null) : openPaperTrading())}
+      onClick={() =>
+        paperTicket ? setPaperSelection(null) : openMarketTicket()
+      }
     >
       <WalletCards className="size-4" />
       模拟交易
@@ -620,7 +646,10 @@ export function MarketPage({
                       source={optionSource}
                       preferenceSymbol={selected}
                       revision={syncCoverage}
-                      onSelectContract={openPaperTrading}
+                      disabled={paperBusy}
+                      onSelectContract={(symbol) =>
+                        changePaperTicket({ symbol, optionSource })
+                      }
                       label={chartTarget ? undefined : item.name || selected}
                     />
                   )}
@@ -823,7 +852,7 @@ export function MarketPage({
         engine={status?.engine === 'binance' ? engines[0] : status?.engine}
         ticket={paperTicket}
         marketSymbol={marketSymbol || selected}
-        onTicketChange={setPaperTicket}
+        onTicketChange={changePaperTicket}
         onChartFillsChange={setPaperFills}
         busy={paperBusy}
         onBusy={setPaperBusy}

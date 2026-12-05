@@ -32,6 +32,7 @@ import {
   type PaperSide,
 } from '../../paper-trading';
 import { PaperInstrumentPicker } from './instrument-picker';
+import { PaperContractChoices } from './contract-choices';
 import { dateTime, number } from '../strategies/format';
 import { useMarketView } from '../use-market-view';
 import { priceText } from './records';
@@ -64,6 +65,7 @@ const messages: Record<string, string> = {
 
 export interface PaperOrderTarget {
   symbol: string;
+  optionSource?: string;
   entryId?: string;
 }
 
@@ -77,11 +79,11 @@ export function OrderTicket({
   closing,
   mark,
   quoteFailed,
-  fills,
+  ready,
+  confirmedOrderId,
   busy,
   onBusy,
   onChange,
-  onFill,
   onReload,
 }: {
   pluginId: string;
@@ -93,12 +95,12 @@ export function OrderTicket({
   closing?: PaperPosition;
   mark?: PaperMark;
   quoteFailed?: boolean;
-  fills?: PaperFill[];
+  ready: boolean;
+  confirmedOrderId?: string | null;
   busy: boolean;
   onBusy: (value: boolean) => void;
   onChange: (target: PaperOrderTarget | null) => void;
-  onFill: (fill: PaperFill) => void;
-  onReload: () => void;
+  onReload: (pendingId?: string) => void;
 }) {
   const { symbol, entryId: closeId } = target;
   const [openingSide, setSide] = useState<PaperSide>('long');
@@ -124,9 +126,9 @@ export function OrderTicket({
   );
   const catalog = useMarketSearch<Instrument>(
     pluginId,
-    demo && symbol.startsWith('BINANCE.')
+    symbol.startsWith('BINANCE.')
       ? '/paper-trading/instruments?accountType=crypto&q=' +
-          encodeURIComponent(symbol)
+          encodeURIComponent(symbol.replace(/-PERP$/, ''))
       : null,
     0,
     0,
@@ -207,6 +209,8 @@ export function OrderTicket({
       return '请选择与标的市场匹配的模拟账户，或切换交易标的';
     if (!activeSymbol) return '请选择交易标的';
     if (catalog.error && demo) return 'Binance Demo 交易对目录暂不可用';
+    if (demo && !catalog.loading && !item)
+      return '该合约在 Binance Demo 暂不可交易';
     if (view?.error) return '行情连接失败，正在重试';
     if (!item) return '正在读取合约…';
     if (view?.view?.mode === 'history') return '此标的仅有历史行情';
@@ -248,7 +252,7 @@ export function OrderTicket({
   }
   const blocked = orderIssue();
   async function submit() {
-    if (pending.current || blocked || !fills) return;
+    if (pending.current || blocked || !ready) return;
     if (
       openingPerpetual &&
       (!opening || opening.validUntil <= Date.now() / 1000)
@@ -269,7 +273,7 @@ export function OrderTicket({
     const payload = JSON.stringify(order);
     if (
       attempt.current?.payload !== payload ||
-      fills.some((f) => f.id === attempt.current?.id)
+      confirmedOrderId === attempt.current.id
     )
       attempt.current = { payload, id: randomUUID() };
     try {
@@ -286,11 +290,11 @@ export function OrderTicket({
       );
       if ('pending' in fill) {
         toast.info('委托已提交，正在核对 Binance Demo 回报');
-        onReload();
+        onReload(attempt.current.id);
         return;
       }
       attempt.current = undefined;
-      onFill(fill);
+      onReload();
       if (closing) onChange({ symbol });
       toast.success(
         `已模拟成交 ${fill.symbol} · ${fill.quantity} ${paperQuantityUnit(fill.kind, fill.symbol)} · ${priceText(fill.price)}`,
@@ -311,7 +315,7 @@ export function OrderTicket({
             : '') ||
           '成交状态待核实，请查看成交记录或重试同一笔交易',
       );
-      onReload();
+      onReload(attempt.current?.id);
     } finally {
       pending.current = false;
       onBusy(false);
@@ -343,7 +347,7 @@ export function OrderTicket({
             crypto={crypto}
             pluginId={pluginId}
             product={
-              paperFutureProduct(symbol) ??
+              paperFutureProduct(target.optionSource ?? symbol) ??
               (!symbol || item?.kind === 'option'
                 ? paperFutureProduct(marketSymbol)
                 : undefined)
@@ -362,6 +366,17 @@ export function OrderTicket({
           </Button>
         </div>
       </div>
+      {!closeId && symbol && (
+        <PaperContractChoices
+          pluginId={pluginId}
+          target={target}
+          item={item}
+          pairs={catalog.items}
+          engine={view?.view?.engine ?? engine}
+          busy={busy}
+          onChange={onChange}
+        />
+      )}
       {symbol && (
         <>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -476,7 +491,7 @@ export function OrderTicket({
               </Label>
             )}
             <Button
-              disabled={!!blocked || !fills || busy}
+              disabled={!!blocked || !ready || busy}
               onClick={() => void submit()}
             >
               {busy

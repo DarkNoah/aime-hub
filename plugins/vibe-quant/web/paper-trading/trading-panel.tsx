@@ -1,20 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { pluginRequest } from '@app/plugin-sdk/web';
 import { Button } from '@app/plugin-ui';
+import { toast } from 'sonner';
 import type { Engine } from '../../shared';
 import {
   availablePaperCash,
   isPerpetual,
-  paperLedger,
   type PaperAccount,
   type PaperFill,
+  type PaperRecordsPage,
 } from '../../paper-trading';
 import { PositionSubscription, usePaperMarks } from './quotes';
 import { OrderTicket, type PaperOrderTarget } from './order-ticket';
 import { RegisteredStrategies } from './registered-strategies';
 import { DemoWalletPanel } from './demo-wallet';
 import { PaperRecords } from './records';
-const emptyFills: PaperFill[] = [];
 
 export function TradingPanel({
   pluginId,
@@ -39,41 +39,64 @@ export function TradingPanel({
   showMarkers: boolean;
   onChartFillsChange: (fills: PaperFill[] | undefined) => void;
 }) {
-  const [fills, setFills] = useState<PaperFill[]>();
+  const [data, setData] = useState<PaperRecordsPage>();
+  const [paging, setPaging] = useState<{ page: number; through?: number }>({
+    page: 1,
+  });
+  const [orderId, setOrderId] = useState<string>();
+  const [loading, setLoading] = useState(true);
   const [readFailed, setReadFailed] = useState(false);
   const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    if (!showMarkers || readFailed || !fills) return;
-    onChartFillsChange(fills);
-    return () => onChartFillsChange(undefined);
-  }, [showMarkers, readFailed, fills, onChartFillsChange]);
   const path = '/paper-trading/groups/' + account.id;
+  useEffect(() => {
+    if (!showMarkers) return;
+    const abort = new AbortController();
+    void pluginRequest<PaperFill[]>(pluginId, path, { signal: abort.signal })
+      .then((fills) => {
+        if (!abort.signal.aborted) onChartFillsChange(fills);
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) toast.error('读取 K 线成交点位失败');
+      });
+    return () => {
+      abort.abort();
+      onChartFillsChange(undefined);
+    };
+  }, [showMarkers, pluginId, path, revision, onChartFillsChange]);
   useEffect(() => {
     const abort = new AbortController();
     setReadFailed(false);
-    void pluginRequest<PaperFill[]>(pluginId, path, { signal: abort.signal })
-      .then((rows) => {
-        if (!abort.signal.aborted) setFills(rows);
+    setLoading(true);
+    const query = new URLSearchParams({ page: String(paging.page) });
+    if (paging.through) query.set('through', String(paging.through));
+    if (orderId) query.set('orderId', orderId);
+    void pluginRequest<PaperRecordsPage>(pluginId, path + '/records?' + query, {
+      signal: abort.signal,
+    })
+      .then((result) => {
+        if (abort.signal.aborted) return;
+        setData(result);
+        setLoading(false);
+        if (result.page !== paging.page) setPaging({ page: result.page });
       })
       .catch(() => {
         if (!abort.signal.aborted) setReadFailed(true);
       });
     return () => abort.abort();
-  }, [pluginId, path, revision]);
+  }, [pluginId, path, revision, paging, orderId]);
   useEffect(() => {
     const refresh = () => setRevision((r) => r + 1);
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
   }, []);
-  const ledger = useMemo(() => paperLedger(fills ?? emptyFills), [fills]);
-  const availableCash = availablePaperCash(
-    account.settings.initialCapital,
-    ledger,
-  );
+  const ledger = data?.ledger;
+  const availableCash = ledger
+    ? availablePaperCash(account.settings.initialCapital, ledger)
+    : 0;
   const activeSymbol = target?.symbol ?? '';
   const held = [
     ...new Set(
-      ledger.positions
+      (ledger?.positions ?? [])
         .filter((p) => p.entry.engine === engine)
         .map((p) => p.entry.symbol),
     ),
@@ -90,17 +113,9 @@ export function TradingPanel({
   );
 
   const reload = useCallback(() => setRevision((r) => r + 1), []);
-  function recordFill(fill: PaperFill) {
-    setFills((previous) => {
-      if (!previous || previous.some((f) => f.id === fill.id)) return previous;
-      if (fill.allocations) {
-        const known = new Set(previous.map((f) => f.id));
-        // A FIFO sale can include an opening fill from another window.
-        if (fill.allocations.some((match) => !known.has(match.entryId)))
-          return previous;
-      }
-      return [...previous, fill];
-    });
+  function refreshAfterOrder(pendingId?: string) {
+    setOrderId(pendingId);
+    setLoading(true);
     reload();
   }
   return (
@@ -133,17 +148,17 @@ export function TradingPanel({
             account={account}
             availableCash={availableCash}
             engine={engine}
-            closing={ledger.positions.find(
+            closing={ledger?.positions.find(
               (p) => p.entry.id === target.entryId,
             )}
             mark={snapshot?.marks.get(activeSymbol)}
             quoteFailed={snapshot?.failed}
-            fills={readFailed ? undefined : fills}
+            ready={!!data && !readFailed && !loading}
+            confirmedOrderId={data?.confirmedOrderId}
             busy={busy}
             onBusy={onBusy}
             onChange={onTargetChange}
-            onFill={recordFill}
-            onReload={reload}
+            onReload={refreshAfterOrder}
           />
         )}
       </div>
@@ -166,10 +181,13 @@ export function TradingPanel({
               重试
             </Button>
           </div>
-        ) : fills ? (
+        ) : data ? (
           <PaperRecords
-            fills={fills}
-            ledger={ledger}
+            data={data}
+            loading={loading}
+            onPageChange={(page) =>
+              setPaging({ page, through: page > 1 ? data.total : undefined })
+            }
             availableCash={availableCash}
             settings={account.settings}
             engine={engine}

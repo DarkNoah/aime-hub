@@ -1,6 +1,7 @@
 /** Exercise the actual market page and positions polling with isolated API fixtures. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { tsImport } from 'tsx/esm/api';
 import { createRequire } from 'node:module';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -40,6 +41,30 @@ const paperGroups = {
     },
   ],
 };
+const { paperLedger } = await tsImport(
+  '../plugins/vibe-quant/paper-trading.ts',
+  import.meta.url,
+);
+function paperPage(fills = [], page = 1) {
+  const ledger = paperLedger(fills);
+  return {
+    ledger,
+    page,
+    pages: Math.max(1, Math.ceil(fills.length / 20)),
+    total: fills.length,
+    confirmedOrderId: null,
+    records: [...fills]
+      .reverse()
+      .slice((page - 1) * 20, page * 20)
+      .map((fill) => ({
+        fill,
+        realizedPnl:
+          (fill.entryId ? ledger.realizedByClose : ledger.realizedByEntry).get(
+            fill.id,
+          ) ?? null,
+      })),
+  };
+}
 const watchlist = ['CFFEX.IM2611', 'SSE.000852'].map((symbol, index) => ({
   symbol,
   name: index ? '中证1000' : '中证1000期货',
@@ -283,6 +308,43 @@ test(
       lastPrice = 7010.2,
       positionsGate = null;
     const paperName = 'IM 临时策略';
+    const liveFill = {
+      id: 'fill-1',
+      entryId: null,
+      strategyName: paperName,
+      symbol: 'CFFEX.MO2611-C-7000',
+      kind: 'option',
+      engine: 'tqsdk',
+      quantity: 1,
+      price: 100,
+      entryPrice: 100,
+      multiplier: 100,
+      side: 'long',
+      time: start,
+      quoteTime: start,
+    };
+    const paperFills = [
+      {
+        ...liveFill,
+        id: 'older-open',
+        strategyName: '跨页持仓',
+        price: 90,
+        entryPrice: 90,
+      },
+      ...Array.from({ length: 10 }, (_, i) => {
+        const entry = {
+          ...liveFill,
+          id: 'entry-' + i,
+          strategyName: '历史策略',
+        };
+        return [
+          entry,
+          { ...entry, id: 'close-' + i, entryId: entry.id, price: 105 },
+        ];
+      }).flat(),
+      liveFill,
+    ];
+    let missingMark = false;
     await page.route('**/api/plugins/vibe-quant/**', async (route) => {
       const url = new URL(route.request().url());
       if (url.pathname.endsWith('/paper-trading/groups'))
@@ -294,6 +356,7 @@ test(
             strategies: [
               {
                 id: 'script-1',
+                threadId: 'paper-strategy-chat',
                 name: paperName,
                 signalSymbol: 'KQ.m@CFFEX.IM',
                 status: 'active',
@@ -303,25 +366,17 @@ test(
             ],
           },
         });
-      if (url.pathname.endsWith('/groups/paper-group'))
+      if (url.pathname.endsWith('/groups/paper-group/records'))
         return route.fulfill({
-          json: [
-            {
-              id: 'fill-1',
-              entryId: null,
-              strategyName: paperName,
-              symbol: 'CFFEX.MO2611-C-7000',
-              kind: 'option',
-              engine: 'tqsdk',
-              quantity: 1,
-              price: 100,
-              entryPrice: 100,
-              multiplier: 100,
-              side: 'long',
-              time: start,
-              quoteTime: start,
-            },
-          ],
+          json: paperPage(paperFills, Number(url.searchParams.get('page'))),
+        });
+      if (url.pathname.endsWith('/groups/paper-group'))
+        return route.fulfill({ json: paperFills });
+      if (url.pathname.endsWith('/paper-trading/marks'))
+        return route.fulfill({
+          json: missingMark
+            ? []
+            : [{ symbol: liveFill.symbol, price: 110, time: start + 60 }],
         });
       if (url.pathname.endsWith('/monitors/positions')) {
         queries.push(url.search);
@@ -767,22 +822,41 @@ test(
     await sidebar.getByRole('tab', { name: '持仓记录', exact: true }).click();
     const records = page.getByRole('region', { name: '模拟交易记录' });
     const paperStrategies = records.getByRole('heading', { name: '账户策略' });
-    const paperHistory = records.getByRole('tab', { name: '成交记录 · 1' });
-    const paperPositions = records.getByRole('tab', { name: '当前持仓 · 1' });
-    await records
-      .getByRole('tabpanel', { name: '成交记录 · 1' })
-      .getByText(paperName)
-      .waitFor();
-    await paperPositions.click();
-    await records
-      .getByRole('tabpanel', { name: '当前持仓 · 1' })
-      .getByText(paperName)
-      .waitFor();
+    const chatLink = records.getByRole('link', {
+      name: `打开「${paperName}」绑定的聊天`,
+    });
+    assert.equal(
+      await chatLink.getAttribute('href'),
+      '/threads/paper-strategy-chat',
+    );
+    const paperHistory = records.getByRole('heading', {
+      name: '交易记录 · 22',
+    });
+    const paperRows = records.getByRole('list', { name: '交易记录' });
+    const holdingPnl = records
+      .locator('dl')
+      .filter({ has: page.getByText('持仓总盈亏', { exact: true }) });
+    await paperRows.getByText(paperName).waitFor();
+    await holdingPnl.getByText('+3,000 元').waitFor();
+    assert.equal(await paperRows.getByRole('listitem').count(), 20);
+    await records.getByRole('button', { name: '下一页' }).click();
+    await paperRows.getByText('跨页持仓').waitFor();
+    assert.equal(await paperRows.getByRole('listitem').count(), 2);
+    assert.equal(
+      await records.getByRole('button', { name: '下一页' }).isDisabled(),
+      true,
+    );
+    await holdingPnl.getByText('+3,000 元').waitFor();
+    missingMark = true;
+    await holdingPnl.getByText('— 元').waitFor();
+    missingMark = false;
+    await records.getByRole('button', { name: '上一页' }).click();
+    await paperRows.getByText(paperName).waitFor();
     await records.getByRole('button', { name: '离场', exact: true }).click();
     const orderTicket = records.getByRole('region', { name: '模拟下单' });
     const [ticketBox, positionsBox] = await Promise.all([
       orderTicket.boundingBox(),
-      paperPositions.boundingBox(),
+      paperHistory.boundingBox(),
     ]);
     assert(
       ticketBox &&
@@ -790,7 +864,6 @@ test(
         ticketBox.x + ticketBox.width <= positionsBox.x,
     );
     await orderTicket.getByRole('button', { name: '收起下单' }).click();
-    await paperHistory.click();
     for (const width of [1280, 1024, 390]) {
       await page.setViewportSize({ width, height: 900 });
       const [tradeButton, replayButton, panel] = await Promise.all([
@@ -861,8 +934,8 @@ test(
             json: { id: 'new-account', ...input },
           });
         });
-        await page.route('**/groups/new-account', (route) =>
-          route.fulfill({ json: [] }),
+        await page.route('**/groups/new-account/records?*', (route) =>
+          route.fulfill({ json: paperPage() }),
         );
         await page.route('**/groups/new-account/activity', (route) =>
           route.fulfill({ json: { latest: null, strategies: [] } }),
@@ -889,14 +962,14 @@ test(
             slippageTicks: 2,
           },
         });
-        await records.getByText('此账户暂无成交').waitFor();
+        await records.getByText('此账户暂无交易记录').waitFor();
         assert.match(
           await records.innerText(),
           /入场手续费 0\.03% · 离场手续费 5 元\/笔/,
         );
         await records.getByRole('combobox', { name: '交易账户' }).click();
         await page.getByRole('option', { name: '模拟账户' }).click();
-        await records.getByRole('tab', { name: '成交记录 · 1' }).waitFor();
+        await paperHistory.waitFor();
         const openAction = async (label) => {
           await records.getByRole('button', { name: '管理交易账户' }).click();
           await page.getByRole('menuitem', { name: label }).click();
@@ -925,11 +998,12 @@ test(
               },
             });
           }
-          return cleared ? route.fulfill({ json: [] }) : route.fallback();
+          return route.fallback();
         });
         await page.route('**/groups/paper-group/fills', (route) => {
           assert.equal(route.request().method(), 'DELETE');
           cleared = true;
+          paperFills.length = 0;
           return route.fulfill({ json: { ok: true } });
         });
         const edit = await openAction('编辑手续费和滑点');
@@ -964,8 +1038,8 @@ test(
         )
           .getByRole('button', { name: '清空记录' })
           .click();
-        await records.getByRole('tab', { name: '成交记录 · 0' }).waitFor();
-        await records.getByRole('tab', { name: '当前持仓 · 0' }).waitFor();
+        await records.getByRole('heading', { name: '交易记录 · 0' }).waitFor();
+        await holdingPnl.getByText('0 元', { exact: true }).waitFor();
         await paperStrategies.waitFor();
         assert.match(
           await records.innerText(),
@@ -1261,6 +1335,8 @@ test(
     await page.route('**/api/plugins/vibe-quant/**', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
+      if (url.pathname.endsWith('/paper-group/records'))
+        return route.fulfill({ json: paperPage() });
       if (url.pathname.endsWith('/paper-trading/groups'))
         return route.fulfill({ json: paperGroups });
       const endpoint = url.pathname.replace('/api/plugins/vibe-quant/', '');
@@ -1625,7 +1701,7 @@ test(
 );
 
 test(
-  'smart option preview requires a rule and follows main-contract rolls',
+  'smart option previews follow main-contract rolls and paper tickets preserve explicit choices',
   { timeout: 90000 },
   async (t) => {
     const { page, marketUrl, errors } = await marketBrowser(t);
@@ -1649,6 +1725,8 @@ test(
     }));
     await page.route('**/api/plugins/vibe-quant/**', async (route) => {
       const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/paper-group/records'))
+        return route.fulfill({ json: paperPage() });
       if (url.pathname.endsWith('/paper-trading/groups'))
         return route.fulfill({ json: paperGroups });
       const symbol = url.searchParams.get('symbol');
@@ -1682,8 +1760,13 @@ test(
       }
       if (url.pathname.endsWith('/option-preview')) {
         const mode =
-          preferences.get(url.searchParams.get('preference')) ?? 'off';
-        json = { available: symbol !== stock, mode };
+          url.searchParams.get('mode') ??
+          preferences.get(url.searchParams.get('preference')) ??
+          'off';
+        json = {
+          available: symbol !== stock,
+          ...(url.searchParams.has('preference') && { mode }),
+        };
         if (mode !== 'off') {
           picks.push([symbol, mode]);
           const series = symbol.replace('IM', 'MO');
@@ -1704,9 +1787,24 @@ test(
     const select = page.getByRole('combobox', { name: '智能选约规则' });
     await select.waitFor({ timeout: 60000 });
     assert.deepEqual(picks, []);
+    await page.getByRole('button', { name: '模拟交易', exact: true }).click();
+    const ticket = page.getByRole('region', { name: '模拟下单' });
+    const direct = ticket.getByRole('button', { name: 'IM 期货交易' });
+    await direct.waitFor();
+    assert.equal(await direct.getAttribute('aria-pressed'), 'true');
+    await ticket.getByRole('button', { name: '智能选约' }).click();
+    const chooser = page.getByRole('dialog', { name: '智能选约' });
+    await chooser
+      .getByRole('button', { name: /选择看涨合约 CFFEX.MO2612-C-7000/ })
+      .click();
+    await ticket.getByText('CFFEX.MO2612-C-7000', { exact: true }).waitFor();
+    assert.equal(await direct.getAttribute('aria-pressed'), 'false');
+    assert.equal(preferences.size, 0);
     await select.click();
     await page.getByRole('option', { name: '三分之一时间价值' }).click();
-    await page.getByText('CFFEX.MO2612-C-7000', { exact: true }).waitFor();
+    await page
+      .getByRole('button', { name: /选择看涨合约 CFFEX.MO2612-C-7000/ })
+      .waitFor();
     await page.getByText('CFFEX.MO2612-P-7000', { exact: true }).waitFor();
     putStrike = 7100;
     await page
@@ -1714,13 +1812,18 @@ test(
       .waitFor({ timeout: 25000 });
     actual = 'CFFEX.IM2701';
     await page.getByText('CFFEX.MO2701-C-7000', { exact: true }).waitFor();
+    await ticket.getByText('CFFEX.MO2612-C-7000', { exact: true }).waitFor();
+    await direct.click();
+    await ticket.getByText('CFFEX.IM2612', { exact: true }).waitFor();
     assert.equal(
       await page.getByText('CFFEX.MO2612-P-7100', { exact: true }).count(),
       0,
     );
     await select.click();
     await page.getByRole('option', { name: '智能选约 · 关闭' }).click();
-    await page.getByText('CFFEX.MO2701-C-7000', { exact: true }).waitFor({ state: 'detached' });
+    await page
+      .getByText('CFFEX.MO2701-C-7000', { exact: true })
+      .waitFor({ state: 'detached' });
     const stockCheck = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return (
@@ -1730,8 +1833,14 @@ test(
     });
     await page.getByRole('button', { name: /浦发银行.*SSE.600000/ }).click();
     await stockCheck;
+    await ticket.getByText(stock, { exact: true }).waitFor();
+    assert.equal(
+      await ticket.getByRole('button', { name: '智能选约' }).count(),
+      0,
+    );
     await select.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: /沪金2612.*SHFE.au2612/ }).click();
+    await ticket.getByRole('button', { name: 'AU 期货交易' }).waitFor();
     await select.waitFor();
     assert.match(await select.innerText(), /关闭/);
     assert.deepEqual(
@@ -1770,6 +1879,7 @@ test(
         json = { latest: null, strategies: [] };
       if (url.pathname.endsWith('/watchlist')) json = [watchlist[0], second];
       if (url.pathname.endsWith('/paper-trading/groups')) json = paperGroups;
+      if (url.pathname.endsWith('/paper-group/records')) json = paperPage();
       if (url.pathname.endsWith('/snapshot'))
         json = {
           status: { engine: 'tqsdk', state: 'syncing' },
@@ -1997,11 +2107,17 @@ test(
     const { page, marketUrl, errors } = await marketBrowser(t);
     const spot = 'BINANCE.BTCUSDT';
     const perp = spot + '-PERP';
-    const pairs = [spot, perp].map((symbol) => ({
+    const eth = 'BINANCE.ETHUSDT';
+    const pairs = [spot, perp, eth].map((symbol) => ({
       symbol,
-      name: symbol === spot ? 'BTC/USDT' : 'BTC/USDT 永续',
+      name:
+        symbol === eth
+          ? 'ETH/USDT'
+          : symbol === spot
+            ? 'BTC/USDT'
+            : 'BTC/USDT 永续',
       exchange: 'BINANCE',
-      product: 'BTC',
+      product: symbol === eth ? 'ETH' : 'BTC',
       kind: 'crypto',
       priceTick: 0.1,
       volumeMultiple: 1,
@@ -2086,6 +2202,8 @@ test(
           };
       } else if (path.endsWith('/activity'))
         json = { latest: fills.at(-1)?.id ?? null, strategies: [] };
+      else if (path.endsWith('/crypto-account/records'))
+        json = paperPage(fills);
       else if (path === 'paper-trading/groups/crypto-account') json = fills;
       else if (path.endsWith('/demo'))
         json = {
@@ -2102,7 +2220,11 @@ test(
         };
       else if (path === 'paper-trading/instruments') {
         assert.equal(url.searchParams.get('accountType'), 'crypto');
-        json = { items: pairs, nextCursor: null };
+        const query = url.searchParams.get('q');
+        json = {
+          items: pairs.filter((pair) => pair.symbol.includes(query)),
+          nextCursor: null,
+        };
       } else if (path === 'paper-trading/marks')
         json = request.postDataJSON().symbols.map((symbol) => ({
           symbol,
@@ -2159,6 +2281,14 @@ test(
     assert.equal(account.settings.execution, 'binance-demo');
     await records.getByText('现货可用 USDT · 5000').waitFor();
     const ticket = records.getByRole('region', { name: '模拟下单' });
+    const venues = ticket.getByRole('group', { name: '交易合约' });
+    await venues.getByRole('button', { name: '现货交易' }).waitFor();
+    assert.equal(
+      await venues
+        .getByRole('button', { name: '永续合约' })
+        .getAttribute('aria-pressed'),
+      'true',
+    );
     await ticket.getByRole('button', { name: '做空' }).click();
     const size = ticket.getByLabel('开仓数量（BTC）');
     const submitShort = ticket.getByRole('button', { name: '卖出开空' });
@@ -2183,7 +2313,11 @@ test(
     assert.equal(await leverage.inputValue(), '5');
     await leverage.fill('7');
     await ticket.getByRole('button', { name: '卖出开空' }).click();
-    await records.getByRole('tab', { name: '成交记录 · 1' }).waitFor();
+    await records.getByRole('heading', { name: '交易记录 · 1' }).waitFor();
+    await venues.getByRole('button', { name: '现货交易' }).click();
+    await ticket.getByText('USDT 现货 · 1×').waitFor();
+    await venues.getByRole('button', { name: '永续合约' }).click();
+    await ticket.getByRole('button', { name: '做空' }).waitFor();
     await ticket.getByRole('button', { name: '选择标的' }).click();
     await page
       .getByRole('dialog', { name: '选择交易标的' })
@@ -2195,7 +2329,7 @@ test(
     assert.equal(await ticket.getByRole('button', { name: '做空' }).count(), 0);
     await size.fill('0.003');
     await ticket.getByRole('button', { name: '买入', exact: true }).click();
-    await records.getByRole('tab', { name: '成交记录 · 2' }).waitFor();
+    await records.getByRole('heading', { name: '交易记录 · 2' }).waitFor();
     assert.deepEqual(
       orders.map(({ id, ...payload }) => {
         assert.ok(id);
@@ -2212,6 +2346,16 @@ test(
         { engine: 'binance', symbol: spot, quantity: 0.003, side: 'long' },
       ],
     );
+    await page
+      .getByRole('button', { name: /ETH\/USDT.*BINANCE\.ETHUSDT/ })
+      .click();
+    await ticket.getByText(eth, { exact: true }).waitFor();
+    await venues.getByRole('button', { name: '现货交易' }).waitFor();
+    assert.equal(
+      await venues.getByRole('button', { name: '永续合约' }).count(),
+      0,
+    );
+    assert.equal(orders.length, 2);
     assert.deepEqual(errors, []);
   },
 );
