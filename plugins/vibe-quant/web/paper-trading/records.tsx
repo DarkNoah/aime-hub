@@ -161,7 +161,9 @@ export function PaperRecords({
         </p>
       )}
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-medium">交易记录 · {data.total}</h3>
+        <h3 className="text-sm font-medium tabular-nums">
+          成交 {data.total} 笔 · 当前持仓 {ledger.positions.length} 项
+        </h3>
         <dl
           className="flex items-baseline gap-2 text-sm"
           title={

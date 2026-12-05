@@ -1,14 +1,4 @@
-import { useState } from 'react';
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@app/plugin-ui';
-import { optionModeName } from '../../option-selection';
+import { Button } from '@app/plugin-ui';
 import { optionContractTargets } from '../../option-families';
 import {
   isPerpetual,
@@ -24,6 +14,7 @@ export function PaperContractChoices({
   target,
   item,
   pairs,
+  loadingPairs,
   engine,
   busy,
   onChange,
@@ -32,11 +23,11 @@ export function PaperContractChoices({
   target: PaperOrderTarget;
   item?: Instrument;
   pairs: Instrument[];
+  loadingPairs: boolean;
   engine?: Engine;
   busy: boolean;
   onChange: (target: PaperOrderTarget) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const { symbol } = target;
   const spot = symbol.replace(/-PERP$/, '');
   if (spot.startsWith('BINANCE.')) {
@@ -44,20 +35,21 @@ export function PaperContractChoices({
       <div
         role="group"
         aria-label="交易合约"
-        className="flex flex-wrap gap-2 empty:hidden"
+        aria-busy={loadingPairs}
+        className="flex flex-wrap gap-1 empty:hidden"
       >
         {[spot + '-PERP', spot].map((code) => {
-          if (
-            !pairs.some((pair) => pair.symbol === code && paperTradable(pair))
-          )
-            return null;
+          const available = pairs.some(
+            (pair) => pair.symbol === code && paperTradable(pair),
+          );
+          if (!loadingPairs && !available) return null;
           return (
             <Button
               key={code}
               size="sm"
               variant={code === symbol ? 'secondary' : 'outline'}
               aria-pressed={code === symbol}
-              disabled={busy}
+              disabled={busy || !available}
               onClick={() => onChange({ symbol: code })}
             >
               {isPerpetual(code) ? '永续合约' : '现货交易'}
@@ -80,7 +72,11 @@ export function PaperContractChoices({
   )
     return null;
   return (
-    <div role="group" aria-label="交易合约" className="flex flex-wrap gap-2">
+    <div
+      role="group"
+      aria-label="交易合约"
+      className="flex min-w-0 flex-wrap items-center gap-1"
+    >
       <Button
         size="sm"
         variant={source === symbol ? 'secondary' : 'outline'}
@@ -90,32 +86,15 @@ export function PaperContractChoices({
       >
         {product.split('.')[1]} 期货交易
       </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger asChild>
-          <Button size="sm" variant="outline" disabled={busy}>
-            智能选约
-          </Button>
-        </DialogTrigger>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>智能选约</DialogTitle>
-            <DialogDescription>
-              {source} · {optionModeName}
-            </DialogDescription>
-          </DialogHeader>
-          {open && (
-            <MarketOptionPreview
-              pluginId={pluginId}
-              source={source}
-              disabled={busy}
-              onSelectContract={(next) => {
-                setOpen(false);
-                onChange({ symbol: next, optionSource: source });
-              }}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
+      <MarketOptionPreview
+        pluginId={pluginId}
+        source={source}
+        selectedSymbol={symbol}
+        disabled={busy}
+        onSelectContract={(next) =>
+          onChange({ symbol: next, optionSource: source })
+        }
+      />
     </div>
   );
 }

@@ -38,6 +38,7 @@ export function MarketOptionPreview({
   pluginId,
   source,
   preferenceSymbol,
+  selectedSymbol,
   label,
   revision = 0,
   disabled,
@@ -45,8 +46,10 @@ export function MarketOptionPreview({
 }: {
   pluginId: string;
   source: string;
-  /** The chart saves a preference. A one-off ticket preview uses the rule directly. */
+  /** The chart saves a preference. The order ticket uses the rule directly. */
   preferenceSymbol?: string;
+  /** Highlight the order target and use compact labels in the ticket toolbar. */
+  selectedSymbol?: string;
   label?: string;
   revision?: number;
   disabled?: boolean;
@@ -110,6 +113,7 @@ export function MarketOptionPreview({
     );
   }
   const { preview } = current;
+  const { asOf } = preview;
   const mode = preview.mode;
   return (
     <>
@@ -162,7 +166,7 @@ export function MarketOptionPreview({
             '选约数据读取失败，稍后重试'
           ) : preview.waitingFor ? (
             `等待 ${preview.waitingFor} 的参考价`
-          ) : !preview.asOf ? (
+          ) : !asOf ? (
             '正在选约…'
           ) : (
             <>
@@ -174,22 +178,48 @@ export function MarketOptionPreview({
               ).map(([right, key]) => {
                 const symbol = preview[key];
                 const fallback = preview.fallback?.[key];
+                const fallbackText =
+                  fallback &&
+                  basisLabel[fallback.basis] +
+                    (fallback.asOf !== asOf
+                      ? ' · ' + closeTime.format(fallback.asOf * 1000)
+                      : '');
                 return symbol ? (
                   <Button
                     key={right}
                     size="sm"
-                    variant="outline"
+                    variant={
+                      symbol === selectedSymbol ? 'secondary' : 'outline'
+                    }
                     disabled={disabled}
                     className="h-7 text-xs"
+                    aria-pressed={
+                      selectedSymbol ? selectedSymbol === symbol : undefined
+                    }
                     aria-label={`选择${right}合约 ${symbol} 模拟交易`}
+                    title={
+                      selectedSymbol
+                        ? [
+                            symbol,
+                            optionModeName,
+                            fallbackText,
+                            closeTime.format(asOf * 1000),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
+                        : undefined
+                    }
                     onClick={() => onSelectContract(symbol)}
                   >
-                    {right} <span className="font-mono">{symbol}</span>
-                    {fallback && (
+                    {right}{' '}
+                    <span className="font-mono">
+                      {selectedSymbol
+                        ? symbol.slice(symbol.indexOf('.') + 1)
+                        : symbol}
+                    </span>
+                    {fallbackText && !selectedSymbol && (
                       <span className="text-muted-foreground">
-                        {basisLabel[fallback.basis]}
-                        {fallback.asOf !== preview.asOf &&
-                          ` · ${closeTime.format(fallback.asOf * 1000)}`}
+                        {fallbackText}
                       </span>
                     )}
                   </Button>
@@ -201,13 +231,15 @@ export function MarketOptionPreview({
                   </Badge>
                 );
               })}
-              <time
-                className="text-muted-foreground"
-                title="北京时间，最近已收盘分钟线"
-                dateTime={new Date(preview.asOf * 1000).toISOString()}
-              >
-                截至 {closeTime.format(preview.asOf * 1000)}
-              </time>
+              {!selectedSymbol && (
+                <time
+                  className="text-muted-foreground"
+                  title="北京时间，最近已收盘分钟线"
+                  dateTime={new Date(asOf * 1000).toISOString()}
+                >
+                  截至 {closeTime.format(asOf * 1000)}
+                </time>
+              )}
             </>
           )}
         </span>

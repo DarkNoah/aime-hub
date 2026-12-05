@@ -330,7 +330,11 @@ export function OrderTicket({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium">{closing ? '持仓离场' : '模拟下单'}</h3>
-        <div className="flex min-w-0 flex-wrap gap-1">
+        <div
+          role="group"
+          aria-label="下单操作"
+          className="flex min-w-0 flex-wrap items-center gap-1"
+        >
           {marketSymbol &&
             !marketSymbol.startsWith('KQ.') &&
             (symbol !== marketSymbol || closing) && (
@@ -343,6 +347,18 @@ export function OrderTicket({
                 返回 {marketSymbol}
               </Button>
             )}
+          {!closeId && symbol && (
+            <PaperContractChoices
+              pluginId={pluginId}
+              target={target}
+              item={item}
+              pairs={catalog.items}
+              loadingPairs={catalog.loading}
+              engine={view?.view?.engine ?? engine}
+              busy={busy}
+              onChange={onChange}
+            />
+          )}
           <PaperInstrumentPicker
             crypto={crypto}
             pluginId={pluginId}
@@ -366,17 +382,6 @@ export function OrderTicket({
           </Button>
         </div>
       </div>
-      {!closeId && symbol && (
-        <PaperContractChoices
-          pluginId={pluginId}
-          target={target}
-          item={item}
-          pairs={catalog.items}
-          engine={view?.view?.engine ?? engine}
-          busy={busy}
-          onChange={onChange}
-        />
-      )}
       {symbol && (
         <>
           <div className="flex flex-wrap items-baseline justify-between gap-2">

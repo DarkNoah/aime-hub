@@ -830,7 +830,7 @@ test(
       '/threads/paper-strategy-chat',
     );
     const paperHistory = records.getByRole('heading', {
-      name: '交易记录 · 22',
+      name: '成交 22 笔 · 当前持仓 2 项',
     });
     const paperRows = records.getByRole('list', { name: '交易记录' });
     const holdingPnl = records
@@ -841,6 +841,11 @@ test(
     assert.equal(await paperRows.getByRole('listitem').count(), 20);
     await records.getByRole('button', { name: '下一页' }).click();
     await paperRows.getByText('跨页持仓').waitFor();
+    await paperHistory.waitFor();
+    assert.equal(
+      await records.getByRole('tab', { name: /成交记录|当前持仓/ }).count(),
+      0,
+    );
     assert.equal(await paperRows.getByRole('listitem').count(), 2);
     assert.equal(
       await records.getByRole('button', { name: '下一页' }).isDisabled(),
@@ -1038,7 +1043,9 @@ test(
         )
           .getByRole('button', { name: '清空记录' })
           .click();
-        await records.getByRole('heading', { name: '交易记录 · 0' }).waitFor();
+        await records
+          .getByRole('heading', { name: '成交 0 笔 · 当前持仓 0 项' })
+          .waitFor();
         await holdingPnl.getByText('0 元', { exact: true }).waitFor();
         await paperStrategies.waitFor();
         assert.match(
@@ -1789,22 +1796,27 @@ test(
     assert.deepEqual(picks, []);
     await page.getByRole('button', { name: '模拟交易', exact: true }).click();
     const ticket = page.getByRole('region', { name: '模拟下单' });
-    const direct = ticket.getByRole('button', { name: 'IM 期货交易' });
+    const actions = ticket.getByRole('group', { name: '下单操作' });
+    const direct = actions.getByRole('button', { name: 'IM 期货交易' });
+    const call = actions.getByRole('button', {
+      name: /选择看涨合约 CFFEX.MO2612-C-7000/,
+    });
+    const put = actions.getByRole('button', {
+      name: /选择看跌合约 CFFEX.MO2612-P-7000/,
+    });
     await direct.waitFor();
     assert.equal(await direct.getAttribute('aria-pressed'), 'true');
-    await ticket.getByRole('button', { name: '智能选约' }).click();
-    const chooser = page.getByRole('dialog', { name: '智能选约' });
-    await chooser
-      .getByRole('button', { name: /选择看涨合约 CFFEX.MO2612-C-7000/ })
-      .click();
+    await put.click();
+    await ticket.getByText('CFFEX.MO2612-P-7000', { exact: true }).waitFor();
+    assert.equal(await put.getAttribute('aria-pressed'), 'true');
+    await call.click();
     await ticket.getByText('CFFEX.MO2612-C-7000', { exact: true }).waitFor();
+    assert.equal(await call.getAttribute('aria-pressed'), 'true');
+    assert.equal(new URL(page.url()).searchParams.get('symbol') ?? main, main);
     assert.equal(await direct.getAttribute('aria-pressed'), 'false');
     assert.equal(preferences.size, 0);
     await select.click();
     await page.getByRole('option', { name: '三分之一时间价值' }).click();
-    await page
-      .getByRole('button', { name: /选择看涨合约 CFFEX.MO2612-C-7000/ })
-      .waitFor();
     await page.getByText('CFFEX.MO2612-P-7000', { exact: true }).waitFor();
     putStrike = 7100;
     await page
@@ -1835,17 +1847,20 @@ test(
     await stockCheck;
     await ticket.getByText(stock, { exact: true }).waitFor();
     assert.equal(
-      await ticket.getByRole('button', { name: '智能选约' }).count(),
+      await actions.getByRole('group', { name: '交易合约' }).count(),
       0,
     );
     await select.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: /沪金2612.*SHFE.au2612/ }).click();
     await ticket.getByRole('button', { name: 'AU 期货交易' }).waitFor();
+    await actions
+      .getByRole('button', { name: /选择看跌合约 SHFE.au2612/ })
+      .waitFor();
     await select.waitFor();
     assert.match(await select.innerText(), /关闭/);
     assert.deepEqual(
       [...new Set(picks.map(([symbol]) => symbol))],
-      ['CFFEX.IM2612', 'CFFEX.IM2701'],
+      ['CFFEX.IM2612', 'CFFEX.IM2701', 'SHFE.au2612'],
     );
     assert.ok(picks.every(([, mode]) => mode === 'time_value_third'));
     assert.deepEqual(errors, []);
@@ -2281,7 +2296,9 @@ test(
     assert.equal(account.settings.execution, 'binance-demo');
     await records.getByText('现货可用 USDT · 5000').waitFor();
     const ticket = records.getByRole('region', { name: '模拟下单' });
-    const venues = ticket.getByRole('group', { name: '交易合约' });
+    const venues = ticket
+      .getByRole('group', { name: '下单操作' })
+      .getByRole('group', { name: '交易合约' });
     await venues.getByRole('button', { name: '现货交易' }).waitFor();
     assert.equal(
       await venues
@@ -2289,6 +2306,14 @@ test(
         .getAttribute('aria-pressed'),
       'true',
     );
+    await page
+      .getByRole('button', { name: /^BTC\/USDT\s+BINANCE\.BTCUSDT\s/ })
+      .click();
+    await ticket.getByText(spot, { exact: true }).waitFor();
+    await venues.getByRole('button', { name: '永续合约' }).click();
+    await ticket.getByText(perp, { exact: true }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('symbol'), spot);
+    assert.equal(orders.length, 0);
     await ticket.getByRole('button', { name: '做空' }).click();
     const size = ticket.getByLabel('开仓数量（BTC）');
     const submitShort = ticket.getByRole('button', { name: '卖出开空' });
@@ -2313,7 +2338,9 @@ test(
     assert.equal(await leverage.inputValue(), '5');
     await leverage.fill('7');
     await ticket.getByRole('button', { name: '卖出开空' }).click();
-    await records.getByRole('heading', { name: '交易记录 · 1' }).waitFor();
+    await records
+      .getByRole('heading', { name: '成交 1 笔 · 当前持仓 1 项' })
+      .waitFor();
     await venues.getByRole('button', { name: '现货交易' }).click();
     await ticket.getByText('USDT 现货 · 1×').waitFor();
     await venues.getByRole('button', { name: '永续合约' }).click();
@@ -2329,7 +2356,9 @@ test(
     assert.equal(await ticket.getByRole('button', { name: '做空' }).count(), 0);
     await size.fill('0.003');
     await ticket.getByRole('button', { name: '买入', exact: true }).click();
-    await records.getByRole('heading', { name: '交易记录 · 2' }).waitFor();
+    await records
+      .getByRole('heading', { name: '成交 2 笔 · 当前持仓 2 项' })
+      .waitFor();
     assert.deepEqual(
       orders.map(({ id, ...payload }) => {
         assert.ok(id);
@@ -2351,10 +2380,9 @@ test(
       .click();
     await ticket.getByText(eth, { exact: true }).waitFor();
     await venues.getByRole('button', { name: '现货交易' }).waitFor();
-    assert.equal(
-      await venues.getByRole('button', { name: '永续合约' }).count(),
-      0,
-    );
+    await venues
+      .getByRole('button', { name: '永续合约' })
+      .waitFor({ state: 'detached' });
     assert.equal(orders.length, 2);
     assert.deepEqual(errors, []);
   },
