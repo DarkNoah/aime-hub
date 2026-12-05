@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { DataSource } from 'typeorm';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
-import type { PaperFill } from '../../paper-trading.js';
+import { defaultPaperSettings, type PaperFill } from '../../paper-trading.js';
 import { symbolSchema } from '../symbols.js';
 import { paperMarks } from './marks.js';
 import {
@@ -19,6 +19,36 @@ import {
 import { ReadCache } from '../read-cache.js';
 import type { PaperStrategyStore } from '../paper-strategies/store.js';
 import { paperInstruments } from './instruments.js';
+
+const feeRule = z.discriminatedUnion('mode', [
+  z.strictObject({
+    mode: z.literal('fixed'),
+    value: z
+      .number()
+      .nonnegative()
+      .max(Number.MAX_SAFE_INTEGER / 100)
+      .multipleOf(0.01),
+  }),
+  z.strictObject({
+    mode: z.literal('percent'),
+    value: z.number().min(0).max(100),
+  }),
+]);
+const accountSchema = z.strictObject({
+  name: z.string().trim().min(1).max(80),
+  settings: z
+    .strictObject({
+      initialCapital: z
+        .number()
+        .positive()
+        .max(Number.MAX_SAFE_INTEGER / 100)
+        .multipleOf(0.01),
+      entryFee: feeRule,
+      exitFee: feeRule,
+      slippageTicks: z.number().int().nonnegative(),
+    })
+    .default(defaultPaperSettings),
+});
 
 export function paperTradingRoutes(
   database: DataSource,
@@ -65,20 +95,18 @@ export function paperTradingRoutes(
     return c.json({
       owner,
       groups: await database.query(
-        `SELECT id, name FROM ${groups} WHERE user_id=$1 ORDER BY created_at, id`,
+        `SELECT id, name, settings FROM ${groups} WHERE user_id=$1 ORDER BY created_at, id`,
         [owner],
       ),
     });
   });
   api.post('/groups', async (c) => {
-    const input = z
-      .strictObject({ name: z.string().trim().min(1).max(80) })
-      .safeParse(await c.req.json().catch(() => null));
+    const input = accountSchema.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const [group] = await database.query(
-      `INSERT INTO ${groups}(id, user_id, name) VALUES($1,$2,$3)
-      ON CONFLICT(user_id, name) DO NOTHING RETURNING id, name`,
-      [randomUUID(), c.get('userId'), input.data.name],
+      `INSERT INTO ${groups}(id, user_id, name, settings) VALUES($1,$2,$3,$4)
+      ON CONFLICT(user_id, name) DO NOTHING RETURNING id, name, settings`,
+      [randomUUID(), c.get('userId'), input.data.name, input.data.settings],
     );
     if (!group) throw new TradeError('PAPER_GROUP_NAME_EXISTS');
     return c.json(group, 201);

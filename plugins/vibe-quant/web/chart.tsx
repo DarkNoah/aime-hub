@@ -59,6 +59,7 @@ import {
 } from './indicators/main/volume-profile/use-volume-profile';
 
 export function MarketChart({
+  symbol,
   bars,
   identity,
   duration,
@@ -85,6 +86,7 @@ export function MarketChart({
   onSelectReplayTime,
   className = 'min-h-[440px] lg:min-h-[560px]',
 }: {
+  symbol: string;
   bars: Bar[];
   identity: string;
   duration: number;
@@ -761,7 +763,10 @@ export function MarketChart({
                 : 'TradingView K 线与技术指标图表'
             }
           />
-          <IndicatorDashboards dashboards={indicatorDashboards} />
+          <IndicatorDashboards
+            symbol={symbol}
+            dashboards={indicatorDashboards}
+          />
           {!!bars.length && showDrawingTools && !pickingReplay && (
             <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-col items-start gap-1">
               {drawingState.noteTarget && (

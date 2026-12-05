@@ -1,18 +1,30 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { EntityManager } from 'typeorm';
 import {
+  availablePaperCash,
   executionPrice,
+  paperCapitalRequired,
   paperCloseLots,
+  paperFee,
   paperLedger,
   paperTradable,
   shanghaiDay,
   type PaperFill,
+  type PaperAccountSettings,
 } from '../../paper-trading.js';
 import type { Engine } from '../../shared.js';
 import type { StateStore } from '../state-store.js';
 import type { MarketStore } from '../clickhouse.js';
 import { supports, symbolSchema } from '../symbols.js';
 import { paperMarks } from './marks.js';
+import { messages } from '../paper-strategies/migration.js';
+const fillTime = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  dateStyle: 'short',
+  timeStyle: 'medium',
+  hourCycle: 'h23',
+});
 export const groups = 'plugin_vibe_quant_paper_groups';
 export const fills = 'plugin_vibe_quant_paper_fills';
 export const fillColumns = `details || jsonb_build_object('id', id, 'entryId', entry_id, 'quantity', quantity) AS fill`;
@@ -62,8 +74,10 @@ export async function recordPaperOrder(
   observation?: Awaited<ReturnType<typeof paperOrderQuote>>,
 ): Promise<PaperFill> {
   const { engine, id, entryId, symbol, side, quantity } = input;
-  const [owned] = await tx.query(
-    `SELECT id FROM ${groups} WHERE id=$1 AND user_id=$2 FOR UPDATE`,
+  const [owned] = await tx.query<
+    { name: string; settings: PaperAccountSettings }[]
+  >(
+    `SELECT name,settings FROM ${groups} WHERE id=$1 AND user_id=$2 FOR UPDATE`,
     [groupId, owner],
   );
   if (!owned) throw new TradeError('PAPER_GROUP_MISSING', 404);
@@ -85,16 +99,21 @@ export async function recordPaperOrder(
   }
   if (engine !== market.config.engine)
     throw new TradeError('PAPER_ENGINE_CHANGED');
+  const { settings } = owned;
+  const rows = await tx.query<{ fill: PaperFill }[]>(
+    `SELECT ${fillColumns} FROM ${fills} WHERE group_id=$1 ORDER BY sequence`,
+    [groupId],
+  );
+  const ledger = paperLedger(rows.map((row) => row.fill));
   let closing: ReturnType<typeof paperCloseLots>;
   if (entryId) {
-    const rows = await tx.query<{ fill: PaperFill }[]>(
-      `SELECT ${fillColumns} FROM ${fills} WHERE group_id=$1
-           AND details->>'engine'=$2 AND details->>'symbol'=$3 AND details->>'side'=$4
-           ORDER BY sequence`,
-      [groupId, engine, symbol, side],
+    const position = ledger.positions.find(
+      ({ entry }) =>
+        entry.id === entryId &&
+        entry.engine === engine &&
+        entry.symbol === symbol &&
+        entry.side === side,
     );
-    const ledger = paperLedger(rows.map((row) => row.fill));
-    const position = ledger.positions.find((p) => p.entry.id === entryId);
     closing = position && paperCloseLots(position, quantity);
     if (
       !closing ||
@@ -123,7 +142,14 @@ export async function recordPaperOrder(
     shanghaiDay(now) <= shanghaiDay(closing.lots[0].entry.time)
   )
     throw new TradeError('PAPER_STOCK_T1');
-  const price = executionPrice(mark, side, !!entryId, now);
+  const price = executionPrice(
+    mark,
+    side,
+    !!entryId,
+    now,
+    settings.slippageTicks,
+    instrument.priceTick,
+  );
   if (
     !mark ||
     price === null ||
@@ -134,6 +160,19 @@ export async function recordPaperOrder(
     closing?.cost.multiplier ?? (stock ? 1 : instrument.volumeMultiple);
   if (!multiplier || !Number.isFinite(multiplier) || multiplier <= 0)
     throw new TradeError('PAPER_MULTIPLIER_MISSING');
+  const notional = price * quantity * multiplier;
+  const fee = paperFee(
+    entryId ? settings.exitFee : settings.entryFee,
+    notional,
+  );
+  if (!Number.isFinite(notional) || !Number.isFinite(fee))
+    throw new TradeError('PAPER_INVALID_ORDER');
+  if (
+    !entryId &&
+    paperCapitalRequired(instrument.kind, notional, fee) >
+      availablePaperCash(settings.initialCapital, ledger)
+  )
+    throw new TradeError('PAPER_INSUFFICIENT_FUNDS');
   const opened = closing?.lots[0].entry;
   const details = {
     ...(opened?.strategyName && {
@@ -154,6 +193,7 @@ export async function recordPaperOrder(
     name: instrument.name,
     side,
     price,
+    fee,
     multiplier,
     entryPrice: closing?.cost.entryPrice ?? price,
     ...(closing &&
@@ -166,9 +206,22 @@ export async function recordPaperOrder(
     time: now,
     quoteTime: mark.executionTime,
   };
-  await tx.query(
-    `INSERT INTO ${fills}(group_id,id,entry_id,quantity,details) VALUES($1,$2,$3,$4,$5)`,
+  const [record] = await tx.query<{ sequence: string }[]>(
+    `INSERT INTO ${fills}(group_id,id,entry_id,quantity,details) VALUES($1,$2,$3,$4,$5) RETURNING sequence`,
     [groupId, id, entryId ?? null, quantity, details],
   );
-  return { ...details, id, entryId: entryId ?? null, quantity };
+  const fill = { ...details, id, entryId: entryId ?? null, quantity };
+  if (fill.strategyId) {
+    const prompt = [
+      `模拟${entryId ? '离场' : '入场'}已成交（${strategy ? '策略委托' : '手动委托'}）`,
+      `账户 ${owned.name}（${groupId}）`,
+      `合约 ${symbol} · 信号${fill.signalDirection === 'short' ? '看跌' : '看涨'} · ${quantity} ${stock ? '股' : '手'} · 成交价 ${price} · 手续费 ${fee} 元`,
+      `北京时间 ${fillTime.format(now * 1000)} · 成交编号 ${id}`,
+    ].join('\n');
+    await tx.query(
+      `INSERT INTO ${messages}(id,strategy_id,prompt,fill_sequence) VALUES($1,$2,$3,$4)`,
+      [randomUUID(), fill.strategyId, prompt, record.sequence],
+    );
+  }
+  return fill;
 }

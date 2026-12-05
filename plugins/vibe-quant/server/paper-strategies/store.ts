@@ -3,6 +3,7 @@ import type { DataSource, EntityManager } from 'typeorm';
 import { z } from 'zod';
 import {
   paperLedger,
+  type PaperAccount,
   type PaperFill,
   type PaperStrategySummary,
 } from '../../paper-trading.js';
@@ -64,8 +65,8 @@ export class PaperStrategyStore {
   ) {}
 
   groups(owner: string) {
-    return this.db.query<{ id: string; name: string }[]>(
-      `SELECT id,name FROM ${groups} WHERE user_id=$1 ORDER BY created_at,id`,
+    return this.db.query<PaperAccount[]>(
+      `SELECT id,name,settings FROM ${groups} WHERE user_id=$1 ORDER BY created_at,id`,
       [owner],
     );
   }
@@ -173,7 +174,10 @@ export class PaperStrategyStore {
         [z.uuid().parse(id), owner],
       );
       if (!row) throw new StrategyError('PAPER_STRATEGY_NOT_FOUND', 404);
-      await tx.query(`DELETE FROM ${messages} WHERE strategy_id=$1`, [id]);
+      await tx.query(
+        `DELETE FROM ${messages} WHERE strategy_id=$1 AND fill_sequence IS NULL`,
+        [id],
+      );
       signal?.throwIfAborted();
       return row;
     });

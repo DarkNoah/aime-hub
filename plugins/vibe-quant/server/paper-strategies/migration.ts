@@ -3,6 +3,18 @@ import type { MigrationInterface, QueryRunner } from 'typeorm';
 export const registrations = 'plugin_vibe_quant_paper_strategies';
 export const messages = 'plugin_vibe_quant_paper_strategy_messages';
 
+export class PaperFillEvents1796428801000 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`ALTER TABLE ${messages} ADD COLUMN fill_sequence bigint`);
+    await db.query(
+      `CREATE UNIQUE INDEX plugin_vibe_quant_paper_pending_fills ON ${messages}(strategy_id, fill_sequence) WHERE fill_sequence IS NOT NULL`,
+    );
+  }
+  async down(db: QueryRunner) {
+    await db.query(`ALTER TABLE ${messages} DROP COLUMN fill_sequence`);
+  }
+}
+
 export class PaperStrategies1796342400000 implements MigrationInterface {
   async up(db: QueryRunner) {
     await db.query(`CREATE TABLE ${registrations} (

@@ -23,11 +23,21 @@ import {
   type RunnerMarket,
 } from '../server/paper-strategies/worker.js';
 import {
+  PaperFillEvents1796428801000,
   PaperStrategies1796342400000,
   messages,
+  registrations,
 } from '../server/paper-strategies/migration.js';
-import { PaperTrading1796256000000 } from '../server/paper-trading/migration.js';
-import { groups, fills } from '../server/paper-trading/orders.js';
+import {
+  PaperAccounts1796428800000,
+  PaperTrading1796256000000,
+} from '../server/paper-trading/migration.js';
+import { defaultPaperSettings } from '../paper-trading.js';
+import {
+  groups,
+  fills,
+  recordPaperOrder,
+} from '../server/paper-trading/orders.js';
 
 const future = 'CFFEX.IM2612';
 const put = 'CFFEX.MO2612-P-7000';
@@ -357,13 +367,22 @@ test(
       try {
         await new PaperTrading1796256000000().up(runner);
         await new PaperStrategies1796342400000().up(runner);
+        await new PaperAccounts1796428800000().up(runner);
+        await new PaperFillEvents1796428801000().up(runner);
       } finally {
         await runner.release();
       }
       const group = randomUUID();
       await db.query(
-        `INSERT INTO ${groups}(id,user_id,name) VALUES($1,'alice','test')`,
-        [group],
+        `INSERT INTO ${groups}(id,user_id,name,settings) VALUES($1,'alice','test',$2)`,
+        [
+          group,
+          {
+            ...defaultPaperSettings,
+            entryFee: { mode: 'percent', value: 1 },
+            exitFee: { mode: 'fixed', value: 5 },
+          },
+        ],
       );
       const feed = new StrategyFeed(100, true);
       const deliveries: unknown[][] = [];
@@ -442,20 +461,44 @@ test(
       const detail = await paper.detail('alice', created.id);
       assert.equal(detail.positions[0]?.symbol, put, JSON.stringify(detail));
       assert.equal(detail.positions[0]?.direction, 'short');
+      assert.equal(
+        (detail.lastOrders as { fill: { fee: number } }[])[0].fill.fee,
+        100,
+      );
       assert.deepEqual(detail.state, { count: 1 });
       await worker.deliver();
       await worker.deliver();
-      assert.equal(deliveries.length, 1);
-      assert.deepEqual(deliveries[0].slice(0, 2), ['alice', 'thread1']);
+      await worker.deliver();
+      assert.equal(deliveries.length, 2);
+      assert.ok(
+        deliveries.every((d) => d[0] === 'alice' && d[1] === 'thread1'),
+      );
+      const entryMessage = deliveries.find((d) =>
+        String(d[3]).includes('入场已成交'),
+      );
+      assert.ok(entryMessage);
+      assert.match(
+        String(entryMessage[3]),
+        /CFFEX\.MO2612-P-7000 · 信号看跌 · 1 手 · 成交价 100 · 手续费 100 元/,
+      );
+      assert.ok(String(entryMessage[3]).includes(detail.positions[0].entryId));
+      assert.ok(
+        deliveries.some((d) => String(d[3]).includes('请检查实时行情')),
+      );
       await paper.stop('alice', created.id);
-      const next = await paper.create('alice', 'thread1', {
+      const next = await paper.create('alice', 'revision-thread', {
         ...input,
         source: `const signalSymbol='${future}';function onMarket(){if(positions.length) exit(positions[0].entryId); else enter("short");}`,
       });
       await worker.cycle();
       publish();
       await worker.cycle();
-      assert.deepEqual((await paper.detail('alice', next.id)).positions, []);
+      const exited = await paper.detail('alice', next.id);
+      assert.deepEqual(exited.positions, []);
+      assert.equal(
+        (exited.lastOrders as { fill: { fee: number } }[])[0].fill.fee,
+        5,
+      );
       let entered!: () => void, release!: () => void;
       const resolving = new Promise<void>((r) => {
         entered = r;
@@ -479,6 +522,10 @@ test(
       await inflight;
       assert.deepEqual(await paper.list('alice'), []);
       assert.equal((await db.query(`SELECT * FROM ${fills}`)).length, 2);
+      await worker.deliver();
+      assert.equal(deliveries.length, 3);
+      assert.equal(deliveries[2][1], 'revision-thread');
+      assert.match(String(deliveries[2][3]), /离场已成交（策略委托）/);
       assert.deepEqual(await db.query(`SELECT * FROM ${messages}`), []);
       await t.test(
         'guide template opens the selected Call, alerts its chat, and retries a rejected exit at the later quote',
@@ -527,6 +574,7 @@ test(
             opened.positions.map((p) => [p.symbol, p.entryPrice, p.entryTime]),
             [[call, 100, now]],
           );
+          await worker.deliver();
           const observe = async (seconds: number, price: number) => {
             now += seconds;
             premium = price;
@@ -537,6 +585,12 @@ test(
           await worker.deliver();
           stale = true;
           await observe(1, 106);
+          assert.deepEqual(
+            await db.query(
+              `SELECT * FROM ${messages} WHERE fill_sequence IS NOT NULL`,
+            ),
+            [],
+          );
           assert.equal(
             (await paper.detail('alice', demo.id)).positions.length,
             1,
@@ -557,10 +611,124 @@ test(
             ).map((r) => [r.fill.symbol, r.fill.price]),
             [[call, 109]],
           );
+          await worker.deliver();
           const alerts = deliveries.filter((d) => d[1] === 'demo-thread');
-          assert.equal(alerts.length, 2);
-          assert.match(String(alerts[0][3]), /移动保护/);
-          assert.match(String(alerts[1][3]), /PAPER_QUOTE_UNAVAILABLE/);
+          assert.equal(alerts.length, 4);
+          assert.match(String(alerts[0][3]), /入场已成交/);
+          assert.match(String(alerts[1][3]), /移动保护/);
+          assert.match(String(alerts[2][3]), /PAPER_QUOTE_UNAVAILABLE/);
+          assert.match(String(alerts[3][3]), /离场已成交[\s\S]*成交价 109/);
+        },
+      );
+      await t.test(
+        'manual partial and final exits notify the owning chat in fill order across expiry, rollback and retries',
+        async () => {
+          const script = await paper.create('alice', 'manual-exit-thread', {
+            ...input,
+            name: '分笔平仓',
+          });
+          market.store.quotes = async (_engine, symbols) =>
+            symbols.map((s) => quote(s, 100));
+          const opening = {
+            id: randomUUID(),
+            engine: 'tqsdk',
+            symbol: call,
+            side: 'long',
+            quantity: 3,
+          } as const;
+          const strategy = {
+            id: script.id,
+            name: '分笔平仓',
+            direction: 'long',
+          } as const;
+          await assert.rejects(
+            db.transaction(async (tx) => {
+              await recordPaperOrder(
+                tx,
+                market,
+                'alice',
+                group,
+                opening,
+                strategy,
+              );
+              throw new Error('rollback');
+            }),
+            /rollback/,
+          );
+          assert.deepEqual(
+            await db.query(`SELECT id FROM ${messages} WHERE strategy_id=$1`, [
+              script.id,
+            ]),
+            [],
+          );
+          await db.transaction((tx) =>
+            recordPaperOrder(tx, market, 'alice', group, opening, strategy),
+          );
+          await db.query(
+            `UPDATE ${registrations} SET ends_at=now() WHERE id=$1`,
+            [script.id],
+          );
+          await worker.cycle();
+          const close = {
+            ...opening,
+            id: randomUUID(),
+            entryId: opening.id,
+            quantity: 1,
+          };
+          const replay = () =>
+            db.transaction((tx) =>
+              recordPaperOrder(tx, market, 'alice', group, close),
+            );
+          const [first, second] = await Promise.all([replay(), replay()]);
+          assert.deepEqual(first, second);
+          const final = { ...close, id: randomUUID(), quantity: 2 };
+          await db.transaction((tx) =>
+            recordPaperOrder(tx, market, 'alice', group, final),
+          );
+          await db.transaction((tx) =>
+            recordPaperOrder(tx, market, 'alice', group, {
+              ...opening,
+              id: randomUUID(),
+            }),
+          );
+          const attempts: string[] = [];
+          const accepted = new Map<string, string>();
+          const retry = new PaperStrategyWorker(
+            db,
+            market,
+            async (owner, thread, id, prompt) => {
+              assert.deepEqual(
+                [owner, thread],
+                ['alice', 'manual-exit-thread'],
+              );
+              attempts.push(id);
+              accepted.set(id, prompt);
+              if (attempts.length === 1)
+                throw new Error('acceptance acknowledgment lost');
+            },
+          );
+          await retry.deliver();
+          await retry.deliver();
+          assert.equal(
+            attempts.length,
+            1,
+            'later fills wait for the earlier delivery retry',
+          );
+          await db.query(`UPDATE ${messages} SET due=now() WHERE id=$1`, [
+            attempts[0],
+          ]);
+          for (let i = 0; i < 4; i++) await retry.deliver();
+          assert.equal(attempts.length, 4);
+          assert.equal(attempts[0], attempts[1]);
+          const prompts = [...accepted.values()];
+          assert.equal(prompts.length, 3);
+          assert.ok(prompts[0].includes(opening.id));
+          assert.ok(prompts[1].includes(close.id));
+          assert.ok(prompts[2].includes(final.id));
+          assert.match(prompts[1], /离场已成交（手动委托）[\s\S]*1 手/);
+          assert.match(prompts[2], /离场已成交（手动委托）[\s\S]*2 手/);
+          assert.deepEqual(await db.query(`SELECT id FROM ${messages}`), []);
+          await retry.shutdown();
         },
       );
       await worker.shutdown();

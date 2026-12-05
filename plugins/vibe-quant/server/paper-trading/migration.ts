@@ -23,3 +23,15 @@ export class PaperTrading1796256000000 implements MigrationInterface {
     );
   }
 }
+
+export class PaperAccounts1796428800000 implements MigrationInterface {
+  async up(runner: QueryRunner) {
+    await runner.query(`ALTER TABLE plugin_vibe_quant_paper_groups ADD COLUMN settings jsonb NOT NULL
+      DEFAULT '{"initialCapital":1000000,"entryFee":{"mode":"fixed","value":0},"exitFee":{"mode":"fixed","value":0},"slippageTicks":0}'::jsonb`);
+  }
+  async down(runner: QueryRunner) {
+    await runner.query(
+      'ALTER TABLE plugin_vibe_quant_paper_groups DROP COLUMN settings',
+    );
+  }
+}

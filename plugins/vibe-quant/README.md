@@ -378,7 +378,7 @@ K 线工具 `market_bars` 复用当前引擎行情存储及主连修复、派生
 
 ### 工具输入参数完整说明
 
-临时模拟策略通过 `paper_strategy_guide` 读取脚本接口，`paper_strategy_list` 查询分组与当前注册，`paper_strategy_create` 绑定指定分组和创建线程，`paper_strategy_stop` 立即停止。脚本监听缓存行情、提交方向信号，实际入场合约由 SDK 智能选约，成交与持仓计入分组。完整示例见 [临时模拟交易脚本](sdk/PAPER-SCRIPTS.md)。
+临时模拟策略通过 `paper_strategy_guide` 读取脚本接口，`paper_strategy_list` 查询账户与当前注册，`paper_strategy_create` 绑定指定账户和创建线程，`paper_strategy_stop` 立即停止。脚本监听缓存行情、提交方向信号，实际入场合约由 SDK 智能选约，成交与持仓计入账户。完整示例见 [临时模拟交易脚本](sdk/PAPER-SCRIPTS.md)。
 
 以下工具由 `mastra/index.ts` 注册，省略公共 ID 前缀 `plugin_vibe_quant_`。`?` 表示可省略，`=值` 表示省略时的默认值；`object` 表示 JSON 对象。标记必填以工具输入为准，额外业务校验见下文。所有工具都要求登录、账号可用且插件启用；`sql_query`、`backtest_start`、`backtest_optimize`、`factor_save`、`factor_publish`、`factor_analyze` 另要求管理员。
 

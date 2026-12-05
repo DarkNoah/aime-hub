@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { pluginRequest } from '@app/plugin-sdk/web';
 import { Button } from '@app/plugin-ui';
 import type { Engine } from '../../shared';
-import { paperLedger, type PaperFill } from '../../paper-trading';
+import {
+  availablePaperCash,
+  paperLedger,
+  type PaperAccount,
+  type PaperFill,
+} from '../../paper-trading';
 import { PositionSubscription, usePaperMarks } from './quotes';
 import { OrderTicket, type PaperOrderTarget } from './order-ticket';
 import { RegisteredStrategies } from './registered-strategies';
@@ -11,7 +16,7 @@ const emptyFills: PaperFill[] = [];
 
 export function TradingPanel({
   pluginId,
-  groupId,
+  account,
   engine,
   target,
   busy,
@@ -22,7 +27,7 @@ export function TradingPanel({
   onChartFillsChange,
 }: {
   pluginId: string;
-  groupId: string;
+  account: PaperAccount;
   engine?: Engine;
   target: PaperOrderTarget | null;
   busy: boolean;
@@ -40,7 +45,7 @@ export function TradingPanel({
     onChartFillsChange(fills);
     return () => onChartFillsChange(undefined);
   }, [showMarkers, readFailed, fills, onChartFillsChange]);
-  const path = '/paper-trading/groups/' + groupId;
+  const path = '/paper-trading/groups/' + account.id;
   useEffect(() => {
     const abort = new AbortController();
     setReadFailed(false);
@@ -59,6 +64,10 @@ export function TradingPanel({
     return () => window.removeEventListener('focus', refresh);
   }, []);
   const ledger = useMemo(() => paperLedger(fills ?? emptyFills), [fills]);
+  const availableCash = availablePaperCash(
+    account.settings.initialCapital,
+    ledger,
+  );
   const activeSymbol = target?.symbol ?? '';
   const held = [
     ...new Set(
@@ -109,7 +118,8 @@ export function TradingPanel({
             target={target}
             marketSymbol={marketSymbol}
             pluginId={pluginId}
-            groupId={groupId}
+            account={account}
+            availableCash={availableCash}
             engine={engine}
             closing={ledger.positions.find(
               (p) => p.entry.id === target.entryId,
@@ -128,7 +138,7 @@ export function TradingPanel({
       <div className="min-w-0 @2xl/paper:flex-[3]">
         {readFailed ? (
           <div role="alert" className="flex items-center gap-2 text-sm">
-            读取分组记录失败
+            读取账户记录失败
             <Button
               size="sm"
               variant="outline"
@@ -141,6 +151,8 @@ export function TradingPanel({
           <PaperRecords
             fills={fills}
             ledger={ledger}
+            availableCash={availableCash}
+            settings={account.settings}
             engine={engine}
             marks={snapshot?.marks}
             busy={busy}

@@ -27,7 +27,18 @@ const [
 const start = Date.parse('2026-10-29T09:30:00+08:00') / 1000;
 const paperGroups = {
   owner: 'market-reader',
-  groups: [{ id: 'paper-group', name: '模拟分组' }],
+  groups: [
+    {
+      id: 'paper-group',
+      name: '模拟账户',
+      settings: {
+        initialCapital: 1000000,
+        entryFee: { mode: 'fixed', value: 0 },
+        exitFee: { mode: 'fixed', value: 0 },
+        slippageTicks: 0,
+      },
+    },
+  ],
 };
 const watchlist = ['CFFEX.IM2611', 'SSE.000852'].map((symbol, index) => ({
   symbol,
@@ -752,7 +763,7 @@ test(
     await sidebar.getByRole('region', { name: '买卖盘口' }).waitFor();
     await sidebar.getByRole('tab', { name: '持仓记录', exact: true }).click();
     const records = page.getByRole('region', { name: '模拟交易记录' });
-    const paperStrategies = records.getByRole('heading', { name: '分组策略' });
+    const paperStrategies = records.getByRole('heading', { name: '账户策略' });
     const paperHistory = records.getByRole('tab', { name: '成交记录 · 1' });
     const paperPositions = records.getByRole('tab', { name: '当前持仓 · 1' });
     await records
@@ -802,7 +813,7 @@ test(
       else
         assert(
           historyBox.x >= strategyBox.x + strategyBox.width,
-          `交易记录在分组策略右侧 · ${width}px`,
+          `交易记录在账户策略右侧 · ${width}px`,
         );
       assert(
         await page.evaluate(
@@ -828,6 +839,56 @@ test(
       });
       await sidebar.getByRole('tab', { name: '持仓记录', exact: true }).click();
     }
+    await t.test(
+      'create a funded paper account with independent fees and adverse slippage',
+      async () => {
+        let input;
+        await page.route('**/paper-trading/groups', (route) => {
+          if (route.request().method() !== 'POST') return route.fallback();
+          input = route.request().postDataJSON();
+          return route.fulfill({
+            status: 201,
+            json: { id: 'new-account', ...input },
+          });
+        });
+        await page.route('**/groups/new-account', (route) =>
+          route.fulfill({ json: [] }),
+        );
+        await page.route('**/groups/new-account/activity', (route) =>
+          route.fulfill({ json: { latest: null, strategies: [] } }),
+        );
+        await records.getByRole('button', { name: '创建账户' }).click();
+        const dialog = page.getByRole('dialog', { name: '创建模拟交易账户' });
+        const capital = dialog.getByLabel('初始资金（元）');
+        assert.equal(await capital.inputValue(), '1000000');
+        await dialog.getByLabel('账户名称').fill('短线测试');
+        await capital.fill('50000');
+        await dialog.getByLabel('入场手续费计费方式').click();
+        await page.getByRole('option', { name: '成交额比例（%）' }).click();
+        await dialog.getByLabel('入场手续费', { exact: true }).fill('0.03');
+        await dialog.getByLabel('离场手续费', { exact: true }).fill('5');
+        await dialog.getByLabel('滑点（最小跳动数）').fill('2');
+        await dialog.getByRole('button', { name: '创建账户' }).click();
+        await dialog.waitFor({ state: 'hidden' });
+        assert.deepEqual(input, {
+          name: '短线测试',
+          settings: {
+            initialCapital: 50000,
+            entryFee: { mode: 'percent', value: 0.03 },
+            exitFee: { mode: 'fixed', value: 5 },
+            slippageTicks: 2,
+          },
+        });
+        await records.getByText('此账户暂无成交').waitFor();
+        assert.match(
+          await records.innerText(),
+          /入场手续费 0\.03% · 离场手续费 5 元\/笔/,
+        );
+        await records.getByRole('combobox', { name: '交易账户' }).click();
+        await page.getByRole('option', { name: '模拟账户' }).click();
+        await records.getByRole('tab', { name: '成交记录 · 1' }).waitFor();
+      },
+    );
     failed = true;
     await filter.click();
     await Promise.all([
@@ -1577,13 +1638,26 @@ test(
   async (t) => {
     const { page, marketUrl, errors, artifacts } = await marketBrowser(t);
     const symbol = watchlist[0].symbol;
+    const second = {
+      ...watchlist[0],
+      symbol: 'CFFEX.IM2612',
+      name: '次月合约',
+    };
     const seen = [];
+    await page.addInitScript(() => {
+      const key = 'vibe-quant:indicators:v1';
+      if (!localStorage.getItem(key))
+        localStorage.setItem(
+          key,
+          JSON.stringify({ ma: { parameters: { period1: 8 } } }),
+        );
+    });
     await page.route('**/api/plugins/vibe-quant/**', async (route) => {
       const url = new URL(route.request().url());
       let json = [];
       if (url.pathname.endsWith('/activity'))
         json = { latest: null, strategies: [] };
-      if (url.pathname.endsWith('/watchlist')) json = watchlist;
+      if (url.pathname.endsWith('/watchlist')) json = [watchlist[0], second];
       if (url.pathname.endsWith('/paper-trading/groups')) json = paperGroups;
       if (url.pathname.endsWith('/snapshot'))
         json = {
@@ -1606,7 +1680,7 @@ test(
         json = { instrument: watchlist[1], mode: 'history' };
       if (url.pathname.endsWith('/bars'))
         json = Array.from({ length: 60 }, (_, i) => ({
-          symbol,
+          symbol: url.searchParams.get('symbol'),
           time: start + i * 60,
           duration: 60,
           open: 6380,
@@ -1709,6 +1783,74 @@ test(
     await page.keyboard.press('ArrowLeft');
     const sized = await panel.boundingBox();
     assert.ok(sized.width < enlarged.width - 5);
+
+    await t.test(
+      'each symbol restores its own main and sub indicators, parameters and dashboard layout',
+      async () => {
+        async function maPeriod(expected, next) {
+          await menu.click();
+          await page.getByRole('menuitem', { name: '设置 MA 均线' }).click();
+          const dialog = page.getByRole('dialog', { name: /MA 均线 设置/ });
+          const period = dialog.getByLabel('周期 1', { exact: true });
+          assert.equal(await period.inputValue(), String(expected));
+          if (next !== undefined) await period.fill(String(next));
+          await dialog
+            .getByRole('button', {
+              name: next === undefined ? '取消' : '应用参数',
+            })
+            .click();
+        }
+        async function rsi(expected, toggle = false) {
+          await page.getByRole('button', { name: '副图指标' }).click();
+          const checkbox = page.getByRole('menuitemcheckbox', {
+            name: 'RSI',
+            exact: true,
+          });
+          assert.equal(
+            await checkbox.getAttribute('aria-checked'),
+            String(expected),
+          );
+          if (toggle) await checkbox.click();
+          await page.keyboard.press('Escape');
+        }
+        await maPeriod(8, 13);
+        await rsi(false, true);
+        await page
+          .getByRole('button', { name: /次月合约 CFFEX.IM2612/ })
+          .click();
+        await panel.waitFor({ state: 'hidden' });
+        await maPeriod(8, 21);
+        await rsi(false);
+        await menu.click();
+        const gex = page.getByRole('menuitemcheckbox', {
+          name: 'GEX · MO 期权',
+        });
+        assert.equal(await gex.getAttribute('aria-checked'), 'false');
+        await gex.click();
+        await page.keyboard.press('Escape');
+        await panel.getByText('负 Gamma', { exact: true }).waitFor();
+        const other = await panel.boundingBox();
+        assert.ok(
+          Math.abs(other.width - initial.width) < 2 &&
+            Math.abs(other.x - initial.x) < 5,
+        );
+        await menu.click();
+        await gex.click();
+        await page.keyboard.press('Escape');
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await maPeriod(21);
+        await rsi(false);
+        await page
+          .getByRole('button', { name: /中证1000期货 CFFEX.IM2611/ })
+          .click();
+        await maPeriod(13);
+        await rsi(true);
+        await page.getByRole('combobox', { name: '视图周期' }).click();
+        await page.getByRole('option', { name: '5 分钟', exact: true }).click();
+        await maPeriod(13);
+        await rsi(true);
+      },
+    );
     await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 });
     await panel
       .getByText('负 Gamma', { exact: true })

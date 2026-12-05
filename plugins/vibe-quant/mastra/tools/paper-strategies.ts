@@ -40,9 +40,9 @@ export function createPaperStrategyTools(
     new PaperTool(
       createTool({
         id: 'plugin_vibe_quant_paper_strategy_list',
-        title: '查询模拟交易分组与临时策略',
+        title: '查询模拟交易账户与临时策略',
         description:
-          '列出当前用户的模拟交易分组和已注册策略。group_id 筛选分组，include_stopped 包含历史。传 strategy_id 读取单个策略的完整源码、状态、持仓与最新缓存报价。',
+          '列出当前用户的模拟交易账户和已注册策略。group_id 筛选账户，include_stopped 包含历史。传 strategy_id 读取单个策略的完整源码、状态、持仓与最新缓存报价。',
         inputSchema: z.object({
           group_id: z.string().optional(),
           strategy_id: z.string().optional(),
@@ -68,7 +68,7 @@ export function createPaperStrategyTools(
         id: 'plugin_vibe_quant_paper_strategy_create',
         title: '注册临时模拟策略',
         description:
-          '在指定的个人模拟交易分组注册不可变的实时 JavaScript 脚本，自动绑定创建线程。先读 paper_strategy_guide。指定带时区的开始时间可提前部署，结束时间可跨日。修改须先停止原 ID，再以相同分组与名称注册。',
+          '在指定的个人模拟交易账户注册实时 JavaScript 脚本，自动绑定创建线程。每笔入场或离场成交都会在该线程触发 Agent。先读 paper_strategy_guide。指定带时区的开始时间可提前部署，结束时间可跨日。修改须先停止原 ID，再以相同账户与名称注册。',
         inputSchema: z.object({
           group_id: z.string(),
           name: z.string(),
@@ -95,7 +95,7 @@ export function createPaperStrategyTools(
         id: 'plugin_vibe_quant_paper_strategy_stop',
         title: '立即停止临时模拟策略',
         description:
-          '立即停止该注册 ID 接收行情、下新委托及投递待发消息。已成交持仓保留，可手动离场，或由同分组同名的新脚本接管。',
+          '立即停止该注册 ID 接收行情和下新委托，取消待发的自定义提醒。已成交的回报继续投递。已有持仓可手动离场，或由同账户同名的新脚本接管。',
         inputSchema: z.object({ strategy_id: z.string() }),
         execute: (input, execution) =>
           run(execution, async (deps, { userId }, signal) =>

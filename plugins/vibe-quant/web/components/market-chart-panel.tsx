@@ -53,7 +53,7 @@ export type ChartBarsView = ReturnType<typeof useMarketBars>;
 export function MarketChartPanel(props: MarketChartPanelProps) {
   return (
     <ChartWorkspace
-      key={`${props.view.identity}:${props.view.windowRevision}`}
+      key={`${props.view.replaySource.symbol}:${props.view.identity}:${props.view.windowRevision}`}
       {...props}
     />
   );
@@ -106,7 +106,8 @@ function ChartWorkspace({
   emptyHint = '首次订阅需要加载历史数据。请确认当前引擎具备此标的行情权限。',
   chartClassName,
 }: MarketChartPanelProps) {
-  const indicators = useIndicators();
+  const symbol = view.replaySource.symbol;
+  const indicators = useIndicators(symbol);
   const scope = useRef<HTMLDivElement>(null);
   const [picking, setPicking] = useState(false);
   const [replayNotifications, setReplayNotifications] = useState(true);
@@ -218,6 +219,7 @@ function ChartWorkspace({
       )}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <MarketChart
+          symbol={symbol}
           className={chartClassName}
           bars={bars}
           identity={`${identity}:${view.windowRevision}:${replay.session?.id ?? 'market'}`}

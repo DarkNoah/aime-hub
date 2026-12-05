@@ -104,11 +104,3 @@ export function parsePreferences(raw: string | null): IndicatorPreferences {
     }),
   );
 }
-
-export function readPreferences(): IndicatorPreferences {
-  try {
-    return parsePreferences(window.localStorage.getItem(INDICATOR_STORAGE_KEY));
-  } catch {
-    return parsePreferences(null);
-  }
-}

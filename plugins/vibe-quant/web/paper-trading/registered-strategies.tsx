@@ -62,7 +62,7 @@ export function RegisteredStrategies({
   if (!items.length && !failed) return null;
   return (
     <section className="min-w-0 space-y-1 rounded-lg border p-3">
-      <h3 className="text-sm font-medium">分组策略</h3>
+      <h3 className="text-sm font-medium">账户策略</h3>
       {failed && (
         <p role="status" className="text-xs text-muted-foreground">
           策略状态读取失败，正在重试

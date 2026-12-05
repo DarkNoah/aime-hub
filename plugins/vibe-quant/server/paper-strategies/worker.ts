@@ -114,7 +114,7 @@ export class PaperStrategyWorker {
     const status = this.market.status().state;
     if (status === 'error' || status === 'starting') return;
     await this.db.query(
-      `WITH expired AS (UPDATE ${registrations} SET stopped_at=ends_at WHERE stopped_at IS NULL AND ends_at<=now() RETURNING id) DELETE FROM ${messages} WHERE strategy_id IN (SELECT id FROM expired)`,
+      `WITH expired AS (UPDATE ${registrations} SET stopped_at=ends_at WHERE stopped_at IS NULL AND ends_at<=now() RETURNING id) DELETE FROM ${messages} WHERE fill_sequence IS NULL AND strategy_id IN (SELECT id FROM expired)`,
     );
     // The collector can be replicated. A short renewable lease selects one feed, and
     // the owner/cursor check in the commit transaction fences late decisions.
@@ -334,7 +334,7 @@ export class PaperStrategyWorker {
       const [current] = await tx.query(
         `SELECT id FROM ${registrations}
         WHERE id=$1 AND worker=$2 AND cursor IS NOT DISTINCT FROM $3 AND stopped_at IS NULL AND fault IS NULL
-        AND (ends_at IS NULL OR ends_at>clock_timestamp()) FOR UPDATE`,
+        AND (ends_at IS NULL OR ends_at>clock_timestamp()) FOR NO KEY UPDATE`,
         [row.id, this.id, row.cursor],
       );
       if (!current || this.abort.signal.aborted) return;
@@ -409,8 +409,9 @@ export class PaperStrategyWorker {
       const [item] =
         await tx.query(`SELECT m.id,m.prompt,s.id AS strategy,s.name,s.thread_id,g.user_id
         FROM ${messages} m JOIN ${registrations} s ON s.id=m.strategy_id JOIN ${groups} g ON g.id=s.group_id
-        WHERE m.due<=now() AND s.stopped_at IS NULL AND (s.ends_at IS NULL OR s.ends_at>now())
-        ORDER BY m.created_at,m.id LIMIT 1 FOR UPDATE OF s,m SKIP LOCKED`);
+        WHERE m.due<=now() AND (m.fill_sequence IS NOT NULL OR (s.stopped_at IS NULL AND (s.ends_at IS NULL OR s.ends_at>now())))
+        AND NOT EXISTS (SELECT 1 FROM ${messages} earlier WHERE earlier.strategy_id=m.strategy_id AND earlier.fill_sequence<m.fill_sequence)
+        ORDER BY m.created_at,m.id LIMIT 1 FOR NO KEY UPDATE OF s,m SKIP LOCKED`);
       if (!item || this.abort.signal.aborted) return;
       try {
         await this.trigger(

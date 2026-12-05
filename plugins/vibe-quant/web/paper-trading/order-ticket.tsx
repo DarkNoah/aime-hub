@@ -5,14 +5,18 @@ import { Badge, Button, Input, Label } from '@app/plugin-ui';
 import { toast } from 'sonner';
 import type { Engine } from '../../shared';
 import {
+  entryFeeShare,
   executionPrice,
+  paperCapitalRequired,
   paperCloseLots,
+  paperFee,
   paperFutureProduct,
   paperPnl,
   type PaperMark,
   paperTradable,
   shanghaiDay,
   type PaperFill,
+  type PaperAccount,
   type PaperPosition,
   type PaperSide,
 } from '../../paper-trading';
@@ -27,7 +31,8 @@ const messages: Record<string, string> = {
   PAPER_MULTIPLIER_MISSING: '合约乘数尚未同步',
   PAPER_STOCK_T1: '当日买入的股票须在后续交易日卖出',
   PAPER_ENGINE_CHANGED: '行情源已切换，请重新打开交易单',
-  PAPER_GROUP_MISSING: '交易分组不存在或无权访问',
+  PAPER_GROUP_MISSING: '交易账户不存在或无权访问',
+  PAPER_INSUFFICIENT_FUNDS: '账户可用资金不足',
   PAPER_UNTRADEABLE: '请选择可交易的股票、期货或期权合约',
   PAPER_INVALID_ORDER: '请核对交易方向和数量',
 };
@@ -39,7 +44,8 @@ export interface PaperOrderTarget {
 
 export function OrderTicket({
   pluginId,
-  groupId,
+  account,
+  availableCash,
   engine,
   target,
   marketSymbol,
@@ -54,7 +60,8 @@ export function OrderTicket({
   onReload,
 }: {
   pluginId: string;
-  groupId: string;
+  account: PaperAccount;
+  availableCash: number;
   engine?: Engine;
   target: PaperOrderTarget;
   marketSymbol: string;
@@ -88,13 +95,30 @@ export function OrderTicket({
   const size =
     quantity === undefined ? (closing?.remaining ?? step) : Number(quantity);
   const now = Date.now() / 1000;
-  const price = executionPrice(mark, side, !!closing, now);
+  const { settings } = account;
+  const price = executionPrice(
+    mark,
+    side,
+    !!closeId,
+    now,
+    settings.slippageTicks,
+    item?.priceTick,
+  );
+  const sale = closing && paperCloseLots(closing, size);
   const multiplier =
-    closing?.cost.multiplier ?? (stock ? 1 : item?.volumeMultiple);
-  const optionSale =
-    closing?.entry.kind === 'option'
-      ? paperCloseLots(closing, size)
-      : undefined;
+    sale?.cost.multiplier ??
+    closing?.cost.multiplier ??
+    (stock ? 1 : item?.volumeMultiple);
+  const notional =
+    price !== null && multiplier && size > 0 ? price * size * multiplier : null;
+  const fee =
+    notional === null
+      ? null
+      : paperFee(closeId ? settings.exitFee : settings.entryFee, notional);
+  const required =
+    item && paperTradable(item) && !closeId && notional !== null && fee !== null
+      ? paperCapitalRequired(item.kind, notional, fee)
+      : null;
   function orderIssue() {
     if (!engine) return '等待行情引擎连接';
     if (!activeSymbol) return '请选择交易标的';
@@ -108,7 +132,10 @@ export function OrderTicket({
     if (closing && stock && shanghaiDay(now) <= shanghaiDay(closing.entry.time))
       return '股票当日买入，下一交易日起可卖出';
     if (quoteFailed) return '读取行情失败，正在重试';
-    if (price === null) return '等待可成交的实时报价';
+    if (price === null)
+      return settings.slippageTicks
+        ? '等待可按账户滑点成交的实时报价'
+        : '等待可成交的实时报价';
     if (
       !Number.isSafeInteger(size) ||
       size <= 0 ||
@@ -117,6 +144,8 @@ export function OrderTicket({
       (closing && size > closing.remaining)
     )
       return '请核对交易数量';
+    if (required !== null && required > availableCash)
+      return messages.PAPER_INSUFFICIENT_FUNDS;
     return '';
   }
   const blocked = orderIssue();
@@ -137,7 +166,7 @@ export function OrderTicket({
     try {
       const fill = await pluginRequest<PaperFill>(
         pluginId,
-        '/paper-trading/groups/' + groupId + '/orders',
+        '/paper-trading/groups/' + account.id + '/orders',
         {
           method: 'POST',
           body: JSON.stringify({
@@ -297,14 +326,24 @@ export function OrderTicket({
                       : '卖出开空'}
             </Button>
           </div>
-          {optionSale && (
+          {sale && (
             <p className="text-xs text-muted-foreground">
-              先进先出 · 本次平仓成本均价{' '}
-              {priceText(optionSale.cost.entryPrice)}
-              {price !== null && (
+              {closing?.entry.kind === 'option' && '先进先出 · '}
+              本次平仓成本均价 {priceText(sale.cost.entryPrice)}
+              {price !== null && fee !== null && (
                 <>
                   {' '}
-                  · 预计盈亏 {number(paperPnl(optionSale.cost, size, price))} 元
+                  · 预计净盈亏{' '}
+                  {number(
+                    paperPnl(sale.cost, size, price) -
+                      fee -
+                      sale.lots.reduce(
+                        (sum, lot) =>
+                          sum + entryFeeShare(lot.entry, lot.remaining),
+                        0,
+                      ),
+                  )}{' '}
+                  元
                 </>
               )}
             </p>
@@ -315,6 +354,8 @@ export function OrderTicket({
                 ? '按实时对手价模拟成交'
                 : '按提交时的最新价模拟成交')}
             {!blocked && ' · 参考成交价 ' + priceText(price)}
+            {fee !== null && ' · 预计手续费 ' + number(fee) + ' 元'}
+            {required !== null && ' · 所需资金 ' + number(required) + ' 元'}
           </p>
         </>
       )}

@@ -4,12 +4,13 @@ import { GripVertical, MoveDiagonal2, RotateCcw } from 'lucide-react';
 import type { IndicatorDashboard } from './types';
 import { GexProfile } from './main/gex/profile';
 import {
-  loadPanelPositions,
+  parsePanelPositions,
   panelPosition,
   panelPositionKey,
   resizedPanel,
   type PanelPosition,
 } from './dashboard-position';
+import { useSymbolSetting } from './use-symbol-setting';
 
 const positions = ['top-center', 'top-right', 'right-center'] as const;
 const placement = {
@@ -23,12 +24,18 @@ const profileWidth = 'w-[21rem] max-w-[calc(100%-4.5rem)]';
 const keyOf = (p: IndicatorDashboard) => p.id + ':' + p.position;
 
 export function IndicatorDashboards({
+  symbol,
   dashboards,
 }: {
+  symbol: string;
   dashboards: IndicatorDashboard[];
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const [saved, setSaved] = useState(loadPanelPositions);
+  const [saved, setSaved] = useSymbolSetting(
+    symbol,
+    panelPositionKey,
+    parsePanelPositions,
+  );
   const [gexTab, setGexTab] = useState('profile');
   const [moving, setMoving] = useState<{
     key: string;
@@ -47,16 +54,12 @@ export function IndicatorDashboards({
     position?: PanelPosition;
   } | null>(null);
   function remember(key: string, position?: PanelPosition) {
-    // Merge with other chart instances each time; storage is optional.
-    const updated = { ...saved, ...loadPanelPositions() };
-    if (position) updated[key] = position;
-    else delete updated[key];
-    setSaved(updated);
-    try {
-      localStorage.setItem(panelPositionKey, JSON.stringify(updated));
-    } catch {
-      /* Retain in this chart. */
-    }
+    setSaved((current) => {
+      const updated = { ...current };
+      if (position) updated[key] = position;
+      else delete updated[key];
+      return updated;
+    });
   }
   function start(
     e: PointerEvent<HTMLButtonElement>,

@@ -31,9 +31,9 @@ export function panelPosition(
     y: freeHeight > 0 ? clamp(y / freeHeight) : 0,
   };
 }
-export function loadPanelPositions(): PanelPositions {
+export function parsePanelPositions(raw: string | null): PanelPositions {
   try {
-    const saved = JSON.parse(localStorage.getItem(panelPositionKey) ?? '{}');
+    const saved = JSON.parse(raw ?? '{}');
     return Object.fromEntries(
       Object.entries(saved).filter(
         (entry): entry is [string, PanelPosition] => {

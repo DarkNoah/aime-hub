@@ -1,7 +1,13 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 import type { PluginDatabase } from '@app/plugin-sdk/server';
-import { PaperStrategies1796342400000 } from './paper-strategies/migration.js';
-import { PaperTrading1796256000000 } from './paper-trading/migration.js';
+import {
+  PaperFillEvents1796428801000,
+  PaperStrategies1796342400000,
+} from './paper-strategies/migration.js';
+import {
+  PaperAccounts1796428800000,
+  PaperTrading1796256000000,
+} from './paper-trading/migration.js';
 import { StrategyManagement1792600000000 } from './strategies/migration.js';
 import { SignalServiceScope1793318400000 } from './signals/service-scope.js';
 
@@ -79,5 +85,7 @@ export default {
     StrategyFavorites1795132800000,
     PaperTrading1796256000000,
     PaperStrategies1796342400000,
+    PaperAccounts1796428800000,
+    PaperFillEvents1796428801000,
   ],
 } satisfies PluginDatabase;

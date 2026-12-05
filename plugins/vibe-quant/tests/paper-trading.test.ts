@@ -5,8 +5,11 @@ import { Hono } from 'hono';
 import { DataSource } from 'typeorm';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
 import {
+  availablePaperCash,
+  defaultPaperSettings,
   executionPrice,
   paperCloseLots,
+  paperFee,
   paperFutureProduct,
   paperLedger,
   paperPnl,
@@ -15,13 +18,19 @@ import {
 import type { Bar, Quote, OrderBook, Instrument } from '../shared.js';
 import { paperTradeMarkers } from '../web/trade-markers.js';
 import { paperMark } from '../server/paper-trading/marks.js';
-import { PaperTrading1796256000000 } from '../server/paper-trading/migration.js';
+import {
+  PaperAccounts1796428800000,
+  PaperTrading1796256000000,
+} from '../server/paper-trading/migration.js';
 import { paperTradingRoutes } from '../server/paper-trading/routes.js';
 
 const future = 'CFFEX.IM2612',
   option = 'CFFEX.MO2612-P-7000',
   stock = 'SSE.600000';
 const now = Date.parse('2026-12-03T10:00:00+08:00') / 1000;
+test('percentage fees round half a cent up on each fill', () => {
+  assert.equal(paperFee({ mode: 'percent', value: 50 }, 2.01), 1.01);
+});
 test('paper picker resolves the same exchange product from continuous and dated futures', () => {
   assert.equal(paperFutureProduct('KQ.m@CFFEX.IM'), 'CFFEX.IM');
   assert.equal(paperFutureProduct(future), 'CFFEX.IM');
@@ -71,6 +80,12 @@ test('quote freshness and TDX depth use exchange-local trading dates', () => {
   const tdx = paperMark('tdx', daily, book, now);
   assert.equal(executionPrice(tdx, 'long', true, now), 11.9);
   assert.equal(executionPrice(tdx, 'long', false, now), 12.1);
+  assert.equal(executionPrice(tdx, 'long', false, now, 2, 0.01), 12.12);
+  assert.equal(executionPrice(tdx, 'long', true, now, 2, 0.01), 11.88);
+  assert.equal(executionPrice(tdx, 'short', false, now, 2, 0.01), 11.88);
+  assert.equal(executionPrice(tdx, 'short', true, now, 2, 0.01), 12.12);
+  assert.equal(executionPrice(tdx, 'short', false, now, 2), null);
+  assert.equal(executionPrice(tdx, 'long', true, now, 100, 1), null);
   for (const invalid of [
     paperMark('tdx', daily, undefined, now),
     paperMark('tdx', { ...daily, time: daily.time - 86400 }, book, now),
@@ -236,6 +251,24 @@ test('option positions average the remaining lots and match a sale in opening se
   assert.equal(partial.positions[0].remaining, 1);
   assert.equal(partial.positions[0].cost.entryPrice, 100);
   assert.equal(paperPnl(partial.positions[0].cost, 1, 300), 20_000);
+  const net = paperLedger([
+    { ...first, quantity: 2, fee: 8 },
+    { ...second, quantity: 2, fee: 6 },
+    {
+      ...sale,
+      quantity: 3,
+      fee: 9,
+      allocations: [
+        { entryId: first.id, quantity: 2 },
+        { entryId: second.id, quantity: 1 },
+      ],
+    },
+  ]);
+  assert.equal(net.realizedByEntry.get(first.id), 20_000 - 8 - 6);
+  assert.equal(net.realizedByEntry.get(second.id), 20_000 - 3 - 3);
+  assert.equal(net.realizedByClose.get(sale.id), 39_980);
+  assert.equal(net.fees, 23);
+  assert.equal(availablePaperCash(100_000, net), 100_000 + 39_980 - 10_000 - 3);
   // Historical single-lot sales can reference a newer opening fill.
   assert.equal(
     paperLedger([
@@ -277,8 +310,14 @@ test(
       await db.query('CREATE TABLE users(id text primary key)');
       await db.query("INSERT INTO users VALUES ('alice'),('bob')");
       const runner = db.createQueryRunner();
+      const legacyId = randomUUID();
       try {
         await new PaperTrading1796256000000().up(runner);
+        await runner.query(
+          "INSERT INTO plugin_vibe_quant_paper_groups(id,user_id,name) VALUES($1,'alice','legacy')",
+          [legacyId],
+        );
+        await new PaperAccounts1796428800000().up(runner);
       } finally {
         await runner.release();
       }
@@ -306,6 +345,7 @@ test(
                   name: symbol,
                   kind: spec[0],
                   volumeMultiple: spec[1],
+                  priceTick: 0.2,
                   expired: false,
                 } as Instrument)
               : undefined;
@@ -339,6 +379,70 @@ test(
           body: body ? JSON.stringify(body) : undefined,
         });
       }
+      const accounts = await (await req('/groups')).json();
+      assert.deepEqual(accounts.groups, [
+        { id: legacyId, name: 'legacy', settings: defaultPaperSettings },
+      ]);
+      const settings = {
+        initialCapital: 10_023,
+        entryFee: { mode: 'fixed', value: 3 },
+        exitFee: { mode: 'percent', value: 0.1 },
+        slippageTicks: 1,
+      };
+      for (const invalid of [
+        { initialCapital: 0 },
+        { slippageTicks: -1 },
+        { entryFee: { mode: 'percent', value: -1 } },
+      ]) {
+        assert.equal(
+          (
+            await req('/groups', {
+              name: 'invalid',
+              settings: { ...settings, ...invalid },
+            })
+          ).status,
+          400,
+        );
+      }
+      const funded = await (
+        await req('/groups', { name: 'funded', settings })
+      ).json();
+      assert.deepEqual(funded.settings, settings);
+      const orderPath = '/groups/' + funded.id + '/orders';
+      const buy = {
+        id: randomUUID(),
+        engine: 'tqsdk',
+        symbol: option,
+        side: 'long',
+        quantity: 1,
+      };
+      const competing = await Promise.all(
+        [buy, { ...buy, id: randomUUID() }].map((input) =>
+          req(orderPath, input),
+        ),
+      );
+      assert.deepEqual(competing.map((r) => r.status).sort(), [200, 409]);
+      assert.equal(
+        (await competing.find((r) => !r.ok)!.json()).code,
+        'PAPER_INSUFFICIENT_FUNDS',
+      );
+      const bought = await competing.find((r) => r.ok)!.json();
+      assert.deepEqual([bought.price, bought.fee], [100.2, 3]);
+      assert.deepEqual(
+        await (await req(orderPath, { ...buy, id: bought.id })).json(),
+        bought,
+      );
+      prices.set(option, 110);
+      const sold = await (
+        await req(orderPath, { ...buy, entryId: bought.id, id: randomUUID() })
+      ).json();
+      assert.deepEqual([sold.price, sold.fee], [109.8, 10.98]);
+      const trades = await (await req('/groups/' + funded.id)).json();
+      assert.equal(
+        availablePaperCash(settings.initialCapital, paperLedger(trades)),
+        10_969.02,
+      );
+      prices.set(option, 100);
       const group = (await (
         await req('/groups', { name: 'Stocks & futures' })
       ).json()) as { id: string };

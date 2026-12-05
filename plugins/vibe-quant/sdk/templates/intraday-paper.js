@@ -62,7 +62,7 @@ function protect(position, risk, market, minute) {
     ) {
       risk.trailing = true;
       triggerAgent(
-        `${position.symbol} 已启动移动保护。请复核实时行情和本分组持仓，脚本继续管理离场。`,
+        `${position.symbol} 已启动移动保护。请复核实时行情和本账户持仓，脚本继续管理离场。`,
       );
     }
     if (q.last * 100 <= position.entryPrice * (100 - hardStopPercent)) {
