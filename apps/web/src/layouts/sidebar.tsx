@@ -1,7 +1,11 @@
 import { PluginNavigation } from '@/features/plugins/navigation';
+import { navigationPlugins } from '@/features/plugins/navigation-plugins';
+import { usePlugins } from '@/features/plugins/context';
+import { SidebarSortList } from '@/components/sidebar-sort-list';
+import { useSidebarOrder } from '@/components/sidebar-order';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { nanoid } from 'nanoid';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
@@ -34,6 +38,7 @@ import {
 import { useAuthSession } from '@/features/auth/session-context';
 import { authClient, isAdmin } from '@/features/auth/client';
 import { authErrorKey } from '@/features/auth/errors';
+import { ThreadSearchDialog } from '@/components/chat/thread-search-dialog';
 import { ThreadSidebar } from '@/components/chat/thread-sidebar';
 import { ProjectSidebar } from '@/pages/projects/components/project-sidebar';
 import { RoomUnreadDot } from '@/pages/group-chats/components/room-unread-dot';
@@ -45,10 +50,47 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { appName } = useAppBranding();
   const { data, refetch } = useAuthSession();
   const navigate = useNavigate();
+  const { plugins } = usePlugins();
+  const sectionOrder = useSidebarOrder(data?.user.id ?? '', 'sections');
   const [pending, setPending] = useState(false);
   if (!data) return null;
   const admin = isAdmin(data.user.role);
   const displayName = data.user.name || data.user.username || data.user.email;
+  const sections = [
+    ...navigationPlugins(plugins).map((plugin) => ({
+      id: `plugin:${plugin.id}`,
+      name: plugin.name,
+      render: (handle: ReactNode) => (
+        <PluginNavigation
+          plugin={plugin}
+          handle={handle}
+          onNavigate={onNavigate}
+        />
+      ),
+    })),
+    {
+      id: 'projects',
+      name: t('nav.projects'),
+      render: (handle: ReactNode) => (
+        <ProjectSidebar
+          userId={data.user.id}
+          handle={handle}
+          onNavigate={onNavigate}
+        />
+      ),
+    },
+    {
+      id: 'personal',
+      name: t('chat.personal'),
+      render: (handle: ReactNode) => (
+        <ThreadSidebar
+          title={t('chat.personal')}
+          handle={handle}
+          onNavigate={onNavigate}
+        />
+      ),
+    },
+  ];
 
   async function signOut() {
     if (pending) return;
@@ -87,25 +129,31 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         viewportProps={{ className: '[&>div]:block!' }}
       >
         <nav aria-label={t('nav.main')} className="space-y-6 px-3 pb-3">
-          <Item
-            asChild
-            variant="ghost"
-            className="sidebar-new-chat h-10 w-full gap-3 border-primary/15 bg-card px-3 py-0 text-primary"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                void navigate({
-                  to: '/threads',
-                  search: { draft: nanoid() },
-                });
-                onNavigate?.();
-              }}
+          <div className="flex items-center gap-2">
+            <Item
+              asChild
+              variant="ghost"
+              className="sidebar-new-chat h-10 min-w-0 flex-1 gap-3 border-primary/15 bg-card px-3 py-0 text-primary"
             >
-              <SquarePen className="size-4" />
-              <span className="font-medium">{t('chat.new')}</span>
-            </button>
-          </Item>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigate({
+                    to: '/threads',
+                    search: { draft: nanoid() },
+                  });
+                  onNavigate?.();
+                }}
+              >
+                <SquarePen className="size-4" />
+                <span className="font-medium">{t('chat.new')}</span>
+              </button>
+            </Item>
+            <ThreadSearchDialog
+              className="size-10 shrink-0 text-primary"
+              onNavigate={onNavigate}
+            />
+          </div>
           <div className="space-y-1">
             <p className="px-3 pb-2 text-xs font-medium text-muted-foreground">
               {t('common.workspace')}
@@ -132,9 +180,12 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               {t('groupChat.heading')}
               <RoomUnreadDot className="ml-auto" />
             </Link>
-            <PluginNavigation onNavigate={onNavigate} />
-            <ProjectSidebar onNavigate={onNavigate} />
-            <ThreadSidebar onNavigate={onNavigate} />
+            <SidebarSortList
+              preference={sectionOrder}
+              items={sections}
+            >
+              {(section, handle) => section.render(handle)}
+            </SidebarSortList>
           </div>
           {admin && (
             <div className="space-y-1">
@@ -155,7 +206,14 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                   {t(label)}
                 </Link>
               ))}
-              <PluginNavigation admin onNavigate={onNavigate} />
+              {navigationPlugins(plugins, true).map((plugin) => (
+                <PluginNavigation
+                  key={plugin.id}
+                  plugin={plugin}
+                  admin
+                  onNavigate={onNavigate}
+                />
+              ))}
             </div>
           )}
         </nav>

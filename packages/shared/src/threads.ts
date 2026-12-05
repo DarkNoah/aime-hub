@@ -32,6 +32,12 @@ export type ChatSkill = {
 };
 export const createThreadSchema = chatSettingsSchema.extend({
   title: z.string().trim().min(1).max(120).optional(),
+  cleanupAfterResult: z
+    .boolean()
+    .optional()
+    .describe(
+      '由聊天创建一次性线程。创建方通过本机 API 脚本领取成功结果后，个人线程归档，项目线程删除。',
+    ),
   /** ID of the plugin that created this thread. */
   plugin: z.string().trim().min(1).optional(),
   /** Use the plugin's persistent workspace when the enabled plugin declares one. */
@@ -42,6 +48,11 @@ export const createThreadSchema = chatSettingsSchema.extend({
     .optional(),
 });
 export type CreateThreadInput = z.infer<typeof createThreadSchema>;
+export const threadResultReceiptSchema = z.object({
+  turnId: z.string(),
+  revision: z.string(),
+});
+export type ThreadResultReceipt = z.infer<typeof threadResultReceiptSchema>;
 export const updateThreadSchema = z
   .object({
     title: z.string().trim().min(1).max(120).optional(),
@@ -292,6 +303,16 @@ export type ChatUsage = {
   reasoningTokens?: number;
   cachedInputTokens?: number;
   cacheCreationInputTokens?: number;
+};
+export type ThreadSearchHit = {
+  id: string;
+  title: string;
+  projectId: string | null;
+  snippet: string | null;
+};
+export type ThreadSearchPage = {
+  threads: ThreadSearchHit[];
+  hasMore: boolean;
 };
 export type ThreadList = {
   threads: ThreadSummary[];

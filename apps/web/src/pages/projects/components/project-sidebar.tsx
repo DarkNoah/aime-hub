@@ -1,7 +1,12 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { Link, useParams, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight, Folder, MessagesSquare, Plus } from 'lucide-react';
+import { ChevronRight, Folder, MessagesSquare, Pin, Plus } from 'lucide-react';
 import type { ProjectSummary } from '@aime/shared/projects';
 import type { ThreadSummary } from '@aime/shared/threads';
 import { Button } from '@/components/ui/button';
@@ -16,6 +21,8 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import { SidebarPageList } from '@/components/sidebar-page-list';
+import { SidebarSortList } from '@/components/sidebar-sort-list';
+import { useSidebarOrder } from '@/components/sidebar-order';
 import { ThreadListItems } from '@/components/chat/thread-list-items';
 import { ThreadDialog } from '@/components/chat/thread-dialogs';
 import { useAuthSession } from '@/features/auth/session-context';
@@ -26,7 +33,15 @@ import { ProjectActions } from './project-actions';
 import { Badge } from '@/components/ui/badge';
 import { RoomUnreadDot } from '@/pages/group-chats/components/room-unread-dot';
 
-export function ProjectSidebar({ onNavigate }: { onNavigate?: () => void }) {
+export function ProjectSidebar({
+  userId,
+  handle,
+  onNavigate,
+}: {
+  userId: string;
+  handle: ReactNode;
+  onNavigate?: () => void;
+}) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const activeProjectId = useParams({ strict: false }).projectId;
@@ -34,9 +49,26 @@ export function ProjectSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { projects } = navigation;
   const list = useSyncExternalStore(
     projects.subscribe,
-    projects.getSnapshot,
-    projects.getSnapshot,
+    projects.getCatalogSnapshot,
+    projects.getCatalogSnapshot,
   );
+  const [limit, setLimit] = useState(5);
+  const preference = useSidebarOrder(userId, 'projects');
+  const { order } = preference;
+  useEffect(() => {
+    // When the live catalog is unavailable, restore previously loaded HTTP pages
+    // if one of the leading projects in the saved order is still missing.
+    if (list.loading || list.error || !list.hasMore || list.page < 0) return;
+    if (list.projects.length < limit) {
+      void projects.loadMore();
+      return;
+    }
+    if (list.projects.length < order.length) {
+      const loaded = new Set(list.projects.map((item) => item.id));
+      if (order.slice(0, limit).some((id) => !loaded.has(id)))
+        void projects.loadMore();
+    }
+  }, [limit, list, order, projects]);
   const [open, setOpen] = useState(true);
   const [creating, setCreating] = useState(false);
   // Remember expansion between route changes. The current project opens on entry.
@@ -45,7 +77,8 @@ export function ProjectSidebar({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <>
       <Collapsible open={open} onOpenChange={setOpen}>
-        <div className={cn('flex h-10 items-center rounded-lg')}>
+        <div className="flex h-10 items-center rounded-lg">
+          {handle}
           <CollapsibleTrigger className="flex h-full min-w-0 flex-1 items-center gap-3 rounded-lg px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <Folder className="size-4 shrink-0" />
             <span className="font-medium">{t('nav.projects')}</span>
@@ -71,29 +104,39 @@ export function ProjectSidebar({ onNavigate }: { onNavigate?: () => void }) {
           <div className="mt-1 mb-2">
             <SidebarPageList
               {...list}
+              hasMore={list.hasMore || list.projects.length > limit}
               label={t('projects.list')}
               moreLabel={t('projects.loadMore')}
-              loadMore={projects.loadMore}
+              loadMore={async () => {
+                if (list.error) await projects.loadMore();
+                else setLimit((count) => count + 5);
+              }}
             >
               {!list.loading && !list.error && !list.projects.length && (
                 <p className="px-2 py-3 text-xs text-muted-foreground">
                   {t('projects.empty')}
                 </p>
               )}
-              {list.projects.map((project) => (
-                <ProjectItem
-                  key={project.id}
-                  project={project}
-                  open={isExpanded(project.id)}
-                  onOpenChange={(value) =>
-                    setExpanded((current) => ({
-                      ...current,
-                      [project.id]: value,
-                    }))
-                  }
-                  onNavigate={onNavigate}
-                />
-              ))}
+              <SidebarSortList
+                preference={preference}
+                items={list.projects}
+                limit={limit}
+              >
+                {(project, handle) => (
+                  <ProjectItem
+                    project={project}
+                    handle={handle}
+                    open={isExpanded(project.id)}
+                    onOpenChange={(value) =>
+                      setExpanded((current) => ({
+                        ...current,
+                        [project.id]: value,
+                      }))
+                    }
+                    onNavigate={onNavigate}
+                  />
+                )}
+              </SidebarSortList>
             </SidebarPageList>
           </div>
         </CollapsibleContent>
@@ -119,11 +162,13 @@ export function ProjectSidebar({ onNavigate }: { onNavigate?: () => void }) {
 
 function ProjectItem({
   project,
+  handle,
   open,
   onOpenChange,
   onNavigate,
 }: {
   project: ProjectSummary;
+  handle: ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onNavigate?: () => void;
@@ -172,6 +217,7 @@ function ProjectItem({
           activeProjectId === project.id && 'bg-accent/50 text-primary',
         )}
       >
+        {handle}
         <CollapsibleTrigger
           title={project.name}
           className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -196,8 +242,13 @@ function ProjectItem({
             <RoomUnreadDot projectId={project.id} className="ml-auto" />
           )}
           {project.pinned && (
-            <Badge variant="secondary" className="shrink-0 px-1 text-[10px]">
-              {t('projects.pinned')}
+            <Badge
+              variant="secondary"
+              className="shrink-0 px-1"
+              title={t('projects.pinned')}
+            >
+              <Pin aria-hidden="true" className="size-3" />
+              <span className="sr-only">{t('projects.pinned')}</span>
             </Badge>
           )}
         </CollapsibleTrigger>

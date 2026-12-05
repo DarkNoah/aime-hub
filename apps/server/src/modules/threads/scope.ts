@@ -1,3 +1,5 @@
+import { hasAdminRole } from '@aime/shared';
+import type { EntityManager } from 'typeorm';
 import { ThreadError } from './errors.js';
 
 export function threadScope(resourceId: string) {
@@ -23,4 +25,14 @@ export function threadScope(resourceId: string) {
       userId: undefined,
     };
   throw new ThreadError('THREAD_NOT_FOUND', 404);
+}
+
+export async function isThreadSystemAdmin(
+  db: Pick<EntityManager, 'query'>,
+  userId: string,
+) {
+  const [user] = await db.query<
+    { role: string | null; banned: boolean | null }[]
+  >('SELECT role, banned FROM users WHERE id = $1', [userId]);
+  return !!user && !user.banned && hasAdminRole(user.role);
 }

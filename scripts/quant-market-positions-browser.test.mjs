@@ -364,10 +364,13 @@ test(
       }
       if (url.pathname.endsWith('/watchlist'))
         return route.fulfill({ json: watchlist });
+      if (url.pathname.endsWith('/product-sync'))
+        return route.fulfill({ json: { options: [], matched: 0, ready: 0 } });
       if (url.pathname.endsWith('/snapshot'))
         return route.fulfill({
           json: {
             status: { engine: 'tqsdk', state: 'syncing' },
+            engines: ['tqsdk'],
             quotes: watchlist.map((item) => ({
               symbol: item.symbol,
               last: lastPrice,
@@ -840,9 +843,16 @@ test(
       await sidebar.getByRole('tab', { name: '持仓记录', exact: true }).click();
     }
     await t.test(
-      'create a funded paper account with independent fees and adverse slippage',
+      'create a funded account, edit execution costs, clear records and delete accounts',
       async () => {
         let input;
+        await page.route('**/groups/*/selection', (route) =>
+          route.fulfill({
+            json: {
+              id: new URL(route.request().url()).pathname.split('/').at(-2),
+            },
+          }),
+        );
         await page.route('**/paper-trading/groups', (route) => {
           if (route.request().method() !== 'POST') return route.fallback();
           input = route.request().postDataJSON();
@@ -887,6 +897,108 @@ test(
         await records.getByRole('combobox', { name: '交易账户' }).click();
         await page.getByRole('option', { name: '模拟账户' }).click();
         await records.getByRole('tab', { name: '成交记录 · 1' }).waitFor();
+        const openAction = async (label) => {
+          await records.getByRole('button', { name: '管理交易账户' }).click();
+          await page.getByRole('menuitem', { name: label }).click();
+          return page.getByRole('dialog', { name: label });
+        };
+        let changes,
+          cleared = false,
+          removed = 0;
+        await page.route('**/groups/paper-group', (route) => {
+          if (route.request().method() === 'PATCH') {
+            changes = route.request().postDataJSON();
+            const account = paperGroups.groups[0];
+            return route.fulfill({
+              json: {
+                ...account,
+                settings: { ...account.settings, ...changes },
+              },
+            });
+          }
+          if (route.request().method() === 'DELETE') {
+            removed++;
+            return route.fulfill({
+              json: {
+                groups: [{ id: 'new-account', ...input }],
+                selectedGroupId: null,
+              },
+            });
+          }
+          return cleared ? route.fulfill({ json: [] }) : route.fallback();
+        });
+        await page.route('**/groups/paper-group/fills', (route) => {
+          assert.equal(route.request().method(), 'DELETE');
+          cleared = true;
+          return route.fulfill({ json: { ok: true } });
+        });
+        const edit = await openAction('编辑手续费和滑点');
+        await edit.getByLabel('入场手续费', { exact: true }).fill('6');
+        await edit.getByLabel('离场手续费计费方式').click();
+        await page.getByRole('option', { name: '成交额比例（%）' }).click();
+        await edit.getByLabel('离场手续费', { exact: true }).fill('0.15');
+        await edit.getByLabel('滑点（最小跳动数）').fill('3');
+        await edit.getByRole('button', { name: '保存设置' }).click();
+        await edit.waitFor({ state: 'hidden' });
+        assert.deepEqual(changes, {
+          entryFee: { mode: 'fixed', value: 6 },
+          exitFee: { mode: 'percent', value: 0.15 },
+          slippageTicks: 3,
+        });
+        const reopened = await openAction('编辑手续费和滑点');
+        assert.equal(
+          await reopened.getByLabel('离场手续费', { exact: true }).inputValue(),
+          '0.15',
+        );
+        assert.match(
+          await reopened.getByLabel('离场手续费计费方式').innerText(),
+          /成交额比例/,
+        );
+        await reopened.getByRole('button', { name: '取消' }).click();
+        const clear = await openAction('清空记录');
+        assert.match(await clear.innerText(), /模拟账户/);
+        await clear.getByRole('button', { name: '取消' }).click();
+        assert.equal(cleared, false);
+        await (
+          await openAction('清空记录')
+        )
+          .getByRole('button', { name: '清空记录' })
+          .click();
+        await records.getByRole('tab', { name: '成交记录 · 0' }).waitFor();
+        await records.getByRole('tab', { name: '当前持仓 · 0' }).waitFor();
+        await paperStrategies.waitFor();
+        assert.match(
+          await records.innerText(),
+          /入场手续费 6 元\/笔 · 离场手续费 0\.15%/,
+        );
+        const remove = await openAction('删除账户');
+        await remove.getByRole('button', { name: '取消' }).click();
+        assert.equal(removed, 0);
+        await (
+          await openAction('删除账户')
+        )
+          .getByRole('button', { name: '删除账户' })
+          .click();
+        await records
+          .getByRole('combobox', { name: '交易账户' })
+          .getByText('短线测试')
+          .waitFor();
+        assert.equal(removed, 1);
+        await page.route('**/groups/new-account', (route) =>
+          route.request().method() === 'DELETE'
+            ? route.fulfill({ json: { groups: [], selectedGroupId: null } })
+            : route.fallback(),
+        );
+        await (
+          await openAction('删除账户')
+        )
+          .getByRole('button', { name: '删除账户' })
+          .click();
+        await records.getByText(/创建第一个模拟交易账户/).waitFor();
+        assert.equal(
+          await records.getByRole('button', { name: '管理交易账户' }).count(),
+          0,
+        );
       },
     );
     failed = true;
@@ -1747,11 +1859,9 @@ test(
       ['6,484.0', '6,500', 'Call Wall'],
       ['6,284.0', '6,300', 'Put Wall'],
     ]) {
-      const row = table
-        .getByRole('row')
-        .filter({
-          has: page.getByRole('rowheader', { name: im, exact: true }),
-        });
+      const row = table.getByRole('row').filter({
+        has: page.getByRole('rowheader', { name: im, exact: true }),
+      });
       await row.getByRole('cell', { name: strike, exact: true }).waitFor();
       await row.getByText(marker, { exact: true }).waitFor();
     }

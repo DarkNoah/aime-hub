@@ -299,11 +299,13 @@ test('native shared-thread turns inject the message author rather than the threa
   const memory = new Memory({ storage, options: { generateTitle: false } });
   const mastra = new Mastra({ storage, logger: false });
   const authors: Array<string | undefined> = [];
+  const callerThreadIds: Array<string | undefined> = [];
   const environmentAuthors: Array<string | undefined> = [];
   class ObservedLocalApi extends LocalApiAccess {
-    override environment(author: string | undefined) {
+    override environment(author: string | undefined, threadId?: string) {
       authors.push(author);
-      return super.environment(author);
+      callerThreadIds.push(threadId);
+      return super.environment(author, threadId);
     }
   }
   const localApi = new ObservedLocalApi(
@@ -409,5 +411,6 @@ test('native shared-thread turns inject the message author rather than the threa
     assert.equal(authors[index], author);
   }
   assert.deepEqual(authors, ['alice', 'bob']);
+  assert.deepEqual(callerThreadIds, [thread.id, thread.id]);
   assert.deepEqual(environmentAuthors, ['alice', 'bob']);
 });

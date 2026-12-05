@@ -18,12 +18,21 @@ import {
 } from '@app/plugin-ui';
 import {
   defaultPaperSettings,
+  type PaperAccount,
   type PaperAccountSettings,
   type PaperFeeRule,
 } from '../../paper-trading';
 
-function FeeField({ label, field }: { label: string; field: string }) {
-  const [mode, setMode] = useState<PaperFeeRule['mode']>('fixed');
+function FeeField({
+  label,
+  field,
+  rule,
+}: {
+  label: string;
+  field: string;
+  rule: PaperFeeRule;
+}) {
+  const [mode, setMode] = useState<PaperFeeRule['mode']>(rule.mode);
   return (
     <div className="grid gap-2">
       <Label htmlFor={field}>{label}</Label>
@@ -49,7 +58,7 @@ function FeeField({ label, field }: { label: string; field: string }) {
           min="0"
           step={mode === 'fixed' ? '0.01' : 'any'}
           max={mode === 'percent' ? 100 : undefined}
-          defaultValue="0"
+          defaultValue={rule.value}
         />
       </div>
     </div>
@@ -57,14 +66,17 @@ function FeeField({ label, field }: { label: string; field: string }) {
 }
 
 export function AccountDialog({
+  account,
   busy,
   onClose,
-  onCreate,
+  onSave,
 }: {
+  account?: PaperAccount;
   busy: boolean;
   onClose: () => void;
-  onCreate: (name: string, settings: PaperAccountSettings) => void;
+  onSave: (name: string, settings: PaperAccountSettings) => void;
 }) {
+  const settings = account?.settings ?? defaultPaperSettings;
   return (
     <Dialog
       open
@@ -74,9 +86,13 @@ export function AccountDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>创建模拟交易账户</DialogTitle>
-          <DialogDescription>
-            手动下单和账户内的策略共用资金与成交设置。
+          <DialogTitle>
+            {account ? '编辑手续费和滑点' : '创建模拟交易账户'}
+          </DialogTitle>
+          <DialogDescription className="break-words">
+            {account
+              ? `「${account.name}」的新设置从下一笔手动或策略成交开始生效。`
+              : '手动下单和账户内的策略共用资金与成交设置。'}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -89,8 +105,10 @@ export function AccountDialog({
                 form.get(field + 'Mode') === 'percent' ? 'percent' : 'fixed',
               value: Number(form.get(field)),
             });
-            onCreate(String(form.get('name')).trim(), {
-              initialCapital: Number(form.get('initialCapital')),
+            onSave(account?.name ?? String(form.get('name')).trim(), {
+              initialCapital:
+                account?.settings.initialCapital ??
+                Number(form.get('initialCapital')),
               entryFee: fee('entryFee'),
               exitFee: fee('exitFee'),
               slippageTicks: Number(form.get('slippageTicks')),
@@ -101,30 +119,42 @@ export function AccountDialog({
             viewportProps={{ className: 'max-h-[calc(100dvh-14rem)]' }}
           >
             <fieldset disabled={busy} className="grid gap-4 p-1">
-              <Label className="grid gap-2">
-                账户名称
-                <Input
-                  name="name"
-                  autoFocus
-                  required
-                  pattern=".*\S.*"
-                  maxLength={80}
-                  autoComplete="off"
-                />
-              </Label>
-              <Label className="grid gap-2">
-                初始资金（元）
-                <Input
-                  name="initialCapital"
-                  type="number"
-                  required
-                  min="0.01"
-                  step="0.01"
-                  defaultValue={defaultPaperSettings.initialCapital}
-                />
-              </Label>
-              <FeeField label="入场手续费" field="entryFee" />
-              <FeeField label="离场手续费" field="exitFee" />
+              {!account && (
+                <>
+                  <Label className="grid gap-2">
+                    账户名称
+                    <Input
+                      name="name"
+                      autoFocus
+                      required
+                      pattern=".*\S.*"
+                      maxLength={80}
+                      autoComplete="off"
+                    />
+                  </Label>
+                  <Label className="grid gap-2">
+                    初始资金（元）
+                    <Input
+                      name="initialCapital"
+                      type="number"
+                      required
+                      min="0.01"
+                      step="0.01"
+                      defaultValue={defaultPaperSettings.initialCapital}
+                    />
+                  </Label>
+                </>
+              )}
+              <FeeField
+                label="入场手续费"
+                field="entryFee"
+                rule={settings.entryFee}
+              />
+              <FeeField
+                label="离场手续费"
+                field="exitFee"
+                rule={settings.exitFee}
+              />
               <Label className="grid gap-2">
                 滑点（最小跳动数）
                 <Input
@@ -133,7 +163,7 @@ export function AccountDialog({
                   required
                   min="0"
                   step="1"
-                  defaultValue={defaultPaperSettings.slippageTicks}
+                  defaultValue={settings.slippageTicks}
                 />
               </Label>
               <p className="text-xs text-muted-foreground">
@@ -151,7 +181,7 @@ export function AccountDialog({
               取消
             </Button>
             <Button type="submit" disabled={busy}>
-              {busy ? '创建中…' : '创建账户'}
+              {busy ? '保存中…' : account ? '保存设置' : '创建账户'}
             </Button>
           </DialogFooter>
         </form>

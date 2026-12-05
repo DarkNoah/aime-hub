@@ -63,9 +63,10 @@ export const rpc = implementation.use(
   async ({ context, path, procedure, next }) => {
     try {
       const authorization = context.headers.get('authorization');
-      const delegatedUser = authorization
-        ? await context.localApi?.authenticate(authorization)
+      const caller = authorization
+        ? await context.localApi?.authenticateCaller(authorization)
         : undefined;
+      const delegatedUser = caller?.userId;
       // An invalid delegated credential must never fall back to a browser cookie.
       if (authorization && !delegatedUser) throw new ORPCError('UNAUTHORIZED');
       if (delegatedUser && procedure['~orpc'].meta.localApi !== true)
@@ -94,6 +95,7 @@ export const rpc = implementation.use(
         throw new ORPCError('FORBIDDEN');
       return await next({
         context: {
+          callerThreadId: caller?.threadId,
           userId: delegatedUser ?? session!.user.id,
           userName: session?.user.name || delegatedUser || session!.user.id,
           isAdmin: hasAdminRole(session?.user.role),

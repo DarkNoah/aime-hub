@@ -33,7 +33,7 @@ import {
 } from '../shared';
 import { MarketChartPanel } from './components/market-chart-panel';
 import { basisProduct, defaultBasisReferences } from '../rolling-basis';
-import { supportsGex } from '../gex';
+import { isBinanceAnalytics, supportsGex } from '../gex';
 import { ProductSyncPicker } from './components/product-sync-picker';
 import { PaperTradingSection } from './paper-trading/section';
 import type { PaperFill } from '../paper-trading';
@@ -653,7 +653,8 @@ export function MarketPage({
                 priceTick={item.priceTick}
                 gexSource={
                   !chartTarget?.monitor &&
-                  status?.engine === 'tqsdk' &&
+                  (status?.engine === 'tqsdk' ||
+                    status?.engine === 'binance') &&
                   supportsGex(selected)
                     ? {
                         pluginId,
@@ -692,7 +693,7 @@ export function MarketPage({
                 footprintAvailable={
                   !chartTarget?.monitor &&
                   item.kind !== 'option' &&
-                  !crypto &&
+                  (!crypto || isBinanceAnalytics(selected)) &&
                   item.assetClass !== 'index' &&
                   (!selected.startsWith('KQ.') || selected.startsWith('KQ.m@'))
                 }

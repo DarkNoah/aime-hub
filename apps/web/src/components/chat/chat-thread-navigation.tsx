@@ -1,18 +1,5 @@
-import {
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  useSyncExternalStore,
-} from 'react';
-import {
-  Check,
-  ChevronDown,
-  MessagesSquare,
-  Plus,
-  Search,
-  X,
-} from 'lucide-react';
+import { useContext, useEffect, useState, useSyncExternalStore } from 'react';
+import { Check, ChevronDown, MessagesSquare, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import {
@@ -24,10 +11,11 @@ import { SidebarPageList } from '@/components/sidebar-page-list';
 import { ThreadStatusBadge } from './thread-activity';
 import { ThreadPluginBadge } from './thread-plugin-badge';
 import type { createThreadListResource } from './thread-list-resource';
-import { Input } from '@/components/ui/input';
+import { ThreadSearchDialog } from './thread-search-dialog';
 import { FloatingChatContext } from './layout-context';
 
 export type ChatThreadNavigationProps = {
+  projectId: string;
   resource: ReturnType<typeof createThreadListResource>;
   selectedId?: string;
   onSelect: (id: string) => void;
@@ -37,6 +25,7 @@ export type ChatThreadNavigationProps = {
 /** Shared by the docked and floating chat headers. */
 export function ChatThreadNavigation({
   resource,
+  projectId,
   selectedId,
   onSelect,
   onNew,
@@ -44,37 +33,20 @@ export function ChatThreadNavigation({
   const { t } = useTranslation();
   const floating = useContext(FloatingChatContext);
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(10);
   const catalog = useSyncExternalStore(
     resource.subscribe,
     resource.getCatalogSnapshot,
     resource.getCatalogSnapshot,
   );
-  const needle = query.trim().toLocaleLowerCase();
-  const matches = useMemo(
-    () =>
-      catalog.threads.filter(
-        (thread) =>
-          !needle ||
-          (thread.title || t('chat.new')).toLocaleLowerCase().includes(needle),
-      ),
-    [catalog.threads, needle, t],
-  );
-  const needsMore = catalog.hasMore && matches.length <= limit;
-  // The navigation feed includes all titles. Before it arrives, scan bounded HTTP
-  // pages until this result page is filled or the project has no more threads.
+  const needsMore = catalog.hasMore && catalog.threads.length < limit;
   useEffect(() => {
     if (open && needsMore && !catalog.loading && !catalog.error)
       void resource.loadMore();
   }, [open, needsMore, catalog, resource]);
   const searching = catalog.loading || (needsMore && !catalog.error);
-  const hasMore = matches.length > limit || catalog.hasMore;
-  const threads = matches.slice(0, limit);
-  function changeQuery(value: string) {
-    setQuery(value);
-    setLimit(10);
-  }
+  const hasMore = catalog.threads.length > limit || catalog.hasMore;
+  const threads = catalog.threads.slice(0, limit);
 
   return (
     <div className="flex shrink-0 items-center gap-1">
@@ -82,7 +54,7 @@ export function ChatThreadNavigation({
         open={open}
         onOpenChange={(next) => {
           setOpen(next);
-          if (!next) changeQuery('');
+          if (!next) setLimit(10);
         }}
       >
         <PopoverTrigger asChild>
@@ -111,33 +83,7 @@ export function ChatThreadNavigation({
           align="end"
           className="w-80 max-w-[calc(100vw-2rem)] p-2"
         >
-          <div className="relative mb-2">
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground"
-            />
-            <Input
-              value={query}
-              onChange={(event) => changeQuery(event.target.value)}
-              placeholder={t('chat.searchThreads')}
-              aria-label={t('chat.searchThreads')}
-              maxLength={200}
-              className="pl-8 pr-8"
-            />
-            {query && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="absolute top-1 right-1 size-7"
-                aria-label={t('chat.clearSearch')}
-                onClick={() => changeQuery('')}
-              >
-                <X className="size-3.5" />
-              </Button>
-            )}
-          </div>
           <SidebarPageList
-            key={needle}
             loading={searching}
             error={catalog.error}
             hasMore={hasMore}
@@ -151,7 +97,7 @@ export function ChatThreadNavigation({
           >
             {!threads.length && !searching && !catalog.error && (
               <p className="px-2 py-4 text-sm text-muted-foreground">
-                {t(needle ? 'chat.noMatchingThreads' : 'projects.emptyChats')}
+                {t('projects.emptyChats')}
               </p>
             )}
             {threads.map((thread) => (
@@ -163,7 +109,7 @@ export function ChatThreadNavigation({
                 title={thread.title || t('chat.new')}
                 onClick={() => {
                   setOpen(false);
-                  changeQuery('');
+                  setLimit(10);
                   if (thread.id !== selectedId) onSelect(thread.id);
                 }}
               >
@@ -201,6 +147,10 @@ export function ChatThreadNavigation({
         <Plus className={floating ? 'size-3.5' : 'size-4'} aria-hidden="true" />
         {!floating && t('chat.new')}
       </Button>
+      <ThreadSearchDialog
+        projectId={projectId}
+        className={floating ? 'size-7' : undefined}
+      />
     </div>
   );
 }

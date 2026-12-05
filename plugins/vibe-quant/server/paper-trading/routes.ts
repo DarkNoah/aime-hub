@@ -4,14 +4,14 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { DataSource } from 'typeorm';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
-import { defaultPaperSettings, type PaperFill } from '../../paper-trading.js';
+import { defaultPaperSettings } from '../../paper-trading.js';
 import { symbolSchema } from '../symbols.js';
 import { paperMarks } from './marks.js';
 import {
   engineSchema,
   groups,
   fills,
-  fillColumns,
+  accountFills,
   orderSchema,
   recordPaperOrder,
   TradeError,
@@ -19,7 +19,9 @@ import {
 } from './orders.js';
 import { ReadCache } from '../read-cache.js';
 import type { PaperStrategyStore } from '../paper-strategies/store.js';
+import { messages, registrations } from '../paper-strategies/migration.js';
 import { paperInstruments } from './instruments.js';
+import { paperAccounts, selectPaperAccount } from './accounts.js';
 
 const feeRule = z.discriminatedUnion('mode', [
   z.strictObject({
@@ -35,18 +37,20 @@ const feeRule = z.discriminatedUnion('mode', [
     value: z.number().min(0).max(100),
   }),
 ]);
+const executionSettings = z.strictObject({
+  entryFee: feeRule,
+  exitFee: feeRule,
+  slippageTicks: z.number().int().nonnegative(),
+});
 const accountSchema = z.strictObject({
   name: z.string().trim().min(1).max(80),
-  settings: z
-    .strictObject({
+  settings: executionSettings
+    .extend({
       initialCapital: z
         .number()
         .positive()
         .max(Number.MAX_SAFE_INTEGER / 100)
         .multipleOf(0.01),
-      entryFee: feeRule,
-      exitFee: feeRule,
-      slippageTicks: z.number().int().nonnegative(),
     })
     .default(defaultPaperSettings),
 });
@@ -101,23 +105,33 @@ export function paperTradingRoutes(
   });
   api.get('/groups', async (c) => {
     const owner = c.get('userId');
-    return c.json({
-      owner,
-      groups: await database.query(
-        `SELECT id, name, settings FROM ${groups} WHERE user_id=$1 ORDER BY created_at, id`,
-        [owner],
-      ),
-    });
+    return c.json({ owner, ...(await paperAccounts(database, owner)) });
+  });
+  api.put('/groups/:id/selection', async (c) => {
+    const group = z.uuid().safeParse(c.req.param('id'));
+    if (!group.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    const id = await selectPaperAccount(
+      database,
+      c.get('userId'),
+      group.data,
+      c.req.query('initial') === 'true',
+    );
+    return c.json({ id });
   });
   api.post('/groups', async (c) => {
     const input = accountSchema.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
-    const [group] = await database.query(
-      `INSERT INTO ${groups}(id, user_id, name, settings) VALUES($1,$2,$3,$4)
-      ON CONFLICT(user_id, name) DO NOTHING RETURNING id, name, settings`,
-      [randomUUID(), c.get('userId'), input.data.name, input.data.settings],
-    );
-    if (!group) throw new TradeError('PAPER_GROUP_NAME_EXISTS');
+    const owner = c.get('userId');
+    const group = await database.transaction(async (tx) => {
+      const [created] = await tx.query(
+        `INSERT INTO ${groups}(id, user_id, name, settings) VALUES($1,$2,$3,$4)
+         ON CONFLICT(user_id, name) DO NOTHING RETURNING id, name, settings`,
+        [randomUUID(), owner, input.data.name, input.data.settings],
+      );
+      if (!created) throw new TradeError('PAPER_GROUP_NAME_EXISTS');
+      await selectPaperAccount(tx, owner, created.id);
+      return created;
+    });
     return c.json(group, 201);
   });
   api.get('/groups/:id/activity', async (c) => {
@@ -143,11 +157,57 @@ export function paperTradingRoutes(
       [id.data, c.get('userId')],
     );
     if (!group) throw new TradeError('PAPER_GROUP_MISSING', 404);
-    const rows = await database.query<{ fill: PaperFill }[]>(
-      `SELECT ${fillColumns} FROM ${fills} WHERE group_id=$1 ORDER BY sequence`,
-      [id.data],
+    return c.json(await accountFills(database, id.data));
+  });
+  api.delete('/groups/:id/fills', async (c) => {
+    const id = z.uuid().safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    await database.transaction(async (tx) => {
+      const [group] = await tx.query(
+        `SELECT id FROM ${groups} WHERE id=$1 AND user_id=$2 FOR UPDATE`,
+        [id.data, c.get('userId')],
+      );
+      if (!group) throw new TradeError('PAPER_GROUP_MISSING', 404);
+      await tx.query(
+        `DELETE FROM ${messages} m USING ${registrations} s
+         WHERE m.strategy_id=s.id AND s.group_id=$1 AND m.fill_sequence IS NOT NULL`,
+        [id.data],
+      );
+      await tx.query(`DELETE FROM ${fills} WHERE group_id=$1`, [id.data]);
+    });
+    return c.json({ ok: true });
+  });
+  api.patch('/groups/:id', async (c) => {
+    const id = z.uuid().safeParse(c.req.param('id'));
+    const input = executionSettings.safeParse(
+      await c.req.json().catch(() => null),
     );
-    return c.json(rows.map((row) => row.fill));
+    if (!id.success || !input.success)
+      return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    const [updated] = await database.query(
+      `WITH updated AS (
+         UPDATE ${groups} SET settings=settings || $3::jsonb WHERE id=$1 AND user_id=$2
+         RETURNING id, name, settings
+       ) SELECT * FROM updated`,
+      [id.data, c.get('userId'), input.data],
+    );
+    if (!updated) throw new TradeError('PAPER_GROUP_MISSING', 404);
+    return c.json(updated);
+  });
+  api.delete('/groups/:id', async (c) => {
+    const id = z.uuid().safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    const owner = c.get('userId');
+    const remaining = await database.transaction(async (tx) => {
+      const [group] = await tx.query(
+        `WITH removed AS (DELETE FROM ${groups} WHERE id=$1 AND user_id=$2 RETURNING id)
+         SELECT id FROM removed`,
+        [id.data, owner],
+      );
+      if (!group) throw new TradeError('PAPER_GROUP_MISSING', 404);
+      return paperAccounts(tx, owner);
+    });
+    return c.json(remaining);
   });
   api.post('/marks', async (c) => {
     const input = z

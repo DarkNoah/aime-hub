@@ -1,5 +1,20 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
+export const selections = 'plugin_vibe_quant_paper_account_selections';
+
+export class PaperAccountSelection1796515200000 implements MigrationInterface {
+  async up(runner: QueryRunner) {
+    await runner.query(`CREATE TABLE ${selections} (
+      user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      group_id uuid NOT NULL REFERENCES plugin_vibe_quant_paper_groups(id) ON DELETE CASCADE
+    )`);
+  }
+
+  async down(runner: QueryRunner) {
+    await runner.query(`DROP TABLE ${selections}`);
+  }
+}
+
 export class PaperTrading1796256000000 implements MigrationInterface {
   async up(runner: QueryRunner) {
     await runner.query(`CREATE TABLE plugin_vibe_quant_paper_groups (

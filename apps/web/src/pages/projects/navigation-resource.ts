@@ -27,12 +27,16 @@ export function createProjectListResource(
     loading: false,
     error: null,
   };
+  let catalog = snapshot;
   let pending: Promise<void> | undefined;
   let controller: AbortController | undefined;
   const removed = new Set<string>();
   const listeners = new Set<() => void>();
   const publish = (next: Snapshot) => {
     snapshot = next;
+    catalog = liveProjects
+      ? { ...next, projects: liveProjects, hasMore: false }
+      : next;
     listeners.forEach((listener) => listener());
   };
   function loadMore(): Promise<void> {
@@ -102,6 +106,8 @@ export function createProjectListResource(
   }
   return {
     getSnapshot: () => snapshot,
+    // The sidebar applies its browser order before slicing the current page.
+    getCatalogSnapshot: () => catalog,
     getProject: (id: string) =>
       (liveProjects ?? snapshot.projects).find((project) => project.id === id),
     subscribe(listener: () => void) {

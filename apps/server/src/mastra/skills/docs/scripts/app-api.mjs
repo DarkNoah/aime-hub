@@ -188,7 +188,7 @@ export function createAppApi({
         }));
     },
     describe,
-    async call(operationId, input = {}) {
+    call: async function call(operationId, input = {}) {
       object(input, '参数');
       if (
         Object.keys(input).some(
@@ -250,7 +250,29 @@ export function createAppApi({
           ['GET', 'HEAD'].includes(operation.method))
       )
         throw new Error('此接口不接受 JSON body；此脚本仅支持 JSON API。');
-      return request(operation.method, path, { query, body: input.body });
+      const result = await request(operation.method, path, {
+        query,
+        body: input.body,
+      });
+      if (operationId !== 'threads.get' || !result?.resultReceipt)
+        return result;
+      // The complete response has arrived. A failed acknowledgement must not hide it.
+      try {
+        await call('threads.acknowledgeResult', {
+          params,
+          body: result.resultReceipt,
+        });
+        return {
+          ...result,
+          resultCleanup: result.thread.projectId ? 'deleted' : 'archived',
+        };
+      } catch (error) {
+        return {
+          ...result,
+          resultCleanup: 'unconfirmed',
+          resultCleanupError: error.message,
+        };
+      }
     },
   };
 }

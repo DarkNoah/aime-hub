@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { pluginRequest } from '@app/plugin-sdk/web';
-import { GEX_SPOT, type GexResult } from '../../../../gex';
+import { GEX_SPOT, isBinanceAnalytics, type GexResult } from '../../../../gex';
 import { useMarketView } from '../../../use-market-view';
 
 export interface GexSource {
@@ -8,7 +8,7 @@ export interface GexSource {
   symbol: string;
   live: boolean;
 }
-const loading: GexResult = { message: '正在读取 MO 期权链…' };
+const loading: GexResult = { message: '正在读取期权链…' };
 export function useGex(
   source: GexSource | undefined,
   end: number | undefined,
@@ -18,7 +18,9 @@ export function useGex(
   const { pluginId = '', symbol = '' } = source ?? {};
   useMarketView(
     pluginId,
-    symbol && source?.live && !historical ? GEX_SPOT : '',
+    symbol && !isBinanceAnalytics(symbol) && source?.live && !historical
+      ? GEX_SPOT
+      : '',
     0,
     'tqsdk',
   );

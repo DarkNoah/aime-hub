@@ -90,11 +90,12 @@ export default function createServer(context: PluginContext): PluginServer {
   let feed: StrategyFeed;
   const paperFeeds = new Map<Engine, StrategyFeed>();
   const paperWorkers: PaperStrategyWorker[] = [];
-  const paper = new PaperStrategyStore(context.database, () => ({
+  const paperMarket = () => ({
     config,
     state,
     store,
-  }));
+  });
+  const paper = new PaperStrategyStore(context.database, paperMarket);
   let subscriptions: StrategySubscriptions;
   let records: StrategyStore;
   let backtests: BacktestWorker | undefined;
@@ -116,11 +117,7 @@ export default function createServer(context: PluginContext): PluginServer {
   const api = new Hono<PluginHttpEnv>();
   api.route(
     '/paper-trading',
-    paperTradingRoutes(
-      context.database,
-      () => ({ config, state, store }),
-      paper,
-    ),
+    paperTradingRoutes(context.database, paperMarket, paper),
   );
   api.route(
     '/factors',
@@ -252,6 +249,7 @@ export default function createServer(context: PluginContext): PluginServer {
     api,
     ...createQuantMastra(context, () => ({
       market: store,
+      paperMarket: paperMarket(),
       paper,
       chartExtras: (request) => readChartExtras(store, config, trades, request),
       factors,

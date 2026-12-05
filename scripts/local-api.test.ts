@@ -12,7 +12,7 @@ import { createApp } from '../apps/server/src/app.js';
 import { createNodeServer } from '../apps/server/src/server.js';
 import { ThreadService } from '../apps/server/src/modules/threads/service.js';
 import { ThreadError } from '../apps/server/src/modules/threads/errors.js';
-import type { RunInput } from '@aime/shared/threads';
+import type { RunInput, ThreadStreamStatus } from '@aime/shared/threads';
 import { fakeMemory } from './fixtures/thread-memory.js';
 import { sessionStub } from './fixtures/thread-session.js';
 import { generateLocalApiSpec } from '../apps/server/src/modules/local-api/catalog.js';
@@ -344,7 +344,7 @@ test('skill scripts use existing APIs with scoped identity, ownership, paging an
   );
   const client = createAppApi({ env, fetchImpl });
   const catalog = await client.list();
-  assert.equal(catalog.length, 28);
+  assert.equal(catalog.length, 29);
   assert.deepEqual(
     (await client.list('Webhook'))
       .map((operation: { operationId: string }) => operation.operationId)
@@ -669,6 +669,184 @@ test('skill scripts use existing APIs with scoped identity, ownership, paging an
   );
   assert.deepEqual(JSON.parse(agentOutput.stdout), projectAgents);
   assert.equal(agentOutput.stderr, '');
+});
+
+test('the creating chat receives a completed result before acknowledging personal or project cleanup', async (t) => {
+  const { memory } = fakeMemory();
+  const projectId = 'project000000001';
+  const setStatus = new Map<
+    string,
+    (status: ThreadStreamStatus) => Promise<void>
+  >();
+  let messageTime = Date.UTC(2025, 0, 1);
+  const threads = new ThreadService(
+    memory,
+    {
+      async validate() {},
+      async createWorkspace() {
+        return '/test/workspace';
+      },
+      async open({ thread, onEvent }) {
+        return sessionStub({
+          async send(input) {
+            const common = {
+              threadId: thread.id,
+              resourceId: thread.resourceId,
+            };
+            await memory.saveMessages({
+              messages: [
+                {
+                  ...common,
+                  id: input.id,
+                  role: 'user',
+                  createdAt: new Date(++messageTime),
+                  content: {
+                    format: 2,
+                    parts: [{ type: 'text', text: 'Question' }],
+                  },
+                },
+                {
+                  ...common,
+                  id: 'reply-' + input.id,
+                  role: 'assistant',
+                  createdAt: new Date(++messageTime),
+                  content: {
+                    format: 2,
+                    parts: [{ type: 'text', text: 'Answer ' + input.id }],
+                  },
+                },
+              ],
+            });
+            setStatus.set(thread.id, async (status) => {
+              await onEvent({ type: 'status', runId: input.id, status });
+            });
+          },
+        });
+      },
+    },
+    {
+      async assertMember() {
+        return { role: 'owner' };
+      },
+    },
+  );
+  t.after(() => threads.shutdown());
+  const localApi = new LocalApiAccess(
+    'http://127.0.0.1:3000/api',
+    async () => true,
+  );
+  const app = createApp({} as Parameters<typeof createApp>[0], undefined, {
+    threads,
+    localApi,
+    webOrigin: origin,
+    models: {} as never,
+  });
+  const fetchImpl = (url: URL, options: RequestInit) =>
+    app.request(url.href, options);
+  const parent = localApi.environment('alice', 'parent0000000001');
+  const client = createAppApi({ env: parent, fetchImpl });
+  const unbound = createAppApi({ env: localApi.environment('alice'), fetchImpl });
+  await assert.rejects(
+    unbound.call('threads.create', { body: { cleanupAfterResult: true } }),
+    /CALLER_THREAD_REQUIRED/,
+  );
+  const sibling = createAppApi({
+    env: localApi.environment('alice', 'sibling000000001'),
+    fetchImpl,
+  });
+  const run = (threadId: string, id: string) =>
+    client.call('threads.run', {
+      params: { threadId },
+      body: { id, parts: [{ type: 'text', text: 'Question' }] },
+    });
+  for (const project of [undefined, projectId]) {
+    const { id } = await client.call('threads.create', {
+      body: {
+        title: 'Collect once',
+        projectId: project,
+        cleanupAfterResult: true,
+      },
+    });
+    const params = { threadId: id };
+    await run(id, 'question-' + id);
+    for (const status of [
+      'pending',
+      'failed',
+      'waiting',
+      'canceled',
+    ] as const) {
+      await setStatus.get(id)!(status);
+      assert.equal(
+        (await client.call('threads.get', { params })).resultReceipt,
+        undefined,
+      );
+    }
+    await setStatus.get(id)!('success');
+    assert.equal(
+      (await client.call('threads.summary', { params })).status,
+      'success',
+    );
+    assert.equal(
+      (await sibling.call('threads.get', { params })).resultReceipt,
+      undefined,
+    );
+    const raw = await app.request('/api/threads/' + id, {
+      headers: { authorization: 'Bearer ' + parent.APP_API_TOKEN },
+    });
+    const { resultReceipt } = await raw.json();
+    assert.equal(resultReceipt.turnId, 'question-' + id);
+    const ack = { params, body: resultReceipt };
+    await assert.rejects(sibling.call('threads.acknowledgeResult', ack), /403/);
+    const second = 'followup-' + id;
+    await run(id, second);
+    await setStatus.get(id)!('success');
+    await assert.rejects(client.call('threads.acknowledgeResult', ack), /409/);
+    const unavailable = createAppApi({
+      env: parent,
+      fetchImpl: (url: URL, options: RequestInit) =>
+        url.pathname.endsWith('/acknowledge-result')
+          ? Response.json({ code: 'UNAVAILABLE' }, { status: 503 })
+          : fetchImpl(url, options),
+    });
+    const unconfirmed = await unavailable.call('threads.get', { params });
+    assert.equal(unconfirmed.resultCleanup, 'unconfirmed');
+    assert.match(
+      JSON.stringify(unconfirmed.turns.at(-1).assistant),
+      new RegExp('Answer ' + second),
+    );
+    const result = await client.call('threads.get', { params });
+    assert.deepEqual(result.turns, unconfirmed.turns);
+    assert.equal(result.resultCleanup, project ? 'deleted' : 'archived');
+    await assert.rejects(client.call('threads.summary', { params }), /404/);
+    if (project)
+      assert.equal(await memory.getThreadById({ threadId: id }), null);
+    else {
+      assert.equal((await threads.listArchivedThreads('alice'))[0].id, id);
+      await threads.restoreThread('alice', id);
+      const restored = await client.call('threads.get', { params });
+      assert.deepEqual(restored.turns, result.turns);
+      assert.equal(restored.resultReceipt, undefined);
+    }
+  }
+  for (const cleanupAfterResult of [false, undefined]) {
+    const { id } = await client.call('threads.create', {
+      body: { cleanupAfterResult },
+    });
+    const params = { threadId: id };
+    await run(id, 'retained-' + id);
+    await setStatus.get(id)!('success');
+    assert.equal(
+      (await client.call('threads.get', { params })).resultReceipt,
+      undefined,
+    );
+    await assert.rejects(
+      client.call('threads.acknowledgeResult', {
+        params,
+        body: { turnId: 'retained-' + id, revision: 'any' },
+      }),
+      /403/,
+    );
+  }
 });
 
 test('script rejects credential destinations and redirects, sanitizes errors and honors abort', async () => {

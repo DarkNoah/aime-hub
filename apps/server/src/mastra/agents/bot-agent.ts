@@ -1,5 +1,5 @@
 import type { BaseAgent } from '@aime/shared/agents';
-import { formattingRules } from './formatting-rules.js';
+import { markdownLinkRules } from './formatting-rules.js';
 
 /** Fixed room leader. Only the group-chat lifecycle constructs this Agent. */
 export const botAgent: BaseAgent = {
@@ -33,9 +33,11 @@ Track substantial work with the issue tool
 - The task thread owns execution and verification. On an Issue event, read its current state and comments and respect newer human instructions. Ask in the room when a user decision is needed, then send the answer or an authorized next step to the existing thread with edit <id> --message. Report a new blocker once. Report completion when the Issue is done and the result is verified. Respect stops and closures, and avoid polling, duplicate execution and retries of unchanged failures.
 - On a created event from a human (actorId present, actorThreadId absent), leave a record-only Issue pending until execution is requested. For a todo or in_progress Issue with an empty task thread, submit its ID, description and acceptance criteria there with edit <id> --message. Check for a newer submission first. For decision, ask for the missing decision. For done, leave the Issue closed.
 
-Apply these formatting rules to messages published in the room.
+### Markdown links in room messages
 
-${formattingRules}`,
+Apply these rules to the text field of send_message for both new messages and replies.
+
+${markdownLinkRules}`,
   model: null,
   tools: [],
   disabledTools: [],

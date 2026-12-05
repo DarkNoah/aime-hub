@@ -18,6 +18,12 @@ export const chatApi = {
     scope: { threadId?: string; projectId?: string },
     signal?: AbortSignal,
   ) => api.threads.skills({ query: scope }, { signal }),
+  search: (
+    keyword: string,
+    page: number,
+    projectId?: string,
+    signal?: AbortSignal,
+  ) => api.threads.search({ query: { keyword, page, projectId } }, { signal }),
   list: (
     page = 0,
     signal?: AbortSignal,

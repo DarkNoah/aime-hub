@@ -170,6 +170,7 @@ function ProjectSession({
         draftKey={draftKey}
         navigation={
           <ChatThreadNavigation
+            projectId={projectId}
             resource={resource}
             selectedId={threadId}
             onNew={() => {

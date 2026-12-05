@@ -73,6 +73,7 @@ import type {
   AskUserAnswer,
   ChatSettings,
   CreateThreadInput,
+  ThreadResultReceipt,
   QueuedMessage,
   UpdateQueuedMessage,
   ChatSkill,
@@ -251,6 +252,17 @@ const isChatThread = (thread: StorageThreadType) =>
     (thread.metadata.automation as { visible?: boolean }).visible === true);
 const isArchived = (thread: StorageThreadType) =>
   typeof thread.metadata?.archivedAt === 'string';
+function ownsResultCleanup(
+  thread: StorageThreadType,
+  userId: string,
+  callerThreadId?: string,
+) {
+  return (
+    !!callerThreadId &&
+    thread.metadata?.cleanupParentThreadId === callerThreadId &&
+    thread.metadata?.createdBy === userId
+  );
+}
 const initialData = (): ThreadData => ({
   runOrigin: null,
   restartInput: null,
@@ -1790,8 +1802,19 @@ export class ThreadService {
       await this.scopeLocked(userId, id, () => this.runtime(userId, id));
   }
 
-  createThread(userId: string, input: CreateThreadInput, threadId?: string) {
-    const create = () => this.create(userId, input, { threadId });
+  createThread(
+    userId: string,
+    input: CreateThreadInput & { callerThreadId?: string },
+    threadId?: string,
+  ) {
+    const { callerThreadId, cleanupAfterResult, ...settings } = input;
+    if (cleanupAfterResult && !callerThreadId)
+      throw new ThreadError('CALLER_THREAD_REQUIRED');
+    const create = () =>
+      this.create(userId, settings, {
+        threadId,
+        cleanupParentThreadId: cleanupAfterResult ? callerThreadId : undefined,
+      });
     return input.projectId
       ? this.locked(`project:${input.projectId}`, create)
       : create();
@@ -1832,10 +1855,12 @@ export class ThreadService {
     {
       issueId,
       issueSourceThreadId,
+      cleanupParentThreadId,
       threadId = nanoid(16),
     }: {
       issueId?: number;
       issueSourceThreadId?: string;
+      cleanupParentThreadId?: string;
       threadId?: string;
     } = {},
   ) {
@@ -1864,6 +1889,7 @@ export class ThreadService {
         model: input.model,
         agentId: input.agentId ?? null,
         createdBy: userId,
+        ...(cleanupParentThreadId ? { cleanupParentThreadId } : {}),
         ...(input.plugin !== undefined ? { plugin: input.plugin } : {}),
         // Record the selected workspace, not merely the requested preference.
         ...(pluginWorkspace ? { workspacePlugin: input.plugin } : {}),
@@ -1982,13 +2008,42 @@ export class ThreadService {
   }
 
   /** Public reads share the same lightweight projection as the chat stream. */
-  getThreadOverview(userId: string, id: string): Promise<ChatTurnSnapshot> {
+  getThreadOverview(userId: string, id: string, callerThreadId?: string) {
     return this.scopeLocked(userId, id, async () => {
       const runtime = await this.runtime(userId, id);
-      await this.hydrateTurnHistory(runtime);
-      await this.accessible(userId, id);
-      return this.turnSnapshot(runtime, this.snapshot(runtime), true);
+      return this.readOverview(userId, runtime, callerThreadId);
     });
+  }
+
+  private async readOverview(
+    userId: string,
+    runtime: Runtime,
+    callerThreadId?: string,
+  ): Promise<ChatTurnSnapshot & { resultReceipt?: ThreadResultReceipt }> {
+    await this.hydrateTurnHistory(runtime);
+    const thread = await this.accessible(userId, runtime.thread.id);
+    const snapshot = this.turnSnapshot(runtime, this.snapshot(runtime), true);
+    const latest = snapshot.turns.at(-1);
+    if (
+      ownsResultCleanup(thread, userId, callerThreadId) &&
+      snapshot.thread.status === 'success' &&
+      !snapshot.canContinue &&
+      !snapshot.thread.queueCount &&
+      !snapshot.thread.queue?.length &&
+      !snapshot.toolInteractions?.length &&
+      (!snapshot.goal || snapshot.goal.status === 'done') &&
+      !runtime.backgroundTasks.some(isBackgroundTaskActive) &&
+      !this.hasRunningCommands(runtime) &&
+      latest?.user &&
+      latest.assistant?.parts.some(
+        (part) => part.type === 'text' && part.text.trim(),
+      )
+    )
+      return {
+        ...snapshot,
+        resultReceipt: { turnId: latest.id, revision: latest.revision },
+      };
+    return snapshot;
   }
 
   private summarizeTurn(
@@ -2134,7 +2189,12 @@ export class ThreadService {
       const restored = await this.memory.updateThread({
         id,
         title: thread.title,
-        metadata: { archivedAt: null },
+        metadata: {
+          archivedAt: null,
+          ...(thread.metadata?.cleanupParentThreadId
+            ? { cleanupParentThreadId: null }
+            : {}),
+        },
       });
       const summary = this.summary(restored);
       this.navigation.publish(thread.resourceId!, {
@@ -3202,18 +3262,44 @@ export class ThreadService {
     });
   }
 
-  deleteThread(userId: string, id: string) {
+  deleteThread(
+    userId: string,
+    id: string,
+    received?: {
+      callerThreadId?: string;
+      receipt: ThreadResultReceipt;
+    },
+  ) {
     return this.scopeLocked(
       userId,
       id,
       async () => {
         const thread = await this.accessible(userId, id, true);
         await this.manageable(userId, thread);
+        if (
+          received &&
+          !ownsResultCleanup(thread, userId, received.callerThreadId)
+        )
+          throw new ThreadError('FORBIDDEN', 403);
         if (typeof thread.metadata?.issueId === 'number')
           throw new ThreadError('ISSUE_THREAD_REQUIRED', 409);
         // Repeating an old DELETE request must never permanently delete an archive.
         if (isArchived(thread)) return;
         const runtime = await this.runtime(userId, id);
+        if (received) {
+          // A new run or a changed answer between GET and acknowledgement must survive.
+          const { resultReceipt } = await this.readOverview(
+            userId,
+            runtime,
+            received.callerThreadId,
+          );
+          if (
+            !resultReceipt ||
+            resultReceipt.turnId !== received.receipt.turnId ||
+            resultReceipt.revision !== received.receipt.revision
+          )
+            throw new ThreadError('THREAD_RESULT_CHANGED', 409);
+        }
         await this.assertNoBackgroundTasks(thread);
         if (
           this.busy(runtime) ||

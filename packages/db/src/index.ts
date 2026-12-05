@@ -1,3 +1,4 @@
+import { ChatSearchText1780000052000 } from './migrations/1780000052000-chat-search-text.js';
 import { PluginGroupChats1780000042000 } from './migrations/1780000042000-plugin-group-chats.js';
 import { GroupChatMemberRoles1780000043000 } from './migrations/1780000043000-group-chat-member-roles.js';
 import { McpOAuth1780000044000 } from './migrations/1780000044000-mcp-oauth.js';
@@ -107,6 +108,7 @@ export function createDataSource(
       GeneratedAsset,
     ],
     migrations: [
+      ChatSearchText1780000052000,
       ScopedChannels1780000046000,
       ChannelAdditionalPrompt1780000050000,
       MultipleWebhooks1780000051000,

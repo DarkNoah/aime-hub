@@ -31,6 +31,7 @@ import { createApiDocsPlugin } from './modules/api-docs/plugin.js';
 import { ProviderService } from './modules/providers/service.js';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ThreadSearchService } from './modules/threads/search.js';
 import { createMastraRuntime } from './mastra/index.js';
 import { createChatRunner } from './modules/threads/runner.js';
 import { NetworkCaptureStore } from './modules/threads/browser/network-store.js';
@@ -56,7 +57,7 @@ import { initializeMcpAfterListen } from './modules/mcp/startup.js';
 import { agentSettingsStore } from './modules/agents/settings.js';
 import { createAutomationRuntime } from './modules/automations/runtime.js';
 import { AutomationBotEvents } from './modules/automations/bot-events.js';
-import { hasAdminRole } from '@aime/shared';
+import { isThreadSystemAdmin } from './modules/threads/scope.js';
 import type { ScheduleHooks } from '@mastra/core/schedules';
 import type { Mastra } from '@mastra/core/mastra';
 import { NotificationService } from './modules/notifications/service.js';
@@ -311,13 +312,7 @@ const threads = new ThreadService(
   chatRunner,
   projects,
   mastra.backgroundTaskManager,
-  async (id) => {
-    const { rows } = await pool.query(
-      'SELECT role, banned FROM users WHERE id = $1',
-      [id],
-    );
-    return !!rows[0] && !rows[0].banned && hasAdminRole(rows[0].role);
-  },
+  (id) => isThreadSystemAdmin(database, id),
   {
     ownership: threadOwnership(threadLockConnection),
     manager: mastra.backgroundTaskManager,
@@ -388,6 +383,7 @@ const app = createApp(
   },
   {
     threads,
+    threadSearch: new ThreadSearchService(database, plugins.access),
     issues,
     models,
     projects,

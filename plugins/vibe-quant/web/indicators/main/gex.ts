@@ -23,11 +23,11 @@ const clock = new Intl.DateTimeFormat('zh-CN', {
 export const gexIndicator: IndicatorDefinition = {
   id: 'gex',
   type: 'main',
-  name: 'GEX · MO 期权',
+  name: 'GEX · 期权 Gamma 敞口',
   defaultVisible: false,
   contextKey: 'gex',
   description:
-    '按 MO 持仓量估算 Gamma 敞口。Call 记正、Put 记负，单位为指数变动 1% 时的名义金额。墙位取各侧敞口最大行权价，按同分钟 IM − 指数基差映射。Flip 取固定持仓与隐波时最近的净敞口变号点。平值 IV 和 25Δ 偏度（Put − Call）取所选首个月份，使用零利率及平价隐含远期。',
+    '按期权持仓量估算标的变动 1% 时的 Gamma 敞口，Call 记正、Put 记负。IM 使用 MO 期权，BTC、ETH 使用 Binance 期权公布的 Gamma，金额以 USDT 计。',
   parameters: [
     {
       key: 'scope',
@@ -35,9 +35,9 @@ export const gexIndicator: IndicatorDefinition = {
       type: 'select',
       default: 'near',
       options: [
-        { value: 'near', label: '近月 MO' },
-        { value: 'next', label: '次月 MO' },
-        { value: 'both', label: '近月 + 次月 MO' },
+        { value: 'near', label: '最近到期' },
+        { value: 'next', label: '第二个到期日' },
+        { value: 'both', label: '最近两个到期日' },
       ],
     },
     {
@@ -72,7 +72,9 @@ export const gexIndicator: IndicatorDefinition = {
     const panel: IndicatorDashboard = {
       id: 'gex-summary',
       resizable: true,
-      title: 'GEX · MO 期权',
+      title: bars[0].symbol.startsWith('BINANCE.')
+        ? 'GEX · Binance 期权'
+        : 'GEX · MO 期权',
       position: 'top-right',
       rows: [],
     };
@@ -91,7 +93,9 @@ export const gexIndicator: IndicatorDefinition = {
     const gross = s.call !== null && s.put !== null ? s.call - s.put : null;
     const money = (v: number | null) =>
       fmt(v === null ? null : v / 1e8, 2, ' 亿');
-    const month = (e: string) => 'MO' + e.slice(2, 4) + e.slice(5, 7);
+    const crypto = s.currency === 'USDT';
+    const month = (e: string) =>
+      crypto ? e.slice(0, 10) : 'MO' + e.slice(2, 4) + e.slice(5, 7);
     const tenor = s.expiries.map(month).join(' / ');
     const time = clock.format(s.asOf * 1000);
     if (params.showProfile && Array.isArray(s.strikes))
@@ -111,7 +115,7 @@ export const gexIndicator: IndicatorDefinition = {
         },
         { label: '平值 Γ', value: fmt(s.atmGamma, 6) },
         { label: 'Γ 合约', value: s.atmContract?.replace('CFFEX.', '') ?? '—' },
-        { label: '期现基差', value: fmt(basis, 1, ' 点') },
+        ...(crypto ? [] : [{ label: '期现基差', value: fmt(basis, 1, ' 点') }]),
       );
     const drawings: IndicatorDrawing[] = [];
     // The reference levels are known at the end of this minute only.
@@ -150,12 +154,14 @@ export const gexIndicator: IndicatorDefinition = {
     panel.note = [
       time,
       '有效合约 ' + s.covered + '/' + s.contracts,
-      '按持仓估算 · 亿元 / 指数变动 1%',
+      crypto
+        ? '按持仓估算 · 亿 USDT / 指数变动 1%'
+        : '按持仓估算 · 亿元 / 指数变动 1%',
       ...(s.expiries.length > 1
         ? ['隐波与偏度取 ' + month(s.expiries[0])]
         : []),
       ...(s.covered === 0
-        ? ['缺少有效期权报价或持仓量，请检查 MO 品种同步。']
+        ? ['缺少有效期权行情或持仓量。']
         : s.covered < s.contracts
           ? ['敞口按覆盖合约估算。']
           : []),

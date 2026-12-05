@@ -4,6 +4,8 @@ import { procedure, id, threadId, page, perPage } from './base.js';
 import {
   chatSettingsSchema,
   createThreadSchema,
+  threadResultReceiptSchema,
+  type ThreadResultReceipt,
   runInputSchema,
   updateThreadSchema,
   toolResponseSchema,
@@ -14,6 +16,7 @@ import {
   type ChatSettings,
   type ChatSkill,
   type ThreadList,
+  type ThreadSearchPage,
   type ThreadSummary,
   type MessagePage,
 } from '../threads.js';
@@ -52,6 +55,22 @@ export const threadsContract = {
     })
     .input(z.object({ params: z.object({ threadId }) }))
     .output(type<void>()),
+  search: procedure
+    .route({
+      method: 'GET',
+      path: '/threads/search',
+      inputStructure: 'detailed',
+    })
+    .input(
+      z.object({
+        query: z.object({
+          keyword: z.string().trim().min(1).max(200),
+          projectId: threadId.optional(),
+          page,
+        }),
+      }),
+    )
+    .output(type<ThreadSearchPage>()),
   list: procedure
     .meta({ localApi: true })
     .route({
@@ -89,10 +108,30 @@ export const threadsContract = {
       path: '/threads/{threadId}',
       summary:
         '读取线程状态和最近 20 轮展示消息，保留全部用户消息和助手文本，工具组展开时通过 toolGroup 加载详情；较早轮次通过 history 的 summary 视图读取',
+      description:
+        '一次性线程的创建方读取成功结果时可获得 resultReceipt。内置本机 API 脚本自动确认领取；直接调用 HTTP 时先保存所需结果，再提交回执。',
       inputStructure: 'detailed',
     })
     .input(z.object({ params: z.object({ threadId }) }))
-    .output(type<ChatTurnSnapshot>()),
+    .output(type<ChatTurnSnapshot & { resultReceipt?: ThreadResultReceipt }>()),
+  acknowledgeResult: procedure
+    .meta({ localApi: true })
+    .route({
+      method: 'POST',
+      path: '/threads/{threadId}/acknowledge-result',
+      inputStructure: 'detailed',
+      summary: '创建方确认已领取一次性线程的结果，按现有规则清理线程',
+      description:
+        '传入 threads.get 返回的 resultReceipt。内置本机 API 脚本在收到结果后自动确认。',
+      successStatus: 204,
+    })
+    .input(
+      z.object({
+        params: z.object({ threadId }),
+        body: threadResultReceiptSchema,
+      }),
+    )
+    .output(type<void>()),
   summary: procedure
     .meta({ localApi: true })
     .route({

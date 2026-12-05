@@ -9,6 +9,13 @@ import {
 } from '../shared.js';
 import type { QuantConfig } from './config.js';
 import { ReadCache } from './read-cache.js';
+import {
+  BinanceIndicators,
+  optionChainColumns,
+  tradeMinuteColumns,
+  type OptionChain,
+  type TradeMinute,
+} from './binance/indicators.js';
 import { LiveMarket } from './live-market.js';
 import { readContractSpans } from './contract-spans.js';
 import { symbolsWithBars } from './symbols.js';
@@ -24,6 +31,7 @@ import {
 
 /** Only identifiers validated by parseConfig are interpolated; values use CH parameters. */
 export class MarketStore extends ClickHouseClient {
+  readonly binanceIndicators: BinanceIndicators;
   private readonly live = new LiveMarket();
   private readonly readCaches = new Map<
     Engine,
@@ -52,12 +60,17 @@ export class MarketStore extends ClickHouseClient {
   }
 
   clearLive(engine = this.config.engine) {
+    if (engine === 'binance') this.binanceIndicators.retain([]);
     this.readCaches.delete(engine);
     this.live.retainSymbols(engine, []);
   }
 
   constructor(config: QuantConfig) {
     super(config);
+    this.binanceIndicators = new BinanceIndicators(
+      this,
+      config.clickhouseReadOnly,
+    );
   }
   async initialize() {
     if (this.config.clickhouseReadOnly) {
@@ -99,6 +112,14 @@ export class MarketStore extends ClickHouseClient {
       engine LowCardinality(String), symbol LowCardinality(String), ${tickColumns}, version UInt64
     ) ENGINE = ReplacingMergeTree(version) PARTITION BY toYYYYMM(tradingDay)
       ORDER BY (engine, symbol, tradingDay, timeNs, tickId)`);
+    for (const [name, columns] of [
+      ['binance_trade_minutes', tradeMinuteColumns],
+      ['binance_option_chains', optionChainColumns],
+    ])
+      await this.request(`CREATE TABLE IF NOT EXISTS ${this.table(name)} (
+        engine LowCardinality(String), symbol LowCardinality(String), ${columns}, version UInt64
+      ) ENGINE = ReplacingMergeTree(version) PARTITION BY toYYYYMM(toDateTime(time,'UTC'))
+        ORDER BY (engine,symbol,time)`);
   }
   async write(
     engine: Engine,
@@ -107,10 +128,13 @@ export class MarketStore extends ClickHouseClient {
     orderBooks: OrderBook[] = [],
     ownerId?: string,
     ticks: Tick[] = [],
+    tradeMinutes: TradeMinute[] = [],
+    optionChains: OptionChain[] = [],
   ) {
     if (this.config.clickhouseReadOnly) {
       this.readCaches.delete(engine);
       this.live.update(engine, quotes, bars, orderBooks);
+      this.binanceIndicators.update(tradeMinutes, optionChains);
       return;
     }
     const version = Date.now();
@@ -120,10 +144,25 @@ export class MarketStore extends ClickHouseClient {
       ['bars', bars],
       ['order_books', orderBooks],
       ['ticks', ticks],
+      ['binance_trade_minutes', tradeMinutes],
+      [
+        'binance_option_chains',
+        optionChains.map((c) => ({ ...c, chain: JSON.stringify(c.chain) })),
+      ],
     ] as const) {
       if (!rows.length) continue;
       const body = rows
-        .map((row) => JSON.stringify({ ...row, engine, version }))
+        .map((row) =>
+          JSON.stringify({
+            ...row,
+            engine,
+            // A retried partial page must never replace a later or finalized minute.
+            version:
+              'lastId' in row
+                ? (row.lastId + 1) * 2 + Number(row.through >= row.time + 60)
+                : version,
+          }),
+        )
         .join('\n');
       if (ownerId) {
         // Fencing is checked inside the insert, serialized with lease changes.
@@ -150,8 +189,17 @@ export class MarketStore extends ClickHouseClient {
       if (table === 'quotes') cache.quotes.clear();
       if (table === 'order_books') cache.books.clear();
     }
+    this.binanceIndicators.update(tradeMinutes, optionChains);
   }
-  private inputSchema(table: 'quotes' | 'bars' | 'order_books' | 'ticks') {
+  private inputSchema(
+    table:
+      | 'quotes'
+      | 'bars'
+      | 'order_books'
+      | 'ticks'
+      | 'binance_trade_minutes'
+      | 'binance_option_chains',
+  ) {
     const prefix = 'engine String, symbol String';
     const columns = {
       quotes:
@@ -160,10 +208,13 @@ export class MarketStore extends ClickHouseClient {
       order_books:
         'snapshotId UUID, sourceTime Nullable(Float64), receivedAt Float64, timePrecision String, bidPrices Array(Nullable(Float64)), bidVolumes Array(Nullable(Float64)), askPrices Array(Nullable(Float64)), askVolumes Array(Nullable(Float64)), volumeUnit String, underlying String',
       ticks: tickColumns,
+      binance_trade_minutes: tradeMinuteColumns,
+      binance_option_chains: optionChainColumns,
     };
     return `'${prefix}, ${columns[table]}, version UInt64'`;
   }
   retainSymbols(engine: Engine, symbols: string[]) {
+    if (engine === 'binance') this.binanceIndicators.retain(symbols);
     if (this.live.retainSymbols(engine, symbols))
       this.readCaches.delete(engine);
   }

@@ -3,12 +3,18 @@ import { indexOptionSeries } from './option-families.js';
 export const GEX_SPOT = 'SSE.000852';
 export const gexScopes = ['near', 'next', 'both'] as const;
 export type GexScope = (typeof gexScopes)[number];
+export function isBinanceAnalytics(symbol: string) {
+  return symbol === 'BINANCE.BTCUSDT' || symbol === 'BINANCE.ETHUSDT';
+}
 export function supportsGex(symbol: string) {
-  return indexOptionSeries(symbol)?.option === 'MO';
+  return (
+    isBinanceAnalytics(symbol) || indexOptionSeries(symbol)?.option === 'MO'
+  );
 }
 
 /** Snapshot time is the end of the completed market minute, in epoch seconds. */
 export interface GexSnapshot {
+  currency?: 'USDT';
   asOf: number;
   expiries: string[];
   spot: number;

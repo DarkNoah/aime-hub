@@ -3,10 +3,17 @@ import { z } from 'zod';
 import { parseBasisReferences } from '../rolling-basis.js';
 import type { PluginConfig } from '@app/plugin-sdk';
 
+function validBinanceProxy(value: string) {
+  if (!/^(?:https?|socks5h?):\/\/[^/?#\\\s]+\/?$/i.test(value)) return false;
+  const url = URL.parse(value);
+  return Boolean(url?.hostname) && url?.port !== '0';
+}
+
 const schema = z
   .object({
     engine: z.enum(['tqsdk', 'tushare', 'tdx']),
     binanceEnabled: z.boolean().default(true),
+    binanceProxyUrl: z.string().trim().optional(),
     basisSpotReferences: z.string().optional(),
     clickhouseUrl: z.url().refine((value) => {
       const url = new URL(value);
@@ -47,6 +54,16 @@ const schema = z
     maxSubscriptions: z.number().int().min(1).max(500),
   })
   .superRefine((value, ctx) => {
+    if (
+      value.binanceEnabled &&
+      value.binanceProxyUrl &&
+      !validBinanceProxy(value.binanceProxyUrl)
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['binanceProxyUrl'],
+        message: '请填写有效的 HTTP、HTTPS、SOCKS5 或 SOCKS5H 代理地址',
+      });
     try {
       parseBasisReferences(value.basisSpotReferences ?? '');
     } catch (error) {

@@ -8,6 +8,9 @@ export interface OptionMark {
   multiplier: number;
   price: number | null;
   oi: number | null;
+  gamma?: number | null;
+  iv?: number | null;
+  delta?: number | null;
 }
 
 const density = (x: number) => Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
@@ -105,7 +108,12 @@ interface Leg {
 
 function wingIv(legs: Leg[], right: 'C' | 'P') {
   const wing = legs
-    .filter((l) => l.mark.right === right)
+    .filter(
+      (l) =>
+        l.mark.right === right &&
+        Number.isFinite(l.iv) &&
+        Number.isFinite(l.delta),
+    )
     .sort((a, b) => a.delta - b.delta);
   const i = wing.findIndex((l) => l.delta >= 0.25);
   if (i < 0) return null;
@@ -170,13 +178,19 @@ export function calculateGex(
   asOf: number,
   spot: number,
   future: number,
+  market: 'mo' | 'binance' = 'mo',
 ): GexSnapshot {
   const legs: Leg[] = [];
   const byStrike = new Map<number, GexStrike>();
   for (const expiry of expiries) {
-    const years = (expiryClose(expiry) - asOf) / (365 * 86400);
+    const exchangeGreeks = market === 'binance';
+    const expirySeconds = exchangeGreeks
+      ? Date.parse(expiry) / 1000
+      : expiryClose(expiry);
+    const years = (expirySeconds - asOf) / (365 * 86400);
     const chain = options.filter((o) => o.expiry === expiry);
-    const forward = parityForward(chain, spot);
+    const forward =
+      parityForward(chain, spot) ?? (exchangeGreeks ? spot : null);
     for (const mark of chain) {
       const row = byStrike.get(mark.strike) ?? {
         strike: mark.strike,
@@ -187,10 +201,17 @@ export function calculateGex(
       row.contracts++;
       byStrike.set(mark.strike, row);
       if (!forward || !(years > 0)) continue;
-      const width = impliedWidth(forward, mark, years);
+      const width = exchangeGreeks
+        ? mark.iv && mark.iv > 0
+          ? mark.iv * Math.sqrt(years)
+          : NaN
+        : impliedWidth(forward, mark, years);
       if (width === null) continue;
       const d1 = Math.log(forward / mark.strike) / width + width / 2;
-      const gamma = (density(d1) * forward) / (width * spot * spot);
+      const gamma = exchangeGreeks
+        ? mark.gamma
+        : (density(d1) * forward) / (width * spot * spot);
+      if (gamma == null || !Number.isFinite(gamma) || gamma < 0) continue;
       const exposure =
         mark.oi !== null &&
         Number.isFinite(mark.oi) &&
@@ -207,7 +228,9 @@ export function calculateGex(
         forward,
         width,
         iv: width / Math.sqrt(years),
-        delta: cdf(mark.right === 'C' ? d1 : -d1),
+        delta: exchangeGreeks
+          ? Math.abs(mark.delta ?? NaN)
+          : cdf(mark.right === 'C' ? d1 : -d1),
         gamma,
         exposure,
       });
@@ -243,7 +266,9 @@ export function calculateGex(
         a.mark.right.localeCompare(b.mark.right),
     )[0];
   const pair = atm
-    ? tenor.filter((l) => l.mark.strike === atm.mark.strike)
+    ? tenor.filter(
+        (l) => l.mark.strike === atm.mark.strike && Number.isFinite(l.iv),
+      )
     : [];
   const p = wingIv(tenor, 'P'),
     c = wingIv(tenor, 'C');
@@ -263,7 +288,7 @@ export function calculateGex(
     callWall: call.wall,
     putWall: put.wall,
     flip:
-      call.wall && put.wall
+      call.wall && put.wall && positive.every((l) => Number.isFinite(l.width))
         ? nearestFlip(
             positive,
             spot,

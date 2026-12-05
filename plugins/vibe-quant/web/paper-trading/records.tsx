@@ -9,11 +9,10 @@ import {
   TabsTrigger,
 } from '@app/plugin-ui';
 import {
-  entryFeeShare,
+  paperReturn,
   paperFutureMarginRate,
   type paperLedger,
-  paperPnl,
-  shanghaiDay,
+  valuePaperPositions,
   type PaperFill,
   type PaperMark,
   type PaperPosition,
@@ -52,15 +51,6 @@ function signedValue(v: number | null, format = number) {
   );
 }
 
-function fillReturn(
-  fill: PaperPosition['cost'],
-  quantity: number,
-  pnl: number | null,
-) {
-  const cost = fill.entryPrice * quantity * fill.multiplier;
-  return pnl !== null && cost > 0 ? pnl / cost : null;
-}
-
 function ReturnMetric({ live, rate }: { live: boolean; rate: number | null }) {
   return (
     <dl className="ml-auto text-right">
@@ -95,37 +85,10 @@ export function PaperRecords({
 }) {
   const [page, setPage] = useState(0);
   const { positions, realized } = ledger;
-  const liveRates = new Map<string, number | null>();
-  const valued = positions.map((position) => {
-    const { entry } = position;
-    const mark = entry.engine === engine ? marks?.get(entry.symbol) : undefined;
-    let pnl: number | null = 0;
-    for (const lot of position.lots) {
-      const current =
-        mark &&
-        (engine === 'tdx'
-          ? shanghaiDay(mark.time) >= shanghaiDay(lot.entry.quoteTime)
-          : mark.time >= lot.entry.quoteTime);
-      const lotPnl = current
-        ? paperPnl(lot.entry, lot.remaining, mark.price) -
-          entryFeeShare(lot.entry, lot.remaining)
-        : null;
-      liveRates.set(lot.entry.id, fillReturn(lot.entry, lot.remaining, lotPnl));
-      pnl = pnl === null || lotPnl === null ? null : pnl + lotPnl;
-    }
-    const returnRate = fillReturn(position.cost, position.remaining, pnl);
-    return {
-      position,
-      entry,
-      mark: pnl === null ? undefined : mark,
-      pnl,
-      returnRate,
-    };
-  });
-  const floating = valued.every((row) => row.pnl !== null)
-    ? valued.reduce((sum, row) => sum + row.pnl!, 0)
-    : null;
-  const total = floating === null ? null : realized + floating;
+  const { valued, liveRates, floating, total } = valuePaperPositions(
+    ledger,
+    (entry) => (entry.engine === engine ? marks?.get(entry.symbol) : undefined),
+  );
   const start = Math.max(0, fills.length - page * 20);
   return (
     <section className="min-w-0 space-y-3">
@@ -284,7 +247,7 @@ export function PaperRecords({
                       live={liveRate !== undefined}
                       rate={
                         liveRate === undefined
-                          ? fillReturn(f, f.quantity, realizedPnl)
+                          ? paperReturn(f, f.quantity, realizedPnl)
                           : liveRate
                       }
                     />

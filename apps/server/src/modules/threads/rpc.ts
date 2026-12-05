@@ -1,3 +1,4 @@
+import type { ThreadSearchService } from './search.js';
 import { rpc, required } from '../../rpc/context.js';
 import type { ThreadService } from './service.js';
 import type { LanguageModelService } from '../models/language-model.js';
@@ -5,6 +6,7 @@ import type { LanguageModelService } from '../models/language-model.js';
 export function threadRouter(
   service?: ThreadService,
   models?: LanguageModelService,
+  search?: ThreadSearchService,
 ) {
   const p = rpc.threads;
   const threads = () => required(service);
@@ -33,6 +35,9 @@ export function threadRouter(
     removeArchived: p.removeArchived.handler(({ context, input }) =>
       threads().deleteArchivedThread(context.userId, input.params.threadId),
     ),
+    search: p.search.handler(({ context, input }) =>
+      required(search).search(context.userId, input.query),
+    ),
     list: p.list.handler(({ context, input }) =>
       threads().listThreads(
         context.userId,
@@ -43,10 +48,23 @@ export function threadRouter(
       ),
     ),
     create: p.create.handler(({ context, input }) =>
-      threads().createThread(context.userId, input.body),
+      threads().createThread(context.userId, {
+        ...input.body,
+        callerThreadId: context.callerThreadId,
+      }),
     ),
     get: p.get.handler(({ context, input }) =>
-      threads().getThreadOverview(context.userId, input.params.threadId),
+      threads().getThreadOverview(
+        context.userId,
+        input.params.threadId,
+        context.callerThreadId,
+      ),
+    ),
+    acknowledgeResult: p.acknowledgeResult.handler(({ context, input }) =>
+      threads().deleteThread(context.userId, input.params.threadId, {
+        callerThreadId: context.callerThreadId,
+        receipt: input.body,
+      }),
     ),
     summary: p.summary.handler(({ context, input }) =>
       threads().getThreadSummary(context.userId, input.params.threadId),

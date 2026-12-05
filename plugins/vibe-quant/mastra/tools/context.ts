@@ -15,8 +15,13 @@ import type { ChartExtrasRequest } from '../../server/chart-image/context.js';
 import type { ChartImageExtras } from '../../chart-image.js';
 
 import type { PaperStrategyStore } from '../../server/paper-strategies/store.js';
+import {
+  TradeError,
+  type PaperMarket,
+} from '../../server/paper-trading/orders.js';
 
 export interface QuantDependencies {
+  paperMarket: PaperMarket;
   paper?: PaperStrategyStore;
   chartExtras: (request: ChartExtrasRequest) => Promise<ChartImageExtras>;
   market: Pick<MarketStore, 'bars'>;
@@ -87,6 +92,7 @@ export function quantToolContext(
       if (signal?.aborted)
         return { cancelled: true as const, message: '用户中止了操作' };
       if (error instanceof StrategyError) return { error: error.code };
+      if (error instanceof TradeError) return { error: error.message };
       if (error instanceof FactorError)
         return { error: 'FACTOR_ERROR', message: error.message };
       if (error instanceof ZodError)

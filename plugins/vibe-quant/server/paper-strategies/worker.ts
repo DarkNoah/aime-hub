@@ -331,6 +331,13 @@ export class PaperStrategyWorker {
     notice?: string | null,
   ) {
     await this.db.transaction(async (tx) => {
+      // Account deletion cascades to registrations. Take locks in that same
+      // order when a strategy may write a fill for this account.
+      if (actions.some(({ action }) => action.type !== 'trigger')) {
+        await tx.query(`SELECT id FROM ${groups} WHERE id=$1 FOR UPDATE`, [
+          row.group_id,
+        ]);
+      }
       const [current] = await tx.query(
         `SELECT id FROM ${registrations}
         WHERE id=$1 AND worker=$2 AND cursor IS NOT DISTINCT FROM $3 AND stopped_at IS NULL AND fault IS NULL

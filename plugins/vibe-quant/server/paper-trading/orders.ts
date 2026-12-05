@@ -65,16 +65,30 @@ export async function paperOrderQuote(
   return { instrument, mark: marks.find((row) => row.symbol === symbol) };
 }
 
+export async function accountFills(
+  db: Pick<EntityManager, 'query'>,
+  groupId: string,
+) {
+  const rows = await db.query<{ fill: PaperFill }[]>(
+    `SELECT ${fillColumns} FROM ${fills} WHERE group_id=$1 ORDER BY sequence`,
+    [groupId],
+  );
+  return rows.map((row) => row.fill);
+}
+
 export async function recordPaperOrder(
   tx: EntityManager,
   market: PaperMarket,
   owner: string,
   groupId: string,
-  input: z.infer<typeof orderSchema>,
+  input:
+    | z.infer<typeof orderSchema>
+    | { id: string; entryId: string; quantity?: number },
   strategy?: { id: string; name: string; direction: 'long' | 'short' },
   observation?: Awaited<ReturnType<typeof paperOrderQuote>>,
 ): Promise<PaperFill> {
-  const { engine, id, entryId, symbol, side, quantity } = input;
+  const { id, entryId } = input;
+  const contract = 'symbol' in input ? input : undefined;
   const [owned] = await tx.query<
     { name: string; settings: PaperAccountSettings }[]
   >(
@@ -89,39 +103,41 @@ export async function recordPaperOrder(
   if (prior) {
     const old = prior.fill;
     if (
-      old.engine !== engine ||
-      old.symbol !== symbol ||
-      old.side !== side ||
-      old.quantity !== quantity ||
+      (contract &&
+        (old.engine !== contract.engine ||
+          old.symbol !== contract.symbol ||
+          old.side !== contract.side)) ||
+      (input.quantity !== undefined && old.quantity !== input.quantity) ||
+      (input.quantity === undefined) !== (old.closeAll === true) ||
       old.entryId !== (entryId ?? null)
     )
       throw new TradeError('PAPER_ORDER_CONFLICT');
     return old;
   }
+  const { settings } = owned;
+  const ledger = paperLedger(await accountFills(tx, groupId));
+  const position = entryId
+    ? ledger.positions.find(({ entry }) => entry.id === entryId)
+    : undefined;
+  const target = contract ?? position?.entry;
+  const quantity = input.quantity ?? position?.remaining;
+  if (!target || quantity === undefined)
+    throw new TradeError('PAPER_POSITION_CHANGED');
+  const { engine, symbol, side } = target;
   if (engine !== marketEngine(market.config, symbol))
     throw new TradeError('PAPER_ENGINE_CHANGED');
-  const { settings } = owned;
-  const rows = await tx.query<{ fill: PaperFill }[]>(
-    `SELECT ${fillColumns} FROM ${fills} WHERE group_id=$1 ORDER BY sequence`,
-    [groupId],
-  );
-  const ledger = paperLedger(rows.map((row) => row.fill));
-  let closing: ReturnType<typeof paperCloseLots>;
-  if (entryId) {
-    const position = ledger.positions.find(
-      ({ entry }) =>
-        entry.id === entryId &&
-        entry.engine === engine &&
-        entry.symbol === symbol &&
-        entry.side === side,
-    );
-    closing = position && paperCloseLots(position, quantity);
-    if (
-      !closing ||
-      (strategy && position?.entry.strategyName !== strategy.name)
-    )
-      throw new TradeError('PAPER_POSITION_CHANGED');
-  }
+  const closing = position && paperCloseLots(position, quantity);
+  if (
+    entryId &&
+    (!closing ||
+      !position ||
+      position.entry.engine !== engine ||
+      position.entry.symbol !== symbol ||
+      position.entry.side !== side ||
+      (strategy && position.entry.strategyName !== strategy.name))
+  )
+    throw new TradeError('PAPER_POSITION_CHANGED');
+  if (quantity > 2147483647) throw new TradeError('PAPER_INVALID_ORDER');
   const { instrument, mark } =
     observation ?? (await paperOrderQuote(market, engine, symbol));
   if (
@@ -176,6 +192,7 @@ export async function recordPaperOrder(
     throw new TradeError('PAPER_INSUFFICIENT_FUNDS');
   const opened = closing?.lots[0].entry;
   const details = {
+    ...(input.quantity === undefined && { closeAll: true }),
     ...(opened?.strategyName && {
       strategyName: opened.strategyName,
       strategyId: opened.strategyId,

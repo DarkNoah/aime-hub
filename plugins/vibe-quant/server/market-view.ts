@@ -22,7 +22,12 @@ import { readMonitorMarketBars } from './signals/market.js';
 import { StrategyError } from './strategies/schema.js';
 import { basisProduct, parseBasisReferences } from '../rolling-basis.js';
 import { basisQuery, readRollingBasis } from './rolling-basis.js';
-import { gexScopes, supportsGex, type GexResult } from '../gex.js';
+import {
+  gexScopes,
+  isBinanceAnalytics,
+  supportsGex,
+  type GexResult,
+} from '../gex.js';
 import { readGex } from './gex/snapshot.js';
 import { ReadCache } from './read-cache.js';
 
@@ -53,12 +58,16 @@ export function marketViewRoutes(
     const { config, state, store } = get();
     const { symbol, scope } = query.data;
     const engine = marketEngine(config, symbol);
-    if (engine !== 'tqsdk' || !supportsGex(symbol))
+    if (!supportsGex(symbol) || (engine !== 'tqsdk' && engine !== 'binance'))
       return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
     if (!(await state.viewInstrument(engine, symbol)))
       return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
     const minute =
       Math.floor(Math.min(query.data.asOf, Date.now() / 1000) / 60) * 60;
+    if (engine === 'binance')
+      return c.json(
+        await store.binanceIndicators.exposure(symbol, minute, scope),
+      );
     let cache = gexCache.get(store);
     if (!cache) {
       cache = new ReadCache(12_000, 128);
@@ -250,6 +259,16 @@ export function marketViewRoutes(
     const engine = marketEngine(config, symbol.data);
     if (!(await state.viewInstrument(engine, symbol.data)))
       return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
+    if (isBinanceAnalytics(symbol.data))
+      return c.json(
+        await store.binanceIndicators.footprint(
+          symbol.data,
+          query.data.starts,
+          query.data.duration,
+          Date.now() / 1000,
+          query.data.ends,
+        ),
+      );
     if (symbol.data.startsWith('BINANCE.'))
       return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
     return c.json(

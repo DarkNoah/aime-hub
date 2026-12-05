@@ -41,6 +41,8 @@ node "$APP_API_SCRIPT" call agents.available "$(node -e 'console.log(JSON.string
 
 - 查找已有线程，使用 `threads.list`；默认是当前用户个人线程。查询项目线程时指定项目，插件专属线程按插件筛选。先查真实 ID，再操作；分页从 0 开始，按 `hasMore` 翻页。
 - 创建新会话用 `threads.create`；它只创建线程，不自动发送消息。用户明确要求发送内容或执行任务后，才调用 `threads.run`。
+- 一次性任务可在 `threads.create` 的 `body` 传 `"cleanupAfterResult": true`，省略或传 `false` 会保留线程。由创建它的聊天以同一用户身份调用 `threads.get`。本机 API 脚本收到成功轮次的非空助手文本后会自动确认领取。个人线程进入归档，可恢复。项目线程删除，保留共享工作区。若需保留工具详情或附件，先通过 `threads.turn` 等接口保存内容，再领取最终结果。轮询进度使用 `threads.summary`。
+- 领取成功时脚本返回原结果和 `resultCleanup`（`archived` 或 `deleted`）。`unconfirmed` 表示结果已读到、清理未获确认，可检查线程状态。直接使用 HTTP 的调用方应先保存结果，再把响应中的 `resultReceipt` 原样提交给 `threads.acknowledgeResult`；该回执只对同一线程的同一版结果有效。
 - 发送前用 `threads.summary` 读取目标线程的状态和设置，沿用其中的模型、Agent 和推理设置，除非用户要求修改。该接口不加载消息历史。按 `describe threads.run` 构造请求体，每条新消息提供唯一消息 ID（例如 UUID）与消息内容。通用调用器不生成业务字段，也不补写模型设置。
 - 发送返回 202 表示已接收，运行中可能排队，不表示回复完成。用 `threads.summary` 仅读取状态，或 `threads.get` 读取状态和最近 20 轮展示消息（`turns`）：保留用户消息、全部助手文本及需要直接展示的工具卡，普通工具仅返回 `data-tool-group` 占位，不包含输入输出。需要某组详情时调用 `threads.toolGroup`，传入 `threadId`、`turnId`、占位中的 `groupId`、轮次 `cursor`，用 `page` 分页（每页最多 20 个内容块）；较早轮次使用 `threads.history` 的 `view: "summary"` 和 `cursor`。遇到暂停、等待用户或失败时报告，不无限轮询。不要向当前线程重复发送正在执行的任务。
 - 查历史消息使用 `threads.history`，不是 SSE 消息接口。读取更早的完整消息页时沿用首个响应的 `anchor`；摘要视图按 `cursor` 翻页，详情使用 `threads.turn`。

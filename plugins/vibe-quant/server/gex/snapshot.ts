@@ -1,5 +1,6 @@
 import {
   GEX_SPOT,
+  isBinanceAnalytics,
   supportsGex,
   type GexResult,
   type GexScope,
@@ -9,7 +10,8 @@ import type { MarketStore } from '../clickhouse.js';
 import { ClickHouseError } from '../clickhouse-client.js';
 import { calculateGex, expiryClose, type OptionMark } from './calculation.js';
 
-type Source = Pick<MarketStore, 'table' | 'rows' | 'bars' | 'minuteSnapshot'>;
+type Source = Pick<MarketStore, 'table' | 'rows' | 'bars' | 'minuteSnapshot'> &
+  Partial<Pick<MarketStore, 'binanceIndicators'>>;
 const localDay = (seconds: number) =>
   new Date((seconds + 8 * 3600) * 1000).toISOString().slice(0, 10);
 
@@ -67,6 +69,13 @@ export async function readGex(
   scope: GexScope,
   signal: AbortSignal,
 ): Promise<GexResult> {
+  signal.throwIfAborted();
+  if (isBinanceAnalytics(symbol))
+    return (
+      store.binanceIndicators?.exposure(symbol, asOf, scope) ?? {
+        message: 'Binance 期权行情暂不可用。',
+      }
+    );
   if (!supportsGex(symbol))
     return { message: 'GEX 适用于 IM 合约及 IM 主连。' };
   if (asOf < 60) return { message: '所选时点缺少已结束的交易分钟。' };

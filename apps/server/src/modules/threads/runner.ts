@@ -453,7 +453,7 @@ export function createChatRunner(
           filesystem,
           environmentVariables,
           (authorId) => ({
-            ...localApi?.environment(authorId),
+            ...localApi?.environment(authorId, thread.id),
             APP_THREAD_ID: thread.id,
             APP_PROJECT_ID: projectId ?? '',
           }),

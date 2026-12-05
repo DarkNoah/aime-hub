@@ -84,6 +84,13 @@ export function ProjectActions({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          <DropdownMenuItem
+            onSelect={() => void update('pin')}
+            disabled={pending}
+          >
+            {project.pinned ? <PinOff /> : <Pin />}
+            {t(project.pinned ? 'projects.unpin' : 'projects.pin')}
+          </DropdownMenuItem>
           {showOpen && (
             <DropdownMenuItem asChild>
               <Link
@@ -105,13 +112,6 @@ export function ProjectActions({
               {t('projects.edit')}
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem
-            onSelect={() => void update('pin')}
-            disabled={pending}
-          >
-            {project.pinned ? <PinOff /> : <Pin />}
-            {t(project.pinned ? 'projects.unpin' : 'projects.pin')}
-          </DropdownMenuItem>
           {project.role !== 'member' && (
             <>
               <DropdownMenuSeparator />

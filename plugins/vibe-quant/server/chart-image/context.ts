@@ -14,6 +14,7 @@ import type { MarketStore } from '../clickhouse.js';
 import type { QuantConfig } from '../config.js';
 import { readRollingBasis } from '../rolling-basis.js';
 import { readGex } from '../gex/snapshot.js';
+import { isBinanceAnalytics, supportsGex } from '../../gex.js';
 import { replayBarEnd } from '../../replay-types.js';
 import type { TradeReader } from '../trades/service.js';
 import { footprintWindows, type FootprintData } from '../../footprint.js';
@@ -38,21 +39,32 @@ export async function readChartExtras(
   const { time: first, symbol, duration } = bars[0];
   const engine = marketEngine(config, symbol);
   const last = bars.at(-1)!.time;
-  if (engine !== 'binance' && indicators.includes('footprint')) {
+  if (
+    (engine !== 'binance' || isBinanceAnalytics(symbol)) &&
+    indicators.includes('footprint')
+  ) {
     const result: FootprintData = { bars: [], warnings: [] };
     for (const starts of footprintWindows(
       bars.map((b) => b.time),
       duration,
     )) {
-      const batch = await readFootprint(
-        store,
-        symbol,
-        starts,
-        duration,
-        trades,
-        signal,
-        asOf,
-      );
+      signal.throwIfAborted();
+      const batch = isBinanceAnalytics(symbol)
+        ? await store.binanceIndicators.footprint(
+            symbol,
+            starts,
+            duration,
+            asOf,
+          )
+        : await readFootprint(
+            store,
+            symbol,
+            starts,
+            duration,
+            trades,
+            signal,
+            asOf,
+          );
       result.bars.push(...batch.bars);
       result.warnings.push(...batch.warnings);
     }
@@ -63,7 +75,7 @@ export async function readChartExtras(
   }
   if (indicators.includes('gex')) {
     extras.gex =
-      engine === 'tqsdk'
+      supportsGex(symbol) && (engine === 'tqsdk' || engine === 'binance')
         ? await readGex(
             store,
             symbol,
@@ -71,7 +83,7 @@ export async function readChartExtras(
             'near',
             signal,
           )
-        : { message: 'GEX 需要 TqSdk 的 IM / MO 行情。' };
+        : { message: 'GEX 适用于 IM 和 Binance BTC、ETH。' };
   }
   if (engine !== 'binance' && indicators.includes(volumeProfileIndicator.id)) {
     const settings = defaultParameters(volumeProfileIndicator);

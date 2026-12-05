@@ -401,6 +401,7 @@ function ExistingChat({
               <ChatComposer
                 className={chatContentClassName}
                 threadId={threadId}
+                projectId={chat.thread.projectId ?? projectId}
                 disabled={!chat.connected}
                 running={running}
                 stopping={stopping}

@@ -1,3 +1,4 @@
+import type { ThreadSearchService } from './modules/threads/search.js';
 import type { ChannelService } from './modules/channels/service.js';
 import { channelRouter } from './modules/channels/rpc.js';
 import { channelRoutes } from './modules/channels/routes.js';
@@ -87,6 +88,7 @@ export function createApp(
   providers?: { service: ProviderService; webOrigin: WebOrigins },
   chat?: {
     threads: ThreadService;
+    threadSearch?: ThreadSearchService;
     issues?: IssueService;
     models: LanguageModelService;
     webOrigin: WebOrigins;
@@ -189,7 +191,7 @@ export function createApp(
     knowledge: knowledgeRouter(knowledge),
     usage: usageRouter(usage?.service),
     providers: providerRouter(providers?.service),
-    threads: threadRouter(chat?.threads, chat?.models),
+    threads: threadRouter(chat?.threads, chat?.models, chat?.threadSearch),
     projects: projectRouter(chat?.projects, chat?.threads, chat?.models),
     skills: skillRouter(skills?.service, chat?.users),
     personalSkills: personalSkillRouter(skills?.service, chat?.projects),

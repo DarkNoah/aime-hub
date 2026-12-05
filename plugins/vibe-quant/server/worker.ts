@@ -19,6 +19,11 @@ import { ensurePython } from './python.js';
 import type { MarketBatch } from './sdk/feed.js';
 import type { ProductSyncStore } from './product-sync/store.js';
 import type { ProductSyncResult } from '../product-sync-types.js';
+import type {
+  TradeMinute,
+  OptionChain,
+  TradeHistory,
+} from './binance/indicators.js';
 
 type SubscriptionPlan = {
   symbols: string[];
@@ -26,6 +31,9 @@ type SubscriptionPlan = {
   products: Record<string, number>;
   references: string[];
   barTimes?: Record<string, Record<string, number>>;
+  tradeMinutes?: Record<string, TradeMinute>;
+  tradeHistory?: Record<string, TradeHistory>;
+  optionTimes?: Record<string, number>;
 };
 
 type Event =
@@ -37,6 +45,8 @@ type Event =
       bars: Bar[];
       orderBooks?: OrderBook[];
       ticks?: Tick[];
+      tradeMinutes?: TradeMinute[];
+      optionChains?: OptionChain[];
       progress?: ProductSyncResult[];
     }
   | {
@@ -45,6 +55,13 @@ type Event =
       message: string;
       active: number;
     };
+
+function indicatorRows(event: Extract<Event, { type: 'data' }>) {
+  return (
+    (event.tradeMinutes ?? []).reduce((n, r) => n + 1 + r.prices.length, 0) +
+    (event.optionChains ?? []).reduce((n, r) => n + 1 + r.chain.length, 0)
+  );
+}
 
 export class SyncWorker {
   private readonly instanceId = randomUUID();
@@ -141,10 +158,18 @@ export class SyncWorker {
       this.config.engine === 'binance'
         ? {
             engine: 'binance',
+            binanceProxyUrl: this.config.binanceProxyUrl,
             historyBars: this.config.historyBars,
+            tradeHistoryBars: this.config.clickhouseReadOnly
+              ? Math.min(180, this.config.historyBars)
+              : this.config.historyBars,
             pollSeconds: this.config.pollSeconds,
           }
-        : { ...this.config, clickhousePassword: undefined };
+        : {
+            ...this.config,
+            clickhousePassword: undefined,
+            binanceProxyUrl: undefined,
+          };
     child.stdin.on('error', () => {});
     const liveControl =
       this.config.engine === 'tqsdk' || this.config.engine === 'binance';
@@ -194,7 +219,8 @@ export class SyncWorker {
             : event.quotes.length +
               event.bars.length +
               (event.orderBooks?.length ?? 0) +
-              (event.ticks?.length ?? 0);
+              (event.ticks?.length ?? 0) +
+              indicatorRows(event);
         this.pending.push(event);
         this.pendingRows += count;
         // Backpressure bounds memory while retaining the queued batch for retries.
@@ -273,6 +299,8 @@ export class SyncWorker {
     const orderBooks: OrderBook[] = [];
     const bars = new Map<string, Bar>();
     const ticks = new Map<string, Tick>();
+    const tradeMinutes = new Map<string, TradeMinute>();
+    const optionChains: OptionChain[] = [];
     const progress = new Map<string, ProductSyncResult>();
     for (const event of batch) {
       if (event.type === 'catalog') {
@@ -298,6 +326,9 @@ export class SyncWorker {
           );
         }
         quotes.push(...event.quotes);
+        for (const row of event.tradeMinutes ?? [])
+          tradeMinutes.set(row.symbol + ':' + row.time, row);
+        optionChains.push(...(event.optionChains ?? []));
         orderBooks.push(...(event.orderBooks ?? []));
         for (const bar of event.bars)
           bars.set(`${bar.symbol}:${bar.duration}:${bar.time}`, bar);
@@ -315,6 +346,8 @@ export class SyncWorker {
       orderBooks,
       this.instanceId,
       [...ticks.values()],
+      [...tradeMinutes.values()],
+      optionChains,
     );
     if (!this.config.clickhouseReadOnly) {
       // Advance only after every corresponding candle passed the writer lease fence.
@@ -339,7 +372,14 @@ export class SyncWorker {
       while (this.tickChecks.size > this.config.maxSubscriptions * 2)
         this.tickChecks.delete(this.tickChecks.keys().next().value!);
     }
-    if (quotes.length || bars.size || orderBooks.length || ticks.size) {
+    if (
+      quotes.length ||
+      bars.size ||
+      orderBooks.length ||
+      ticks.size ||
+      tradeMinutes.size ||
+      optionChains.length
+    ) {
       this.status.lastReceivedAt = new Date().toISOString();
       if (!this.config.clickhouseReadOnly)
         this.status.lastWriteAt = this.status.lastReceivedAt;
@@ -354,7 +394,8 @@ export class SyncWorker {
             ? event.quotes.length +
               event.bars.length +
               (event.orderBooks?.length ?? 0) +
-              (event.ticks?.length ?? 0)
+              (event.ticks?.length ?? 0) +
+              indicatorRows(event)
             : 0),
       0,
     );
@@ -463,6 +504,13 @@ export class SyncWorker {
               plan.barTimes = await this.store.latestBarTimes(
                 this.config.engine,
                 added,
+              );
+              Object.assign(
+                plan,
+                await this.store.binanceIndicators.seeds(
+                  added,
+                  this.config.historyBars,
+                ),
               );
               this.requested = next;
             }

@@ -1,6 +1,7 @@
 import type { PluginContext } from '@app/plugin-sdk/server';
 import { quantAgent } from './agents/quant-agent.js';
 import { createPaperStrategyTools } from './tools/paper-strategies.js';
+import { PaperOrderTool, PaperPositionsTool } from './tools/paper-trading.js';
 import { createStrategyTools } from './tools/strategies.js';
 import { createBacktestTools } from './tools/backtests.js';
 import { createNewsTools } from './tools/news.js';
@@ -25,6 +26,8 @@ export function createQuantMastra(
       new MarketChartImageTool(context, get),
       new ChartIndicatorsTool(context, get),
       ...createPaperStrategyTools(context, get),
+      new PaperOrderTool(context, get),
+      new PaperPositionsTool(context, get),
       ...createStrategyTools(context, get),
       ...createBacktestTools(context, get),
       ...createNewsTools(context, get),

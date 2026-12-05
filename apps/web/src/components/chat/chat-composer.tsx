@@ -164,7 +164,7 @@ export function ChatComposer({
   usage?: ChatUsage | null;
   threadId?: string;
   ensureUploadThread?: (settings: ChatSettings) => Promise<string>;
-  projectId?: string;
+  projectId: string | undefined;
   goal?: ThreadGoal | null;
   onClearGoal?: () => Promise<void>;
   disabled?: boolean;

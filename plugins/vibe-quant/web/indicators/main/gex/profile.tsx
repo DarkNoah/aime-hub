@@ -43,7 +43,7 @@ function StrikeTable({
   );
   for (const [price, label] of [
     // Group markers in the chain's native index coordinates before projecting into IM.
-    [s.spot, 'IM 现价'],
+    [s.spot, s.currency ? '标的指数' : 'IM 现价'],
     [s.flip, 'Gamma Flip'],
     [s.callWall, 'Call Wall'],
     [s.putWall, 'Put Wall'],
@@ -78,12 +78,15 @@ function StrikeTable({
     >
       <table className="w-full table-fixed border-collapse text-[10px] tabular-nums">
         <caption className="sr-only">
-          MO 行权价净敞口，人民币元 / 指数变动 1%。星号表示部分合约有数据。
+          行权价净敞口，{s.currency ?? '人民币元'} / 指数变动
+          1%。星号表示部分合约有数据。
         </caption>
         <thead className="sticky top-0 z-10 bg-card text-muted-foreground">
           <tr className="text-right">
-            <th className="w-[18%] py-1 text-left font-normal">IM 点位</th>
-            <th className="w-[18%] text-left font-normal">MO 行权价</th>
+            <th className="w-[18%] py-1 text-left font-normal">
+              {s.currency ? '标的价位' : 'IM 点位'}
+            </th>
+            <th className="w-[18%] text-left font-normal">行权价</th>
             <th className="w-[22%] font-normal">
               <span className="flex justify-between px-1">
                 <span>负</span>
@@ -91,7 +94,9 @@ function StrikeTable({
                 <span>正</span>
               </span>
             </th>
-            <th className="w-[24%] pr-1 font-normal">净额（元）</th>
+            <th className="w-[24%] pr-1 font-normal">
+              净额（{s.currency ?? '元'}）
+            </th>
             <th className="pl-1 text-left font-normal">标记</th>
           </tr>
         </thead>
@@ -209,7 +214,7 @@ export function GexProfile({
             {amount(net)}
           </span>
           <span className="ml-1 text-[10px] text-muted-foreground">
-            元 / 指数变动 1%
+            {s.currency ?? '元'} / 指数变动 1%
           </span>
         </div>
         <Badge

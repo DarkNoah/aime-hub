@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { Hono } from 'hono';
 import { DataSource } from 'typeorm';
-import type { PluginHttpEnv } from '@app/plugin-sdk/server';
+import type { PluginContext, PluginHttpEnv } from '@app/plugin-sdk/server';
+import { RequestContext } from '@mastra/core/request-context';
+import { noopObserve } from '@mastra/core/tools';
+import { createQuantMastra } from '../mastra/index.js';
+import type { QuantDependencies } from '../mastra/tools/context.js';
+import type { PaperMarket } from '../server/paper-trading/orders.js';
 import {
   availablePaperCash,
   defaultPaperSettings,
@@ -19,9 +24,16 @@ import type { Bar, Quote, OrderBook, Instrument } from '../shared.js';
 import { paperTradeMarkers } from '../web/trade-markers.js';
 import { paperMark } from '../server/paper-trading/marks.js';
 import {
+  PaperAccountSelection1796515200000,
   PaperAccounts1796428800000,
   PaperTrading1796256000000,
 } from '../server/paper-trading/migration.js';
+import {
+  messages,
+  registrations,
+  PaperStrategies1796342400000,
+  PaperFillEvents1796428801000,
+} from '../server/paper-strategies/migration.js';
 import { paperTradingRoutes } from '../server/paper-trading/routes.js';
 
 const future = 'CFFEX.IM2612',
@@ -295,7 +307,7 @@ test('option positions average the remaining lots and match a sale in opening se
 test(
   'group ownership, concurrent partial closes, T+1 and contract-specific accounting',
   { skip: !dbUrl },
-  async () => {
+  async (t) => {
     const schema = 'paper_' + randomUUID().replaceAll('-', '');
     const admin = new DataSource({ type: 'postgres', url: dbUrl });
     await admin.initialize();
@@ -307,8 +319,10 @@ test(
     });
     try {
       await db.initialize();
-      await db.query('CREATE TABLE users(id text primary key)');
-      await db.query("INSERT INTO users VALUES ('alice'),('bob')");
+      await db.query(
+        'CREATE TABLE users(id text primary key, role text, banned boolean)',
+      );
+      await db.query("INSERT INTO users(id) VALUES ('alice'),('bob')");
       const runner = db.createQueryRunner();
       const legacyId = randomUUID();
       try {
@@ -318,6 +332,9 @@ test(
           [legacyId],
         );
         await new PaperAccounts1796428800000().up(runner);
+        await new PaperStrategies1796342400000().up(runner);
+        await new PaperFillEvents1796428801000().up(runner);
+        await new PaperAccountSelection1796515200000().up(runner);
       } finally {
         await runner.release();
       }
@@ -334,7 +351,7 @@ test(
         [stock, 12],
       ]);
       let age = 0;
-      const routes = paperTradingRoutes(db, () => ({
+      const market: PaperMarket = {
         config: { engine: 'tqsdk' },
         state: {
           async instrument(_engine, symbol) {
@@ -365,7 +382,8 @@ test(
             return [];
           },
         },
-      }));
+      };
+      const routes = paperTradingRoutes(db, () => market);
       const app = new Hono<PluginHttpEnv>();
       app.use('*', async (c, next) => {
         c.set('userId', c.req.header('user') ?? 'alice');
@@ -383,6 +401,140 @@ test(
       assert.deepEqual(accounts.groups, [
         { id: legacyId, name: 'legacy', settings: defaultPaperSettings },
       ]);
+      await t.test(
+        'manual tools scope orders and net P&L to the selected account',
+        async () => {
+          const context = {
+            database: db,
+            assertEnabled: async () => {},
+          } as PluginContext;
+          const get = () => ({ paperMarket: market }) as QuantDependencies;
+          const registered = createQuantMastra(context, get).tools;
+          const tool = async (id: string) => {
+            const definition = registered.find(
+              (item) => item.id === 'plugin_vibe_quant_' + id,
+            );
+            assert.ok(definition);
+            return (await definition.getTools())[0];
+          };
+          const order = await tool('paper_order');
+          const positions = await tool('paper_positions');
+          const call = (
+            tool: typeof order,
+            input: object,
+            owner = 'alice',
+            abortSignal?: AbortSignal,
+          ) => {
+            const requestContext = new RequestContext();
+            requestContext.set('userId', owner);
+            assert.ok('execute' in tool && tool.execute);
+            return tool.execute(input, {
+              requestContext,
+              abortSignal,
+              observe: noopObserve,
+            });
+          };
+          assert.equal((await call(positions, {})).group_id, legacyId);
+          const account = await (
+            await req('/groups', {
+              name: 'tools',
+              settings: {
+                ...defaultPaperSettings,
+                entryFee: { mode: 'fixed', value: 6 },
+                exitFee: { mode: 'fixed', value: 2 },
+              },
+            })
+          ).json();
+          const buy = {
+            action: 'buy',
+            group_id: account.id,
+            symbol: option,
+            quantity: 2,
+            order_id: randomUUID(),
+          };
+          assert.equal(
+            (await call(order, buy, 'bob')).error,
+            'PAPER_GROUP_MISSING',
+          );
+          assert.equal(
+            (await call(positions, { group_id: account.id }, 'bob')).error,
+            'PAPER_GROUP_MISSING',
+          );
+          const [a, b] = await Promise.all([
+            call(order, buy),
+            call(order, buy),
+          ]);
+          assert.deepEqual(a, b);
+          assert.equal(a.fill.id, buy.order_id);
+          assert.equal(
+            (await call(order, { ...buy, quantity: 1 })).error,
+            'PAPER_ORDER_CONFLICT',
+          );
+          prices.set(option, 110);
+          const snapshot = await call(positions, {});
+          assert.equal(snapshot.group_id, account.id);
+          assert.equal(snapshot.positions.length, 1);
+          assert.equal(snapshot.positions[0].unrealized_pnl, 1994);
+          assert.equal(snapshot.positions[0].entry_id, buy.order_id);
+          assert.equal(snapshot.positions[0].return_pct, (1994 / 20000) * 100);
+          const close = {
+            action: 'close',
+            group_id: account.id,
+            entry_id: buy.order_id,
+          };
+          assert.equal(
+            (await call(order, { ...close, group_id: legacyId })).error,
+            'PAPER_POSITION_CHANGED',
+          );
+          const partial = await call(order, { ...close, quantity: 1 });
+          assert.equal(partial.fill.quantity, 1);
+          assert.equal(
+            (await call(order, { ...close, order_id: partial.fill.id })).error,
+            'PAPER_ORDER_CONFLICT',
+          );
+          age = 600;
+          const unpriced = await call(positions, {});
+          assert.equal(unpriced.realized_pnl, 995);
+          assert.equal(unpriced.unrealized_pnl, null);
+          assert.equal(unpriced.equity, null);
+          assert.equal(
+            (await call(order, close)).error,
+            'PAPER_QUOTE_UNAVAILABLE',
+          );
+          age = 0;
+          const final = { ...close, order_id: randomUUID() };
+          assert.equal((await call(order, final)).fill.quantity, 1);
+          assert.equal((await call(order, final)).fill.id, final.order_id);
+          const flat = await call(positions, {});
+          assert.deepEqual(flat.positions, []);
+          assert.equal(flat.total_pnl, 1990);
+          assert.equal(flat.equity, defaultPaperSettings.initialCapital + 1990);
+          assert.equal(flat.available_cash, flat.equity);
+          assert.equal(flat.fees, 10);
+          const select = (id: string, user: string, suffix = '') =>
+            app.request('/groups/' + id + '/selection' + suffix, {
+              method: 'PUT',
+              headers: { user },
+            });
+          assert.equal((await select(legacyId, 'bob')).status, 404);
+          assert.equal(
+            (await (await select(legacyId, 'alice', '?initial=true')).json())
+              .id,
+            account.id,
+          );
+          assert.equal((await select(legacyId, 'alice')).status, 200);
+          assert.equal((await call(positions, {})).group_id, legacyId);
+          assert.equal(
+            (await call(positions, { group_id: account.id })).total_pnl,
+            1990,
+          );
+          assert.equal(
+            (await call(order, buy, 'alice', AbortSignal.abort())).message,
+            '用户中止了操作',
+          );
+          prices.set(option, 100);
+        },
+      );
       const settings = {
         initialCapital: 10_023,
         entryFee: { mode: 'fixed', value: 3 },
@@ -672,6 +824,124 @@ test(
           index === 0 ? [[1, 100]] : [],
         );
       }
+      await t.test(
+        'edit future execution costs, clear one ledger, then delete the account and its strategies',
+        async () => {
+          const accountPath = '/groups/' + funded.id;
+          const updatedCosts = {
+            entryFee: { mode: 'percent', value: 1 },
+            exitFee: { mode: 'fixed', value: 8 },
+            slippageTicks: 2,
+          };
+          const patch = (body: unknown, user = 'alice') =>
+            app.request(accountPath, {
+              method: 'PATCH',
+              headers: { 'content-type': 'application/json', user },
+              body: JSON.stringify(body),
+            });
+          const remove = (suffix = '', user = 'alice') =>
+            app.request(accountPath + suffix, {
+              method: 'DELETE',
+              headers: { user },
+            });
+          assert.equal((await patch(updatedCosts, 'bob')).status, 404);
+          assert.equal((await remove('/fills', 'bob')).status, 404);
+          assert.equal((await remove('', 'bob')).status, 404);
+          for (const invalid of [
+            { ...updatedCosts, initialCapital: 500 },
+            { ...updatedCosts, slippageTicks: -1 },
+            { ...updatedCosts, exitFee: { mode: 'percent', value: 101 } },
+          ])
+            assert.equal((await patch(invalid)).status, 400);
+          const edited = await (await patch(updatedCosts)).json();
+          assert.deepEqual(edited, {
+            ...funded,
+            settings: { ...settings, ...updatedCosts },
+          });
+          assert.deepEqual(await (await req(accountPath)).json(), trades);
+          prices.set(option, 80);
+          const newBuy = () => req(orderPath, { ...buy, id: randomUUID() });
+          const entry = await (await newBuy()).json();
+          assert.deepEqual([entry.price, entry.fee], [80.4, 80.4]);
+          const exit = await (
+            await req(orderPath, {
+              ...buy,
+              entryId: entry.id,
+              id: randomUUID(),
+            })
+          ).json();
+          assert.deepEqual([exit.price, exit.fee], [79.6, 8]);
+          assert.equal((await newBuy()).status, 200);
+          const strategyId = randomUUID();
+          await db.query(
+            `INSERT INTO ${registrations} (id,group_id,name,description,source,spec,engine,thread_id,starts_at)
+          VALUES ($1,$2,'active','test','', '{}','tqsdk','thread',now())`,
+            [strategyId, funded.id],
+          );
+          await db.query(
+            `INSERT INTO ${messages}(id,strategy_id,prompt,fill_sequence)
+          SELECT $1,$2,'fill',sequence FROM plugin_vibe_quant_paper_fills WHERE group_id=$3 AND id=$4`,
+            [randomUUID(), strategyId, funded.id, entry.id],
+          );
+          await db.query(
+            `INSERT INTO ${messages}(id,strategy_id,prompt) VALUES ($1,$2,'signal')`,
+            [randomUUID(), strategyId],
+          );
+          const unaffected = await readFifo();
+          assert.equal((await remove('/fills')).status, 200);
+          assert.equal((await remove('/fills')).status, 200);
+          const cleared = await (await req(accountPath)).json();
+          assert.deepEqual(cleared, []);
+          assert.equal(
+            availablePaperCash(
+              edited.settings.initialCapital,
+              paperLedger(cleared),
+            ),
+            settings.initialCapital,
+          );
+          assert.deepEqual(
+            (await (await req('/groups')).json()).groups.find(
+              (g: { id: string }) => g.id === funded.id,
+            ),
+            edited,
+          );
+          assert.deepEqual(
+            await db.query(
+              `SELECT prompt FROM ${messages} WHERE strategy_id=$1`,
+              [strategyId],
+            ),
+            [{ prompt: 'signal' }],
+          );
+          assert.equal((await newBuy()).status, 200);
+          const deleted = await remove();
+          assert.equal(deleted.status, 200);
+          assert.ok(
+            !(await deleted.json()).groups.some(
+              (g: { id: string }) => g.id === funded.id,
+            ),
+          );
+          assert.equal((await req(accountPath)).status, 404);
+          assert.equal((await newBuy()).status, 404);
+          assert.equal((await remove()).status, 404);
+          assert.deepEqual(
+            await db.query(`SELECT id FROM ${registrations} WHERE id=$1`, [
+              strategyId,
+            ]),
+            [],
+          );
+          assert.deepEqual(
+            await db.query(`SELECT id FROM ${messages} WHERE strategy_id=$1`, [
+              strategyId,
+            ]),
+            [],
+          );
+          assert.deepEqual(await readFifo(), unaffected);
+          assert.equal(
+            (await req('/groups', { name: funded.name })).status,
+            201,
+          );
+        },
+      );
     } finally {
       if (db.isInitialized) await db.destroy();
       await admin.query('DROP SCHEMA ' + schema + ' CASCADE');

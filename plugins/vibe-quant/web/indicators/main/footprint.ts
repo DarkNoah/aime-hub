@@ -8,18 +8,17 @@ export const footprintIndicator: IndicatorDefinition = {
   requiresCandles: true,
   defaultVisible: false,
   description:
-    '按每根 K 线、每个成交价分别汇总通达信分笔。左侧绿色为主动卖，右侧红色为主动买。大额成交用气泡突出，面积按当前可见成交量缩放。悬停气泡可读该价位的手数。',
+    '按每根 K 线和成交价汇总主动成交量。国内品种使用通达信分笔，Binance BTC、ETH 使用聚合成交，数量以基础币计。左侧绿色为主动卖，右侧红色为主动买。',
   parameters: [
     {
       key: 'minimum',
       type: 'number',
-      label: '最小气泡成交量（手）',
+      label: '最小气泡成交量',
       description:
-        '0 为自动突出大额成交，小额显示为点。填写正数可只显示达到该手数的气泡。',
+        '0 为自动突出大额成交，小额显示为点。填写正数可只显示达到该数量的气泡。',
       default: 0,
       min: 0,
-      integer: true,
-      step: 1,
+      step: 0.01,
     },
     {
       key: 'diameter',
@@ -34,7 +33,7 @@ export const footprintIndicator: IndicatorDefinition = {
     {
       key: 'numbers',
       type: 'boolean',
-      label: '在气泡内显示手数',
+      label: '在气泡内显示成交量',
       default: true,
     },
   ],

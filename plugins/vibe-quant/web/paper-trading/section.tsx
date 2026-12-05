@@ -20,11 +20,11 @@ import type {
 import type { Engine } from '../../shared';
 import type { PaperOrderTarget } from './order-ticket';
 import { AccountDialog } from './account-dialog';
+import { AccountActions, type RemainingAccounts } from './account-actions';
 import { TradingPanel } from './trading-panel';
 
-interface AccountList {
+interface AccountList extends RemainingAccounts {
   owner: string;
-  groups: PaperAccount[];
 }
 const preferenceKey = (plugin: string, owner: string) =>
   plugin + ':paper-trading:group:' + owner;
@@ -52,7 +52,8 @@ export function PaperTradingSection({
   const [list, setList] = useState<AccountList>();
   const [selected, setSelected] = useState('');
   const [showMarkers, setShowMarkers] = useState(false);
-  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState<'create' | 'edit'>();
+  const [ledgerVersion, setLedgerVersion] = useState(0);
   const account = list?.groups.find((item) => item.id === selected);
   const header = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -67,7 +68,7 @@ export function PaperTradingSection({
     void pluginRequest<AccountList>(pluginId, '/paper-trading/groups', {
       signal: controller.signal,
     })
-      .then((data) => {
+      .then(async (data) => {
         if (controller.signal.aborted) return;
         let stored: string | null = null;
         let markers = false;
@@ -78,12 +79,28 @@ export function PaperTradingSection({
         } catch {
           /* Private storage may be unavailable. */
         }
+        let current = data.selectedGroupId;
+        if (!current && stored && data.groups.some((g) => g.id === stored)) {
+          const saved = await pluginRequest<{ id: string }>(
+            pluginId,
+            '/paper-trading/groups/' + stored + '/selection?initial=true',
+            {
+              method: 'PUT',
+              signal: controller.signal,
+            },
+          );
+          if (controller.signal.aborted) return;
+          current = saved.id;
+        }
+        if (stored) {
+          try {
+            localStorage.removeItem(preferenceKey(pluginId, data.owner));
+          } catch {
+            /* The server selection takes precedence on the next load. */
+          }
+        }
         setShowMarkers(markers);
-        setSelected(
-          data.groups.find((g) => g.id === stored)?.id ??
-            data.groups[0]?.id ??
-            '',
-        );
+        setSelected(current ?? data.groups[0]?.id ?? '');
         setList(data);
       })
       .catch(() => {
@@ -91,24 +108,71 @@ export function PaperTradingSection({
       });
     return () => controller.abort();
   }, [pluginId, retry]);
-  const owner = list?.owner;
-  useEffect(() => {
-    if (!owner || !selected) return;
-    try {
-      localStorage.setItem(preferenceKey(pluginId, owner), selected);
-    } catch {
-      /* The selection still applies when browser storage is unavailable. */
-    }
-  }, [pluginId, owner, selected]);
-  function select(id: string) {
+  function applySelection(id: string) {
     if (ticket?.entryId) onTicketChange(null);
     setSelected(id);
-    setCreating(false);
+    setForm(undefined);
   }
-  async function create(name: string, settings: PaperAccountSettings) {
-    if (!name || busy || !list) return;
+  function removeAccount(remaining?: RemainingAccounts) {
+    if (!list || !account) return;
+    const groups =
+      remaining?.groups ?? list.groups.filter((g) => g.id !== account.id);
+    const selectedGroupId = remaining?.selectedGroupId ?? null;
+    setList({ ...list, groups, selectedGroupId });
+    setSelected(selectedGroupId ?? groups[0]?.id ?? '');
+    setForm(undefined);
+    onTicketChange(null);
+    try {
+      localStorage.removeItem(preferenceKey(pluginId, list.owner));
+    } catch {
+      /* The server also resolves the default account. */
+    }
+    if (!remaining) setRetry((r) => r + 1);
+  }
+  async function select(id: string) {
+    if (busy || id === selected) return;
     onBusy(true);
     try {
+      const saved = await pluginRequest<{ id: string }>(
+        pluginId,
+        '/paper-trading/groups/' + id + '/selection',
+        { method: 'PUT' },
+      );
+      applySelection(saved.id);
+    } catch {
+      toast.error('切换模拟交易账户失败');
+    } finally {
+      onBusy(false);
+    }
+  }
+  async function saveAccount(name: string, settings: PaperAccountSettings) {
+    if (!form || !name || busy || !list) return;
+    onBusy(true);
+    try {
+      if (form === 'edit') {
+        if (!account) return;
+        const { entryFee, exitFee, slippageTicks } = settings;
+        const updated = await pluginRequest<PaperAccount>(
+          pluginId,
+          '/paper-trading/groups/' + account.id,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ entryFee, exitFee, slippageTicks }),
+          },
+        );
+        setList(
+          (current) =>
+            current && {
+              ...current,
+              groups: current.groups.map((item) =>
+                item.id === updated.id ? updated : item,
+              ),
+            },
+        );
+        setForm(undefined);
+        toast.success('已保存手续费和滑点');
+        return;
+      }
       const created = await pluginRequest<PaperAccount>(
         pluginId,
         '/paper-trading/groups',
@@ -118,14 +182,18 @@ export function PaperTradingSection({
         (current) =>
           current && { ...current, groups: [...current.groups, created] },
       );
-      select(created.id);
+      applySelection(created.id);
       toast.success('已创建交易账户');
     } catch (cause) {
-      toast.error(
-        cause instanceof Error && cause.message === 'PAPER_GROUP_NAME_EXISTS'
-          ? '已有同名账户'
-          : '创建交易账户失败',
-      );
+      const code = cause instanceof Error ? cause.message : '';
+      if (code === 'PAPER_GROUP_MISSING') {
+        removeAccount();
+        toast.error('交易账户已不存在');
+      } else if (code === 'PAPER_GROUP_NAME_EXISTS') {
+        toast.error('已有同名账户');
+      } else {
+        toast.error(form === 'edit' ? '保存交易设置失败' : '创建交易账户失败');
+      }
     } finally {
       onBusy(false);
     }
@@ -185,13 +253,28 @@ export function PaperTradingSection({
                     ))}
                   </SelectContent>
                 </Select>
+                {account && (
+                  <AccountActions
+                    key={account.id}
+                    account={account}
+                    pluginId={pluginId}
+                    busy={busy}
+                    onBusy={onBusy}
+                    onEdit={() => setForm('edit')}
+                    onCleared={() => {
+                      onTicketChange(null);
+                      setLedgerVersion((version) => version + 1);
+                    }}
+                    onDeleted={removeAccount}
+                  />
+                )}
               </div>
             )}
             <Button
               size="sm"
               variant="outline"
               disabled={busy}
-              onClick={() => setCreating(true)}
+              onClick={() => setForm('create')}
             >
               <Plus className="size-4" /> 创建账户
             </Button>
@@ -214,11 +297,12 @@ export function PaperTradingSection({
           <p role="status">正在读取交易账户…</p>
         ) : (
           <>
-            {creating && (
+            {(form === 'create' || (form === 'edit' && account)) && (
               <AccountDialog
+                account={form === 'edit' ? account : undefined}
                 busy={busy}
-                onClose={() => setCreating(false)}
-                onCreate={create}
+                onClose={() => setForm(undefined)}
+                onSave={saveAccount}
               />
             )}
             {!account && (
@@ -228,7 +312,7 @@ export function PaperTradingSection({
             )}
             {account && (
               <TradingPanel
-                key={selected + (engine ?? '')}
+                key={selected + ':' + engine + ':' + ledgerVersion}
                 pluginId={pluginId}
                 account={account}
                 engine={engine}

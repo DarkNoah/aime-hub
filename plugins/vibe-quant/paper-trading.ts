@@ -49,6 +49,8 @@ export interface PaperFill {
   signalDirection?: PaperSide;
   id: string;
   entryId: string | null;
+  /** The order requested the entire remaining position under the account lock. */
+  closeAll?: boolean;
   /** FIFO matches when one sale consumes multiple opening fills. */
   allocations?: { entryId: string; quantity: number }[];
   engine: Engine;
@@ -249,6 +251,57 @@ export function paperLedger(fills: PaperFill[]) {
     basis,
   };
 }
+export function paperReturn(
+  fill: PaperPosition['cost'],
+  quantity: number,
+  pnl: number | null,
+) {
+  const cost = fill.entryPrice * quantity * fill.multiplier;
+  return pnl !== null && cost > 0 ? pnl / cost : null;
+}
+
+export function valuePaperPositions(
+  ledger: ReturnType<typeof paperLedger>,
+  markFor: (entry: PaperFill) => Pick<PaperMark, 'price' | 'time'> | undefined,
+) {
+  const { positions, realized } = ledger;
+  const liveRates = new Map<string, number | null>();
+  const valued = positions.map((position) => {
+    const { entry } = position;
+    const mark = markFor(entry);
+    let pnl: number | null = 0;
+    for (const lot of position.lots) {
+      const current =
+        mark &&
+        (entry.engine === 'tdx'
+          ? shanghaiDay(mark.time) >= shanghaiDay(lot.entry.quoteTime)
+          : mark.time >= lot.entry.quoteTime);
+      const lotPnl = current
+        ? paperPnl(lot.entry, lot.remaining, mark.price) -
+          entryFeeShare(lot.entry, lot.remaining)
+        : null;
+      liveRates.set(
+        lot.entry.id,
+        paperReturn(lot.entry, lot.remaining, lotPnl),
+      );
+      pnl = pnl === null || lotPnl === null ? null : pnl + lotPnl;
+    }
+    const returnRate = paperReturn(position.cost, position.remaining, pnl);
+    return {
+      position,
+      entry,
+      mark: pnl === null ? undefined : mark,
+      pnl,
+      returnRate,
+    };
+  });
+  const floating = valued.every((row) => row.pnl !== null)
+    ? valued.reduce((sum, row) => sum + row.pnl!, 0)
+    : null;
+  const total = floating === null ? null : realized + floating;
+  return { valued, liveRates, floating, total };
+}
+
 export function shanghaiDay(seconds: number) {
   return Math.floor((seconds + 8 * 3600) / 86400);
 }

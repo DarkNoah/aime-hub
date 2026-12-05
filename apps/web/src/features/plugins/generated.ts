@@ -36,6 +36,17 @@ export const pluginManifests: PluginManifest[] = [
         default: true,
       },
       {
+        key: 'binanceProxyUrl',
+        label: 'Binance 行情代理地址',
+        description:
+          '支持 HTTP、HTTPS、SOCKS5 和 SOCKS5H 代理，可在地址中填写用户名和密码。留空使用采集器默认网络设置。',
+        group: '数据引擎',
+        visibleWhen: { field: 'binanceEnabled', equals: true },
+        required: false,
+        type: 'password',
+        placeholder: 'http://proxy.example:7890',
+      },
+      {
         key: 'basisSpotReferences',
         label: '期货品种与现货配对',
         description:

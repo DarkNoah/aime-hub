@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, LoaderCircle, MessageSquare, Plus } from 'lucide-react';
@@ -22,6 +22,7 @@ export type ThreadSidebarProps = {
   agentId?: string;
   usePluginWorkspace?: boolean;
   title?: string;
+  handle?: ReactNode;
   label?: string;
   newLabel?: string;
   onNavigate?: () => void;
@@ -32,6 +33,7 @@ export function ThreadSidebar({
   agentId,
   usePluginWorkspace,
   title,
+  handle,
   label,
   newLabel,
   onNavigate,
@@ -86,6 +88,7 @@ export function ThreadSidebar({
     <>
       <Collapsible open={open} onOpenChange={setOpen}>
         <div className="flex h-10 items-center rounded-lg">
+          {handle}
           <CollapsibleTrigger className="flex h-full min-w-0 flex-1 items-center gap-3 rounded-lg px-3 text-left text-sm outline-none hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring">
             <MessageSquare aria-hidden="true" className="size-4 shrink-0" />
             <span className="min-w-0 flex-1 truncate font-medium">

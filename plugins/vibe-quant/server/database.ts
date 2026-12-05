@@ -6,6 +6,7 @@ import {
 } from './paper-strategies/migration.js';
 import {
   PaperAccounts1796428800000,
+  PaperAccountSelection1796515200000,
   PaperTrading1796256000000,
 } from './paper-trading/migration.js';
 import { StrategyManagement1792600000000 } from './strategies/migration.js';
@@ -87,5 +88,6 @@ export default {
     PaperStrategies1796342400000,
     PaperAccounts1796428800000,
     PaperFillEvents1796428801000,
+    PaperAccountSelection1796515200000,
   ],
 } satisfies PluginDatabase;

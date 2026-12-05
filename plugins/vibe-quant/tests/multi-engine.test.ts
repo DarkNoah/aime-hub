@@ -15,6 +15,7 @@ import { StrategyFeed } from '../server/sdk/feed.js';
 import { strategyDataRoutes } from '../server/sdk/routes.js';
 import { StrategySubscriptions } from '../server/sdk/subscriptions.js';
 import { watchlistRoutes } from '../server/watchlist-routes.js';
+import type { OptionChain, TradeMinute } from '../server/binance/indicators.js';
 
 const config = parseConfig({
   engine: 'tdx',
@@ -36,6 +37,119 @@ const btc = 'BINANCE.BTCUSDT',
   eth = 'BINANCE.ETHUSDT',
   future = 'CFFEX.IM2612',
   stock = 'SSE.600000';
+
+const minute: TradeMinute = {
+  symbol: btc,
+  time: 120,
+  through: 180,
+  lastId: 9,
+  prices: [100],
+  buys: [0.25],
+  sells: [0.125],
+};
+const frame: OptionChain = {
+  symbol: btc,
+  time: 170,
+  spot: 100,
+  chain: [
+    {
+      symbol: 'BTC-C',
+      right: 'C',
+      strike: 100,
+      expiry: '2026-12-06T08:00:00.000Z',
+      multiplier: 0.1,
+      price: 3,
+      oi: 10,
+      gamma: 0.02,
+      iv: 0.5,
+      delta: 0.5,
+    },
+    {
+      symbol: 'BTC-P',
+      right: 'P',
+      strike: 100,
+      expiry: '2026-12-06T08:00:00.000Z',
+      multiplier: 0.1,
+      price: 3,
+      oi: 5,
+      gamma: 0.02,
+      iv: 0.5,
+      delta: -0.5,
+    },
+  ],
+};
+
+test('read-only Binance snapshots share concurrent reads, retain exact volumes, and respect replay cutoffs', async () => {
+  const store = new MarketStore({ ...config, clickhouseReadOnly: true });
+  let queries = 0;
+  store.request = async () => {
+    queries++;
+    return '{"data":[]}';
+  };
+  await store.write('binance', [], [], [], undefined, [], [minute], [frame]);
+  const fp = () => store.binanceIndicators.footprint(btc, [120], 60, 180);
+  const [a, b] = await Promise.all([fp(), fp()]);
+  assert.equal(queries, 1);
+  assert.deepEqual(a, b);
+  assert.deepEqual(a.bars[0]?.levels, [
+    { price: 100, buy: 0.25, sell: 0.125, unknown: 0 },
+  ]);
+  assert.deepEqual(
+    (await store.binanceIndicators.footprint(btc, [120], 60, 150)).bars,
+    [],
+  );
+  assert.ok(
+    'message' in (await store.binanceIndicators.exposure(btc, 169, 'near')),
+  );
+  const result = await store.binanceIndicators.exposure(btc, 180, 'near');
+  assert.ok('snapshot' in result);
+  assert.equal(result.snapshot.call, 2);
+  assert.equal(result.snapshot.put, -1);
+  assert.equal(result.snapshot.currency, 'USDT');
+  assert.ok(
+    'message' in (await store.binanceIndicators.exposure(btc, 180, 'both')),
+  );
+});
+
+test('Binance proxy is optional and accepts supported proxy URLs without exposing credentials on errors', () => {
+  assert.equal(config.binanceProxyUrl, undefined);
+  assert.doesNotThrow(() =>
+    parseConfig({
+      ...config,
+      binanceEnabled: false,
+      binanceProxyUrl: 'unused',
+    }),
+  );
+  for (const url of [
+    '',
+    'http://proxy:7890',
+    'https://user:p%40ss@proxy:443',
+    'socks5://127.0.0.1:1080',
+    'socks5h://[::1]:1080/',
+  ]) {
+    assert.equal(
+      parseConfig({ ...config, binanceProxyUrl: ' ' + url + ' ' })
+        .binanceProxyUrl,
+      url,
+    );
+  }
+  for (const url of [
+    'ftp://proxy',
+    'proxy:7890',
+    'http:///proxy',
+    'http://proxy:65536',
+    'http://proxy:0',
+    'socks5h://proxy/path',
+    'https://user:private@proxy?token=private',
+  ]) {
+    assert.throws(
+      () => parseConfig({ ...config, binanceProxyUrl: url }),
+      (error: Error) =>
+        error.message.includes('binanceProxyUrl') &&
+        !error.message.includes('private'),
+    );
+  }
+});
 
 test('routes equity, equity options, futures and spot pairs without switching the configured equity feed', () => {
   assert.deepEqual(marketEngines(config), ['tdx', 'tqsdk', 'binance']);
@@ -163,6 +277,68 @@ test(
       }),
     );
     const search = await app.request('/instruments?paged=1');
+    const writer = randomUUID();
+    assert.ok(await state.acquireLease('binance', writer));
+    for (let attempt = 0; attempt < 2; attempt++)
+      await store.write('binance', [], [], [], writer, [], [minute], [frame]);
+    await store.write(
+      'binance',
+      [],
+      [],
+      [],
+      writer,
+      [],
+      [{ ...minute, through: 122, lastId: 8, buys: [0.1] }],
+    );
+    const saved = await store.binanceIndicators.seeds([btc, eth], 100);
+    assert.deepEqual(saved.tradeMinutes[btc], minute);
+    assert.equal(saved.optionTimes[btc], frame.time);
+    const footprint = await app.request('/footprint?symbol=' + btc, {
+      method: 'POST',
+      body: JSON.stringify({ duration: 60, starts: [120, 180] }),
+      headers: { 'content-type': 'application/json' },
+    });
+    assert.equal(footprint.status, 200);
+    assert.deepEqual((await footprint.json()).bars, [
+      {
+        time: 120,
+        levels: [{ price: 100, buy: 0.25, sell: 0.125, unknown: 0 }],
+      },
+    ]);
+    const exposure = await app.request('/gex?symbol=' + btc + '&asOf=180');
+    assert.equal(exposure.status, 200);
+    assert.equal((await exposure.json()).snapshot.call, 2);
+    const latest = Math.floor(Date.now() / 60000) * 60 - 600;
+    const five = Array.from({ length: 5 }, (_, i) => ({
+      ...minute,
+      symbol: eth,
+      time: latest + i * 60,
+      through: latest + (i + 1) * 60,
+      lastId: 20 + i,
+    }));
+    await store.write('binance', [], [], [], writer, [], five, [
+      { ...frame, symbol: eth },
+    ]);
+    const combined = await store.binanceIndicators.footprint(
+      eth,
+      [latest],
+      300,
+      latest + 300,
+    );
+    assert.deepEqual(combined.bars[0]?.levels, [
+      { price: 100, buy: 1.25, sell: 0.625, unknown: 0 },
+    ]);
+    const coverage = await store.binanceIndicators.seeds([eth], 100);
+    assert.deepEqual(
+      coverage.tradeHistory[eth].complete.sort((a, b) => a - b),
+      five.map((r) => r.time),
+    );
+    assert.equal(
+      (await (await app.request('/gex?symbol=' + eth + '&asOf=180')).json())
+        .snapshot.put,
+      -1,
+    );
+    await state.releaseLease('binance', writer);
     assert.equal(search.status, 200);
     const page = await search.json();
     assert.deepEqual(
