@@ -48,6 +48,7 @@ const inputSchema = z
   );
 
 interface Session {
+  inputs?: Awaited<ReturnType<StrategyStore['prepareFactors']>>;
   owner: string;
   fingerprint: string;
   directory: string;
@@ -217,7 +218,7 @@ export class StrategyReplaySessions {
       await writeFile(join(directory, 'strategy.py'), version.source, {
         mode: 0o600,
       });
-      await records.prepareFactors(version.source, directory);
+      session.inputs = await records.prepareFactors(version.source, directory);
       this.sweep();
     }
     if (session.task) throw new StrategyError('REPLAY_BUSY', 409);
@@ -264,6 +265,15 @@ export class StrategyReplaySessions {
           this.python(this.context.runtime, abort),
         ]);
         abort.throwIfAborted();
+        if (active.inputs?.length && monitor.engine === 'binance')
+          await store.cryptoFactors.enrichStrategy(
+            raw.bars,
+            runConfig,
+            active.inputs,
+            abort,
+            false,
+            runConfig.end,
+          );
         await writeFile(
           join(active.directory, 'market.json'),
           JSON.stringify(raw),

@@ -23,10 +23,14 @@ export default function FactorChart({
   series,
   label,
   percent = false,
+  intraday,
+  offset,
 }: {
   series: { name: string; points: { time: number; value: number | null }[] }[];
   label: string;
   percent?: boolean;
+  intraday: boolean;
+  offset: number;
 }) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -38,7 +42,12 @@ export default function FactorChart({
         vertLines: { visible: false },
         horzLines: { color: '#87948b22' },
       },
-      timeScale: { borderVisible: false, minBarSpacing: 0.01 },
+      timeScale: {
+        timeVisible: intraday,
+        secondsVisible: false,
+        borderVisible: false,
+        minBarSpacing: 0.01,
+      },
       rightPriceScale: { borderVisible: false },
       localization: { locale: 'zh-CN' },
     });
@@ -70,9 +79,9 @@ export default function FactorChart({
         .setData(
           item.points.map((p) =>
             p.value === null
-              ? { time: p.time as UTCTimestamp }
+              ? { time: (p.time + offset) as UTCTimestamp }
               : {
-                  time: p.time as UTCTimestamp,
+                  time: (p.time + offset) as UTCTimestamp,
                   value: p.value * (percent ? 100 : 1),
                 },
           ),
@@ -90,7 +99,7 @@ export default function FactorChart({
       observer.disconnect();
       chart.remove();
     };
-  }, [series, percent]);
+  }, [series, percent, intraday, offset]);
   return (
     <div>
       <div ref={host} className="h-64 min-w-0" role="img" aria-label={label} />

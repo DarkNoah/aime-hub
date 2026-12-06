@@ -32,6 +32,7 @@ import type {
   FactorSummary,
   FactorVersion,
 } from '../../factor-types';
+import { factorMarket, factorRequirements } from '../../factor-types';
 import { AnalysisForm } from './analysis-form';
 import { FactorSettings } from './settings';
 import { FactorReportView } from './report';
@@ -124,6 +125,15 @@ export function FactorEditor({
         setSelectedRun(runs[0]?.id ?? '');
         setError('');
         if (runs[0]) setConfig(runs[0].config);
+        else if (row.builtin?.family === 'crypto')
+          setConfig((old) => ({
+            ...old,
+            market: 'perpetual',
+            start: new Date(Date.now() - 21 * 86400_000)
+              .toISOString()
+              .slice(0, 10),
+            end: new Date().toISOString().slice(0, 10),
+          }));
       })
       .catch((e) => {
         if (!abort.signal.aborted) setError(factorError(e));
@@ -240,6 +250,12 @@ export function FactorEditor({
         <Skeleton className="h-64" />
       </div>
     );
+  const market = config.market ?? factorMarket(config.symbols[0]);
+  const missing = factorRequirements(
+    record.builtin?.fields ?? [],
+    market,
+    config.duration,
+  );
   const canEdit = canRun && !record.builtin;
   const reference = viewed?.id ?? factorReferenceName(record);
   const invocation = factorStrategySource(reference);
@@ -370,6 +386,7 @@ export function FactorEditor({
               </div>
             )}
             <AnalysisForm
+              missing={missing}
               value={config}
               onChange={setConfig}
               pluginId={pluginId}
@@ -382,6 +399,8 @@ export function FactorEditor({
                 (!running &&
                   (busy ||
                     !record.enabled ||
+                    missing.length > 0 ||
+                    config.symbols.some((s) => factorMarket(s) !== market) ||
                     config.symbols.length < Math.max(config.groups, 3)))
               }
               variant={running ? 'outline' : 'default'}
@@ -484,7 +503,7 @@ export function FactorEditor({
                 <BookOpen className="size-7 text-muted-foreground" />
                 <h3 className="text-sm font-medium">还没有分析报告</h3>
                 <p className="max-w-xs text-xs leading-6 text-muted-foreground">
-                  添加期货合约、选择日期后运行分析，查看分组收益、IC
+                  添加标的、选择周期和日期后运行分析，查看分组收益、IC
                   与最新因子值。
                 </p>
               </div>
@@ -678,7 +697,7 @@ export function FactorEditor({
                           enabled: true,
                           draft: {
                             source: invocation,
-                            parameters: { duration: 86400 },
+                            parameters: { duration: config.duration ?? 86400 },
                           },
                         }),
                       },

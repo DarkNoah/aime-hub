@@ -65,7 +65,45 @@ export interface FactorDetail extends FactorSummary {
   builtin?: BuiltinFactorInfo;
 }
 
+export const factorPeriods = [
+  [60, '1 分钟'],
+  [180, '3 分钟'],
+  [300, '5 分钟'],
+  [900, '15 分钟'],
+  [1800, '30 分钟'],
+  [3600, '1 小时'],
+  [86400, '日线'],
+] as const;
+export const factorMarkets = {
+  futures: '国内期货',
+  spot: '币安现货',
+  perpetual: '币安永续',
+};
+export type FactorMarket = keyof typeof factorMarkets;
+export function factorMarket(symbol = ''): FactorMarket {
+  return symbol.startsWith('BINANCE.')
+    ? symbol.endsWith('-PERP')
+      ? 'perpetual'
+      : 'spot'
+    : 'futures';
+}
+export function factorRequirements(
+  fields: string[],
+  market: FactorMarket,
+  duration = 86400,
+) {
+  const supported = ['open', 'high', 'low', 'close', 'volume', 'amount'];
+  if (market !== 'futures') supported.push('vwap', 'taker_buy');
+  if (market === 'perpetual') {
+    supported.push('funding_rate', 'spot_close');
+    if (duration >= 300) supported.push('open_interest');
+  }
+  return fields.filter((field) => !supported.includes(field));
+}
+
 export interface FactorAnalysisInput {
+  duration?: number;
+  market?: FactorMarket;
   version_id: string | null;
   symbols: string[];
   start: string;

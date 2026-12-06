@@ -1,6 +1,8 @@
 # 内置因子目录 v1
 
-目录共 810 项：WorldQuant Alpha101（101）、国泰君安 Alpha191（191）、Qlib Alpha158（158）、Qlib Alpha360（360）。`formulas.json` 保存原始公式、规范化表达式、输入字段、预热长度和逐条勘误说明。发布版本为确定性 UUID；用户因子不受目录更新影响。
+原始公式目录共 810 项：WorldQuant Alpha101（101）、国泰君安 Alpha191（191）、Qlib Alpha158（158）、Qlib Alpha360（360）。`formulas.json` 保存原始公式、规范化表达式、输入字段、预热长度和逐条勘误说明。发布版本为确定性 UUID；用户因子不受目录更新影响。
+
+另有“加密货币”分组的 4 个公式，定义在 `../builtins.ts`。币安专属输入按需从[现货行情](https://developers.binance.com/docs/binance-spot-api-docs/rest-api/market-data-endpoints)及[永续行情](https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Open-Interest-Statistics)读取。时间边界、单位和可用周期见 [SDK 因子指南](../../../sdk/FACTORS.md)。
 
 ## 来源
 
@@ -15,13 +17,13 @@
 
 ## 运算约定
 
-- 行为交易日，列为固定合约池。横截面 rank 采用平均并列名次除以有效个数；没有用单合约的时间排名代替。
+- 行按交易日或盘中 K 线时间排列，列为固定标的池。横截面 rank 采用平均并列名次除以有效个数；没有用单合约的时间排名代替。
 - 同一日期任一所选合约缺少必要输入，横截面不计算该日期；不按未来可得性选择存活合约。
 - 浮点窗口向下取整；delay 非负；标准差、协方差使用样本自由度 1。`signedpower` 为 sign(x) × abs(x)^a。
 - ts_argmax/ts_argmin 是窗口内从旧到新、从 1 开始的位置，重复极值选首个；HIGHDAY/LOWDAY 是距离当前的天数。GTJA WMA 权重按距离当前 0.9^i；DECAYLINEAR 权重由旧到新为 1..n。
 - Qlib 算子按官方允许不完整滚动窗口，但因子对外仍等待声明的 lookback 完整后输出；Qlib 的 Rank 是时序百分位。未复用预测标签中的未来 Ref。
 - 递推 SMA 在固定的最近 500 根历史中，以第一个有限输入初始化，alpha=m/n、adjust=False。分析和标量调用使用相同切片；不是从任意更早起点开始的无限历史递推。GTJA 143 的 SELF 初值为 1。
-- WorldQuant 的 ADV 按论文定义为平均每日成交额，不能替换为平均成交手数。VWAP、成交额、市值、行业分类、基准指数、三因子收益均不得用其他价格代理。当前分析连接器传入 OHLCV 和已有成交额；其余输入可通过 SDK 的 Bar 扩展字段和 evaluate_panel 提供，缺少时明确报错。
+- WorldQuant 的 ADV 按论文定义为平均每日成交额，不能替换为平均成交手数。VWAP、成交额、市值、行业分类、基准指数、三因子收益均不得用其他价格代理。分析连接器传入 OHLCV 和已有成交额，币安按成交额和成交量计算 VWAP。其余输入可通过 SDK 的 Bar 扩展字段和 evaluate_panel 提供，缺少时明确报错。
 - 除零、常数相关系数、无效幂次及不足数据产生缺失值，不变成 0。读取未来数据的表达式被拒绝。
 - 策略的 `value()` 仅适用于时序因子。横截面因子用 `evaluate_panel`；宿主因子分析自动调用此入口。切换合约池会改变结果。
 

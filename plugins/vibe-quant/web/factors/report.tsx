@@ -17,10 +17,18 @@ import {
 import type { FactorAnalysis } from '../../factor-types';
 import { dateTime, number } from './format';
 
+import { factorMarkets, factorMarket, factorPeriods } from '../../factor-types';
 const Chart = lazy(() => import('./chart'));
 export function FactorReportView({ run }: { run: FactorAnalysis }) {
   const [page, setPage] = useState(0);
   const report = run.report;
+  const market = run.config.market ?? factorMarket(run.config.symbols[0]);
+  const duration = run.config.duration ?? 86400;
+  const period = factorPeriods.find(([d]) => d === duration)?.[1];
+  const chartProps = {
+    intraday: duration < 86400,
+    offset: market === 'perpetual' ? 0 : 28800,
+  };
   const groupSeries = useMemo(
     () =>
       report?.groups.map((g, index) => ({
@@ -70,9 +78,9 @@ export function FactorReportView({ run }: { run: FactorAnalysis }) {
         <summary className="cursor-pointer font-medium">本次分析参数</summary>
         <div className="mt-3 space-y-2 leading-5 text-muted-foreground">
           <p>
-            {run.config.start} 至 {run.config.end} · 日线 · 每{' '}
-            {run.config.holding_days} 个交易日调仓 · {run.config.groups} 组 ·{' '}
-            {run.config.direction === 1 ? '正向' : '反向'}
+            {run.config.start} 至 {run.config.end} · {factorMarkets[market]} ·{' '}
+            {period} · 每 {run.config.holding_days} 根调仓 · {run.config.groups}{' '}
+            组 · {run.config.direction === 1 ? '正向' : '反向'}
           </p>
           <p className="break-words">合约：{run.config.symbols.join('、')}</p>
           <p className="break-all">参数：{JSON.stringify(run.parameters)}</p>
@@ -103,6 +111,7 @@ export function FactorReportView({ run }: { run: FactorAnalysis }) {
             <h2 className="mb-4 text-sm font-semibold">分组累计收益</h2>
             <Suspense fallback={<Skeleton className="h-64" />}>
               <Chart
+                {...chartProps}
                 series={groupSeries}
                 label="分组及多空组合累计收益"
                 percent
@@ -201,7 +210,7 @@ export function FactorReportView({ run }: { run: FactorAnalysis }) {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>交易日</TableHead>
+                    <TableHead>K 线日期 / 时间</TableHead>
                     <TableHead>合约</TableHead>
                     <TableHead>因子值</TableHead>
                   </TableRow>
@@ -245,10 +254,10 @@ export function FactorReportView({ run }: { run: FactorAnalysis }) {
                   <TableRow>
                     {[
                       '合约',
-                      '历史日线',
+                      '历史 K 线',
                       '有效值',
-                      '首个有效日',
-                      '最后有效日',
+                      '首个有效时间',
+                      '最后有效时间',
                     ].map((h) => (
                       <TableHead key={h} className="whitespace-nowrap">
                         {h}
@@ -277,7 +286,11 @@ export function FactorReportView({ run }: { run: FactorAnalysis }) {
           <section>
             <h2 className="mb-4 text-sm font-semibold">IC 与 Rank IC 序列</h2>
             <Suspense fallback={<Skeleton className="h-64" />}>
-              <Chart series={icSeries} label="IC 与 Rank IC 时间序列" />
+              <Chart
+                {...chartProps}
+                series={icSeries}
+                label="IC 与 Rank IC 时间序列"
+              />
             </Suspense>
           </section>
           <section>
@@ -285,7 +298,7 @@ export function FactorReportView({ run }: { run: FactorAnalysis }) {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>持有交易日</TableHead>
+                  <TableHead>持有 K 线数</TableHead>
                   <TableHead>IC 均值</TableHead>
                   <TableHead>Rank IC 均值</TableHead>
                 </TableRow>
@@ -293,7 +306,7 @@ export function FactorReportView({ run }: { run: FactorAnalysis }) {
               <TableBody>
                 {report.decay.map((v) => (
                   <TableRow key={v.days}>
-                    <TableCell>{v.days} 日</TableCell>
+                    <TableCell>{v.days} 根</TableCell>
                     <TableCell className="font-mono">{number(v.ic)}</TableCell>
                     <TableCell className="font-mono">
                       {number(v.rank_ic)}

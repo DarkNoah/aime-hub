@@ -50,11 +50,7 @@ export function FactorSettings({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {copying
-              ? '复制为自定义因子'
-              : creating
-                ? '新建期货因子'
-                : '因子设置'}
+            {copying ? '复制为自定义因子' : creating ? '新建因子' : '因子设置'}
           </DialogTitle>
           <DialogDescription>
             {copying

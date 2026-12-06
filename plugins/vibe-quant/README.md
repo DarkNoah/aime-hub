@@ -356,7 +356,7 @@ QUANT_STRATEGY_INTEGRATION=1 node --import dotenv/config --import tsx --test plu
 | `news_search`、`news_read`              | 搜索已采集资讯、读取正文及来源；采集关闭后仍可读取已有数据         |
 | `factor_guide`、`factor_read`           | 因子 SDK、模板、列表、草稿、版本和分析摘要                         |
 | `factor_save`、`factor_publish`        | 保存因子草稿、发布不可变因子版本                                   |
-| `factor_analyze`                       | 对已采集期货日线执行横截面因子分析                                 |
+| `factor_analyze`                       | 对期货、币安现货或永续执行多周期横截面因子分析                                 |
 
 典型流程是 `guide → list/read → create/update → publish → backtest_start（默认前台阻塞；显式 _background 启用原生后台）→ 完成后自动返回策略指标`，中途按需调用 status，详细记录用 result 查询。创建策略只需 `name`、`source`，`parameters` 默认空对象；更新传 `strategy_id`、`revision` 和要改的字段，`source`、`parameters` 直接放在顶层，无需 `draft`。省略字段保留原值，`parameters` 如提供则整体替换。读取结果仍保留 `strategy.draft` 结构。
 

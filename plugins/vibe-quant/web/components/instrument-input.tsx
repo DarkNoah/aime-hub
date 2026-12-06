@@ -7,6 +7,7 @@ import { errorText } from '../strategies/format';
 export function InstrumentInput({
   pluginId,
   value,
+  cryptoMarket,
   futuresOnly = false,
   includeContinuous = false,
   label = '信号标的',
@@ -15,6 +16,7 @@ export function InstrumentInput({
 }: {
   pluginId: string;
   value: string;
+  cryptoMarket?: 'spot' | 'perpetual';
   futuresOnly?: boolean;
   includeContinuous?: boolean;
   label?: string;
@@ -27,6 +29,7 @@ export function InstrumentInput({
   const searchKey = JSON.stringify([
     pluginId,
     query,
+    cryptoMarket,
     futuresOnly,
     includeContinuous,
   ]);
@@ -46,7 +49,7 @@ export function InstrumentInput({
       try {
         const rows = await pluginRequest<Instrument[]>(
           pluginId,
-          `/instruments?q=${encodeURIComponent(query)}${futuresOnly && !includeContinuous ? '&kind=future' : ''}`,
+          `/instruments?q=${encodeURIComponent(query)}${cryptoMarket ? '&kind=crypto' : futuresOnly && !includeContinuous ? '&kind=future' : ''}`,
           { signal: abort.signal },
         );
         if (abort.signal.aborted) return;
@@ -54,12 +57,16 @@ export function InstrumentInput({
           key: searchKey,
           items: rows
             .filter((item) =>
-              futuresOnly
-                ? item.kind === 'future' ||
-                  (includeContinuous &&
-                    item.kind === 'continuous' &&
-                    item.symbol.startsWith('KQ.m@'))
-                : item.kind !== 'option',
+              cryptoMarket
+                ? item.kind === 'crypto' &&
+                  item.symbol.endsWith('-PERP') ===
+                    (cryptoMarket === 'perpetual')
+                : futuresOnly
+                  ? item.kind === 'future' ||
+                    (includeContinuous &&
+                      item.kind === 'continuous' &&
+                      item.symbol.startsWith('KQ.m@'))
+                  : item.kind !== 'option',
             )
             .slice(0, 12),
         });
@@ -73,7 +80,15 @@ export function InstrumentInput({
       clearTimeout(timer);
       abort.abort();
     };
-  }, [pluginId, query, futuresOnly, includeContinuous, searchKey, open]);
+  }, [
+    pluginId,
+    query,
+    cryptoMarket,
+    futuresOnly,
+    includeContinuous,
+    searchKey,
+    open,
+  ]);
 
   const status = !query
     ? '输入标的代码或名称，自动搜索匹配标的'
@@ -108,11 +123,13 @@ export function InstrumentInput({
           if (item) onSelect(item);
         }}
         placeholder={
-          futuresOnly && !includeContinuous
-            ? '输入实际合约代码或名称，如 IM2611、螺纹钢'
-            : futuresOnly
-              ? '输入期货或主连代码、名称，如 IM、螺纹钢'
-              : '输入代码或名称，如 IM、螺纹钢、600000'
+          cryptoMarket
+            ? '输入币种或交易对，如 BTC、ETHUSDT'
+            : futuresOnly && !includeContinuous
+              ? '输入实际合约代码或名称，如 IM2611、螺纹钢'
+              : futuresOnly
+                ? '输入期货或主连代码、名称，如 IM、螺纹钢'
+                : '输入代码或名称，如 IM、螺纹钢、600000'
         }
         status={status}
       />

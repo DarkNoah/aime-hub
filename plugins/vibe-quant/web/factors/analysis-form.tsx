@@ -12,20 +12,31 @@ import {
   Textarea,
 } from '@app/plugin-ui';
 import { X } from 'lucide-react';
-import type { FactorAnalysisInput } from '../../factor-types';
+import {
+  factorMarket,
+  factorMarkets,
+  factorPeriods,
+  type FactorMarket,
+  type FactorAnalysisInput,
+} from '../../factor-types';
 import { InstrumentInput } from '../components/instrument-input';
 
 export function AnalysisForm({
   value,
+  missing,
   onChange,
   pluginId,
   disabled,
 }: {
   value: FactorAnalysisInput;
+  missing: string[];
   onChange: (value: FactorAnalysisInput) => void;
   pluginId: string;
   disabled: boolean;
 }) {
+  const market = value.market ?? factorMarket(value.symbols[0]);
+  const crypto = market !== 'futures';
+  const duration = value.duration ?? 86400;
   const [symbol, setSymbol] = useState('');
   const [batch, setBatch] = useState(false);
   const [batchText, setBatchText] = useState('');
@@ -45,9 +56,65 @@ export function AnalysisForm({
       <legend className="mb-3 text-sm font-semibold">
         分析设置{' '}
         <Badge variant="outline" className="ml-2">
-          期货 · 日线
+          {market === 'perpetual' ? 'UTC' : '北京时间'} ·{' '}
+          {crypto ? '全年交易' : '交易日历'}
         </Badge>
       </legend>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="grid gap-2">
+          <Label className="text-xs">市场</Label>
+          <Select
+            disabled={disabled}
+            value={market}
+            onValueChange={(v) => {
+              if (v === market) return;
+              setSymbol('');
+              setBatchText('');
+              onChange({ ...value, market: v as FactorMarket, symbols: [] });
+            }}
+          >
+            <SelectTrigger className="w-full" aria-label="分析市场">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {Object.entries(factorMarkets).map(([key, label]) => (
+                <SelectItem key={key} value={key}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="grid gap-2">
+          <Label className="text-xs">K 线周期</Label>
+          <Select
+            disabled={disabled}
+            value={String(duration)}
+            onValueChange={(v) => update('duration', Number(v))}
+          >
+            <SelectTrigger className="w-full" aria-label="K 线周期">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {factorPeriods.map(([seconds, label]) => (
+                <SelectItem key={seconds} value={String(seconds)}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      {missing.length > 0 && (
+        <p role="alert" className="text-xs text-destructive">
+          当前市场或周期缺少必要字段：{missing.join('、')}
+        </p>
+      )}
+      {value.symbols.some((s) => factorMarket(s) !== market) && (
+        <p role="alert" className="text-xs text-destructive">
+          请只添加{factorMarkets[market]}标的。
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <Label className="grid gap-2 text-xs">
           开始日期
@@ -68,14 +135,14 @@ export function AnalysisForm({
       </div>
       <div className="grid grid-cols-3 gap-3">
         <Label className="grid gap-2 text-xs">
-          调仓周期
+          调仓间隔（根）
           <Input
             type="number"
             min={1}
             max={60}
             value={value.holding_days}
             onChange={(e) => update('holding_days', Number(e.target.value))}
-            aria-label="调仓周期（交易日）"
+            aria-label="调仓间隔（K 线根数）"
           />
         </Label>
         <Label className="grid gap-2 text-xs">
@@ -108,7 +175,7 @@ export function AnalysisForm({
       <div className="space-y-2">
         <div className="flex items-center justify-between">
           <Label htmlFor={inputId} className="text-xs">
-            合约池 · {value.symbols.length} 个
+            标的池 · {value.symbols.length} 个
           </Label>
           <Button
             type="button"
@@ -128,7 +195,12 @@ export function AnalysisForm({
             aria-label="批量合约代码"
             value={batchText}
             rows={4}
-            placeholder={'每行一个完整代码，例如 KQ.m@SHFE.rb'}
+            placeholder={
+              crypto
+                ? '每行一个完整代码，例如 BINANCE.BTCUSDT' +
+                  (market === 'perpetual' ? '-PERP' : '')
+                : '每行一个完整代码，例如 KQ.m@SHFE.rb'
+            }
             onChange={(e) => {
               setBatchText(e.target.value);
               update('symbols', [
@@ -141,9 +213,10 @@ export function AnalysisForm({
             <div className="min-w-0 flex-1">
               <InstrumentInput
                 pluginId={pluginId}
-                futuresOnly
+                futuresOnly={!crypto}
+                cryptoMarket={market === 'futures' ? undefined : market}
                 includeContinuous
-                label="添加期货合约"
+                label={'添加' + factorMarkets[market]}
                 value={symbol}
                 onChange={setSymbol}
                 onSelect={(item) => add(item.symbol)}
@@ -187,8 +260,10 @@ export function AnalysisForm({
           </div>
         )}
         <p className="text-xs leading-5 text-muted-foreground">
-          选择至少 3
-          个期货或主力连续合约，数量须不少于分组数。仅分析已采集的日线行情。
+          选择同一市场至少 3
+          个标的，数量不少于分组数。切换市场会清空标的池。仅使用已采集的 K
+          线，最多 25 万根。
+          {crypto && '加密货币专属因子按需读取币安公开数据。'}
         </p>
       </div>
     </fieldset>

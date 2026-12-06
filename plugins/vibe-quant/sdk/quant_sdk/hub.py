@@ -63,7 +63,9 @@ def convert_bar(row: dict, item: Instrument, calendar: TradingCalendar) -> Bar:
         end, day = calendar.bar_end(row['time'], row['duration'], futures=item.kind != 'stock')
     return Bar(row['symbol'], row['time'], end, day, row['duration'],
                row['open'], row['high'], row['low'], row['close'], row['volume'], amount=row.get('amount'),
-               mark_ohlc=row.get('mark_ohlc'), funding=row.get('funding', ()))
+               mark_ohlc=row.get('mark_ohlc'), funding=row.get('funding', ()),
+               funding_rate=row.get('funding_rate'), open_interest=row.get('open_interest'),
+               taker_buy=row.get('taker_buy'), spot_close=row.get('spot_close'))
 
 
 def trading_day_volumes(prefix_rows, calendar):
@@ -113,7 +115,10 @@ def aggregate_minutes(parts, duration=180) -> Bar | None:
     return Bar(parts[0].symbol, start, parts[-1].end_time, parts[0].trading_day, duration,
                parts[0].open, max(p.high for p in parts), min(p.low for p in parts),
                parts[-1].close, sum(p.volume for p in parts),
-               amount=sum(p.amount for p in parts) if all(p.amount is not None for p in parts) else None)
+               amount=sum(p.amount for p in parts) if all(p.amount is not None for p in parts) else None,
+               funding_rate=parts[-1].funding_rate, open_interest=parts[-1].open_interest,
+               spot_close=parts[-1].spot_close,
+               taker_buy=sum(p.taker_buy for p in parts) if all(p.taker_buy is not None for p in parts) else None)
 
 
 def three_minute(parts) -> Bar | None:

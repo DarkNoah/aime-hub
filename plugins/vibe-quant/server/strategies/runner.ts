@@ -240,6 +240,10 @@ export class BacktestWorker {
         join(sdk, 'quant_sdk'),
         { recursive: true, filter: (path) => !path.includes('__pycache__') },
       );
+      const inputs = await this.records.prepareFactors(
+        version.source,
+        directory,
+      );
       if (native) {
         if (!this.market.config.tqUser || !this.market.config.tqPassword)
           throw new Error('请先在插件设置中配置天勤账号和密码');
@@ -257,6 +261,15 @@ export class BacktestWorker {
           job.config,
           signal,
         );
+        if (inputs?.length && job.engine === 'binance')
+          await this.market.store.cryptoFactors.enrichStrategy(
+            raw.bars,
+            job.config,
+            inputs,
+            signal,
+            false,
+            job.config.end,
+          );
         stage = '保存原始行情快照';
         await this.records.putArtifact(job.id, 'market', JSON.stringify(raw));
         await writeFile(join(directory, 'market.json'), JSON.stringify(raw), {
@@ -323,7 +336,6 @@ export class BacktestWorker {
       await writeFile(join(directory, 'strategy.py'), version.source, {
         mode: 0o600,
       });
-      await this.records.prepareFactors(version.source, directory);
       signal.throwIfAborted();
       stage = '执行策略';
       await this.records.status(job.id, this.id, 'running');

@@ -27,6 +27,12 @@ export const FACTOR_GROUPS: readonly FactorGroup[] = [
     parent_id: null,
     builtin: true,
   },
+  {
+    id: '00000000-0000-4000-8000-000000000365',
+    name: '加密货币',
+    parent_id: null,
+    builtin: true,
+  },
 ];
 
 export function factorReferenceName(

@@ -32,7 +32,7 @@ export function createFactorTools(
           id: 'plugin_vibe_quant_factor_guide',
           title: '因子编写指南',
           description:
-            '编写 Python 期货因子前读取 SDK、模板、分析口径和策略调用方式。',
+            '编写 Python 期货或加密货币因子前读取 SDK、模板、分析口径和策略调用方式。',
           inputSchema: z.object({}),
           execute: (_, execution) =>
             run(execution, async (_deps, actor, signal) => {
@@ -224,16 +224,23 @@ export function createFactorTools(
       super(
         createTool({
           id: 'plugin_vibe_quant_factor_analyze',
-          title: '运行期货因子分析',
+          title: '运行因子分析',
           description:
-            '对已有期货日线运行横截面分析。日期 YYYY-MM-DD，至少 3 个合约且不少于分组数；未传 version_id 使用当前已保存草稿。同步等待结果，中止信号会停止任务。',
+            '对国内期货、币安现货或 USDT 永续分别进行横截面分析，不能混合市场。币安现货按北京时间，永续按 UTC。日期 YYYY-MM-DD，至少 3 个合约且不少于分组数；未传 version_id 使用当前已保存草稿。同步等待结果，中止信号会停止任务。',
           inputSchema: z.object({
             factor_id: z.string(),
             version_id: z.string().nullable().default(null),
             symbols: z.array(z.string()),
             start: z.string().describe('Start date, YYYY-MM-DD'),
             end: z.string().describe('End date, YYYY-MM-DD'),
-            holding_days: z.number().default(5),
+            duration: z
+              .number()
+              .optional()
+              .describe('K 线秒数 60/180/300/900/1800/3600/86400，默认日线'),
+            holding_days: z
+              .number()
+              .default(5)
+              .describe('持有和调仓周期，单位为 K 线根数'),
             groups: z.number().default(5),
             direction: z.union([z.literal(1), z.literal(-1)]).default(1),
           }),

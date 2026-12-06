@@ -121,7 +121,7 @@ const versionDetail = (
 /** Shared strategy library in ClickHouse. Caller IDs attribute writes, not access. */
 export class StrategyStore extends ClickHouseClient {
   async prepareFactors(source: string, directory: string) {
-    await writeFactorBundle(new FactorStore(this.config), source, directory);
+    return writeFactorBundle(new FactorStore(this.config), source, directory);
   }
 
   get sources() {

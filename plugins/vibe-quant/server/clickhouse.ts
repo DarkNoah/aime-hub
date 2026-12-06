@@ -1,3 +1,4 @@
+import { CryptoFactorData } from './factors/crypto-data.js';
 import { PerpetualMinutes } from './binance/perpetual-minutes.js';
 import { demoTransport } from './paper-trading/binance-demo.js';
 import {
@@ -33,6 +34,7 @@ import {
 
 /** Only identifiers validated by parseConfig are interpolated; values use CH parameters. */
 export class MarketStore extends ClickHouseClient {
+  readonly cryptoFactors: CryptoFactorData;
   readonly perpetualMinutes: PerpetualMinutes;
   readonly binanceIndicators: BinanceIndicators;
   private readonly live = new LiveMarket();
@@ -70,6 +72,9 @@ export class MarketStore extends ClickHouseClient {
 
   constructor(config: QuantConfig) {
     super(config);
+    this.cryptoFactors = new CryptoFactorData(
+      demoTransport(config.binanceProxyUrl),
+    );
     this.perpetualMinutes = new PerpetualMinutes(
       demoTransport(config.binanceProxyUrl),
     );

@@ -1,4 +1,4 @@
-"""Causal panel operators. Rows are trading days; columns are fixed instruments.
+"""Causal panel operators. Rows are bar periods; columns are fixed instruments.
 
 No eval, filling missing prices, proxy VWAP, or time-series substitution for rank.
 WorldQuant/GTJA use complete rolling windows; Qlib uses its min_periods=1 policy.
@@ -82,7 +82,7 @@ class PanelEngine:
             return shifted if name == 'delay' else a - shifted
         if name == 'rank' and not self.qlib:
             if self.template.shape[1] < 2:
-                raise ValueError('横截面因子需要同日多合约数据，请使用因子分析或 evaluate_panel')
+                raise ValueError('横截面因子需要同一周期多标的数据，请使用因子分析或 evaluate_panel')
             return self.frame(a).rank(axis=1, method='average', pct=True)
         if name == 'scale':
             total = self.frame(a).abs().sum(axis=1).replace(0, np.nan)

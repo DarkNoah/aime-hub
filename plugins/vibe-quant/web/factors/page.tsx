@@ -149,7 +149,7 @@ export default function FactorsPage({ pluginId }: PluginPageProps) {
               因子库
             </h1>
             <p className="mt-1 text-xs text-muted-foreground">
-              期货因子研究、Python 公式与策略复用
+              期货与加密货币因子研究
             </p>
           </div>
           <Button

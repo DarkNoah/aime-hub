@@ -1,3 +1,4 @@
+import { cryptoInputs } from './crypto-data.js';
 import { execFile } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -52,7 +53,7 @@ export async function writeFactorBundle(
   directory: string,
 ) {
   const roots = await factorReferences(source);
-  if (!roots.length) return;
+  if (!roots.length) return cryptoInputs([source]);
   const versions = new Map<string, FactorVersion & { references: string[] }>();
   const visiting = new Set<string>();
   let catalog:
@@ -124,4 +125,8 @@ export async function writeFactorBundle(
     JSON.stringify(Object.fromEntries(versions)),
     { mode: 0o600 },
   );
+  return cryptoInputs([
+    source,
+    ...Array.from(versions.values(), (row) => row.source),
+  ]);
 }

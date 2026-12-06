@@ -1,3 +1,5 @@
+import { factorMarket, factorRequirements } from '../../factor-types.js';
+import { marketDayOffset } from '../../shared.js';
 import { marketEngine } from '../market-engines.js';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -128,15 +130,17 @@ export class FactorService {
     if (version && version.factor_id !== factorId)
       throw new FactorError('版本不属于当前因子');
     const { source, parameters } = version ?? factor;
+    const market = input.market ?? factorMarket(input.symbols[0]);
+    const duration = input.duration ?? 86400;
     const run: FactorAnalysis = {
       id: randomUUID(),
       factor_id: factorId,
-      config: input,
+      config: { ...input, market, duration },
       source,
       parameters,
       source_hash: sha256(source),
       status: 'running',
-      message: '读取日线行情并执行因子分析',
+      message: '读取 K 线行情并执行因子分析',
       created_at: new Date().toISOString(),
       finished_at: null,
       report: null,
@@ -145,34 +149,68 @@ export class FactorService {
       await this.records.saveAnalysis(actor, run, 0);
       try {
         const bars: Bar[] = [];
-        const start = Date.parse(`${input.start}T00:00:00+08:00`) / 1000;
-        const end = Date.parse(`${input.end}T23:59:59+08:00`) / 1000;
+        if (input.symbols.some((s) => factorMarket(s) !== market))
+          throw new FactorError('国内期货、币安现货和永续合约须分别分析');
+        const missing = factorRequirements(
+          factor.builtin?.fields ?? [],
+          market,
+          duration,
+        );
+        if (missing.length)
+          throw new FactorError(
+            '当前市场或周期缺少必要字段：' + missing.join('、'),
+          );
+        const now = Date.now() / 1000;
+        const offset = marketDayOffset(input.symbols[0]);
+        const start =
+          Date.parse(input.start) / 1000 -
+          offset -
+          (market === 'futures' ? 3 * 86400 : 0);
+        const end = Math.min(
+          now,
+          Date.parse(input.end) / 1000 - offset + 86400,
+        );
+        const inputs = await writeFactorBundle(this.records, source, directory);
         for (const symbol of input.symbols) {
           abort.throwIfAborted();
           const engine = marketEngine(this.market.config, symbol);
           const instrument = await this.market.state.instrument(engine, symbol);
           if (
             !instrument ||
-            !['future', 'continuous'].includes(instrument.kind) ||
+            (market === 'futures'
+              ? !['future', 'continuous'].includes(instrument.kind)
+              : instrument.kind !== 'crypto') ||
             (instrument.kind === 'continuous' && !symbol.startsWith('KQ.m@'))
           )
-            throw new FactorError(`暂时仅支持期货及主力连续合约：${symbol}`);
-          // 500 prior observations support the maximum SDK lookback. Include night sessions.
-          const warmup = await this.market.store.bars(engine, symbol, 86400, {
-            before: start - 3 * 86400,
-            limit: 500,
-            rebuildTicks: false,
-          });
+            throw new FactorError(
+              `请使用已收录的期货、主连或币安标的：${symbol}`,
+            );
+          // Built-ins declare their window. Allow the full SDK lookback for custom scripts.
+          const warmup = await this.market.store.bars(
+            engine,
+            symbol,
+            duration,
+            {
+              before: start,
+              limit: Math.max(1, (factor.builtin?.lookback ?? 501) - 1),
+              rebuildTicks: false,
+            },
+          );
           bars.push(...warmup);
-          let after = start - 3 * 86400 - 1;
+          let after = start - 1;
           for (;;) {
             abort.throwIfAborted();
-            const page = await this.market.store.bars(engine, symbol, 86400, {
-              after,
-              before: end + 1,
-              limit: 1000,
-              rebuildTicks: false,
-            });
+            const page = await this.market.store.bars(
+              engine,
+              symbol,
+              duration,
+              {
+                after,
+                before: Math.ceil(end),
+                limit: 1000,
+                rebuildTicks: false,
+              },
+            );
             if (!page.length) break;
             bars.push(...page);
             if (bars.length > 250_000)
@@ -184,15 +222,22 @@ export class FactorService {
           }
         }
         abort.throwIfAborted();
-        await writeFactorBundle(this.records, source, directory);
+        const snapshot = inputs.length ? bars.map((b) => ({ ...b })) : bars;
+        if (inputs.length)
+          await this.market.store.cryptoFactors.enrich(
+            snapshot,
+            inputs,
+            abort,
+            now,
+          );
         await writeFile(
           join(directory, 'input.json'),
           JSON.stringify({
             source,
             parameters,
-            config: input,
-            bars,
-            now: Date.now() / 1000,
+            config: run.config,
+            bars: snapshot,
+            now,
           }),
           { mode: 0o600 },
         );

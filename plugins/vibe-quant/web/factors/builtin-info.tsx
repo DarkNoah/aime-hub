@@ -1,8 +1,17 @@
 import { Badge } from '@app/plugin-ui';
 import { ExternalLink } from 'lucide-react';
-import type { BuiltinFactorInfo } from '../../factor-types';
+import {
+  factorMarkets,
+  factorRequirements,
+  type FactorMarket,
+  type BuiltinFactorInfo,
+} from '../../factor-types';
 
 const fieldNames: Record<string, string> = {
+  funding_rate: '已结算资金费率',
+  open_interest: '持仓量',
+  taker_buy: '主动买入量',
+  spot_close: '同一收盘时点的现货价格',
   amount: '成交额',
   vwap: '真实 VWAP',
   cap: '市值',
@@ -16,6 +25,9 @@ const fieldNames: Record<string, string> = {
   hml: 'HML',
 };
 export function BuiltinInfo({ info }: { info: BuiltinFactorInfo }) {
+  const markets = (Object.keys(factorMarkets) as FactorMarket[]).filter(
+    (m) => !factorRequirements(info.fields, m).length,
+  );
   const extra = info.fields.filter((field) => field in fieldNames);
   return (
     <details className="rounded-md border p-3 text-xs" open>
@@ -27,7 +39,12 @@ export function BuiltinInfo({ info }: { info: BuiltinFactorInfo }) {
             {info.cross_sectional ? '横截面因子' : '时序因子'}
           </Badge>
           <Badge variant="outline">预热 {info.lookback} 根</Badge>
-          {extra.length > 0 && <Badge variant="outline">需要扩展数据</Badge>}
+          {markets.map((m) => (
+            <Badge key={m} variant="outline">
+              {factorMarkets[m]}
+            </Badge>
+          ))}
+          {!markets.length && <Badge variant="secondary">需另行提供数据</Badge>}
         </div>
         <p className="break-all font-mono text-[11px] text-muted-foreground">
           {info.formula}
@@ -40,7 +57,7 @@ export function BuiltinInfo({ info }: { info: BuiltinFactorInfo }) {
         )}
         {info.cross_sectional && (
           <p>
-            按所选合约池的同日数据计算排名或中性化；更换合约池会改变因子值。策略单合约
+            按所选合约池的同一周期的数据计算排名或中性化；更换合约池会改变因子值。策略单合约
             value() 不适用。
           </p>
         )}
@@ -63,7 +80,7 @@ export function BuiltinInfo({ info }: { info: BuiltinFactorInfo }) {
           target="_blank"
           rel="noreferrer"
         >
-          查看公式来源
+          {info.family === 'crypto' ? '查看币安数据文档' : '查看公式来源'}
           <ExternalLink className="size-3" />
         </a>
       </div>

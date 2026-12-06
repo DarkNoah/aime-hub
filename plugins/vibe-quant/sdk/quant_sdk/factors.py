@@ -45,8 +45,8 @@ class Factor:
 
     def value(self, ctx, symbol, duration=86400, **params):
         """Read only the strategy clock's closed history; no provider/network access."""
-        if ctx.data.instrument(symbol).kind not in ('future', 'continuous'):
-            raise ValueError('因子暂时只支持期货')
+        if ctx.data.instrument(symbol).kind not in ('future', 'continuous', 'crypto'):
+            raise ValueError('因子仅支持期货、主连及加密货币')
         count = self.lookback(params)
         if type(count) is not int or not 1 <= count <= 500:
             raise ValueError('因子 lookback 必须是 1 至 500 的整数')

@@ -7,7 +7,9 @@ import { z } from 'zod';
 import { marketSignalPnlSchema } from '@aime/shared/notifications';
 import { marketChartUrl } from '../../market-navigation.js';
 import type { PluginContext } from '@app/plugin-sdk/server';
-import type { SyncStatus } from '../../shared.js';
+import { CryptoFactorData } from '../factors/crypto-data.js';
+import { demoTransport } from '../paper-trading/binance-demo.js';
+import type { Bar, SyncStatus } from '../../shared.js';
 import type { QuantConfig } from '../config.js';
 import type { StrategySignal } from '../../signal-types.js';
 import {
@@ -304,7 +306,14 @@ export class SignalWorker {
       await writeFile(join(directory, 'strategy.py'), version.source, {
         mode: 0o600,
       });
-      await this.records.prepareFactors(version.source, directory);
+      const inputs = await this.records.prepareFactors(
+        version.source,
+        directory,
+      );
+      const cryptoData =
+        inputs?.length && row.engine === 'binance'
+          ? new CryptoFactorData(demoTransport(this.config?.().binanceProxyUrl))
+          : null;
       await writeFile(
         join(directory, 'config.json'),
         JSON.stringify({
@@ -391,6 +400,22 @@ export class SignalWorker {
               result.code ??
                 `行情读取失败（HTTP ${response.status}，${message.path}）`,
             );
+          if (
+            cryptoData &&
+            (message.path === '/history' || message.path.endsWith('/events'))
+          ) {
+            const live = message.path !== '/history';
+            const bars: Bar[] = live
+              ? result.batches.flatMap((batch: { bars: Bar[] }) => batch.bars)
+              : result.bars;
+            await cryptoData.enrichStrategy(
+              bars,
+              row.config,
+              inputs,
+              signal,
+              live,
+            );
+          }
           if (message.path === '/sessions' && typeof result.id === 'string')
             sessions.add(result.id);
           return result;

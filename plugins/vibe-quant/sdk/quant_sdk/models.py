@@ -140,7 +140,15 @@ class Bar:
     mark_ohlc: tuple[float, ...] | None = None
     funding: tuple[tuple[float, float, float], ...] = ()
 
+    funding_rate: float | None = None
+    open_interest: float | None = None
+    taker_buy: float | None = None
+    spot_close: float | None = None
+
     def __post_init__(self):
+        if (self.symbol.startswith('BINANCE.') and self.vwap is None
+                and self.amount is not None and self.amount > 0 and self.volume > 0):
+            object.__setattr__(self, 'vwap', self.amount / self.volume)
         if self.mark_ohlc is not None:
             marks = tuple(self.mark_ohlc)
             if len(marks) != 4 or not all(isfinite(v) and v > 0 for v in marks) or not (
@@ -157,7 +165,7 @@ class Bar:
             raise ValueError('Invalid cumulative trading-day volume')
         for name in ('time', 'end_time', 'open', 'high', 'low', 'close', 'volume'):
             finite(getattr(self, name), name)
-        for name in ('amount', 'vwap', 'cap', 'benchmark_open', 'benchmark_close', 'mkt', 'smb', 'hml'):
+        for name in ('amount', 'vwap', 'funding_rate', 'open_interest', 'taker_buy', 'spot_close', 'cap', 'benchmark_open', 'benchmark_close', 'mkt', 'smb', 'hml'):
             if getattr(self, name) is not None:
                 finite(getattr(self, name), name)
         if (self.end_time <= self.time or self.duration <= 0 or self.volume < 0

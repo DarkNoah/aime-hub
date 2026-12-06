@@ -7,7 +7,56 @@ import type {
 import { FACTOR_GROUPS, factorReferenceName } from '../../factor-groups.js';
 import formulas from './builtins/formulas.json' with { type: 'json' };
 
+const cryptoFormulas = [
+  {
+    key: '资金费率',
+    expression: 'funding_rate',
+    fields: ['funding_rate'],
+    lookback: 1,
+    formula: '最近一次已结算资金费率',
+    notes: ['永续合约，取收盘前最近 24 小时内的实际结算记录，不使用预测费率。'],
+  },
+  {
+    key: '持仓量变化率',
+    expression: 'open_interest/delay(open_interest,1)-1',
+    fields: ['open_interest'],
+    lookback: 2,
+    formula: '本期持仓量 / 上期持仓量 − 1',
+    notes: [
+      '永续合约，使用收盘时点的持仓量快照。最短周期 5 分钟，币安历史覆盖约一个月。',
+    ],
+  },
+  {
+    key: '主动买卖比',
+    expression: 'taker_buy/(volume-taker_buy)',
+    fields: ['taker_buy', 'volume'],
+    lookback: 1,
+    formula: '主动买入量 / 主动卖出量',
+    notes: ['现货和永续均可用，按基础资产数量计算，主动卖出量为零时留空。'],
+  },
+  {
+    key: '现货永续基差率',
+    expression: 'close/spot_close-1',
+    fields: ['close', 'spot_close'],
+    lookback: 1,
+    formula: '永续收盘价 / 同时点现货收盘价 − 1',
+    notes: [
+      '选择永续合约。现货参考价与永续按相同 UTC 收盘时点对齐，缺少对应现货时留空。',
+    ],
+  },
+].map((row) => ({
+  ...row,
+  family: 'crypto',
+  recursive: false,
+  cross_sectional: false,
+}));
+
 const families: Record<string, { group: number; reference: string }> = {
+  crypto: {
+    group: 5,
+    reference:
+      'https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Open-Interest-Statistics',
+  },
   worldquant101: { group: 1, reference: 'https://arxiv.org/abs/1601.00991' },
   gtja191: {
     group: 2,
@@ -32,7 +81,7 @@ function stableId(key: string) {
 
 const records = new Map<string, FactorDetail>();
 const versions = new Map<string, FactorDetail['versions'][number]>();
-for (const formula of formulas) {
+for (const formula of [...formulas, ...cryptoFormulas]) {
   const family = families[formula.family];
   const group = FACTOR_GROUPS[family.group];
   const id = stableId(`${formula.family}:${formula.key}`);

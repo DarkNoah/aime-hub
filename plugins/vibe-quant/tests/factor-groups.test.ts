@@ -15,15 +15,16 @@ import { factorFixture } from './factor-fixture.js';
 import { FactorStore } from '../server/factors/store.js';
 import { factorSchema } from '../server/factors/schema.js';
 
-test('all four built-in libraries have stable published snapshots and explicit data requirements', () => {
+test('all five built-in libraries have stable published snapshots and explicit data requirements', () => {
   const rows = builtinSummaries();
-  assert.equal(rows.length, 810);
-  assert.equal(new Set(rows.map((r) => r.id)).size, 810);
+  assert.equal(rows.length, 814);
+  assert.equal(new Set(rows.map((r) => r.id)).size, 814);
   for (const [family, count] of Object.entries({
     worldquant101: 101,
     gtja191: 191,
     qlib158: 158,
     qlib360: 360,
+    crypto: 4,
   })) {
     assert.equal(
       rows.filter((r) => r.builtin?.family === family).length,
@@ -92,7 +93,7 @@ test(
       const count = await f.records.rows<{ count: number }>(
         `SELECT count() AS count FROM ${f.records.table('quant_factor_versions')} FINAL`,
       );
-      assert.equal(Number(count[0].count), 810);
+      assert.equal(Number(count[0].count), 814);
       for (const group of FACTOR_GROUPS) {
         assert.equal(
           (await request('DELETE', `/groups/${group.id}`, { revision: 0 }))

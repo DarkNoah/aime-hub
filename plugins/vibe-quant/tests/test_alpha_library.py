@@ -98,8 +98,8 @@ class AlphaLibraryTest(unittest.TestCase):
             factor('qlib360','VWAP0').evaluate_panel(h)
         with self.assertRaisesRegex(ValueError,'cap'):
             factor('worldquant101','ALPHA056').evaluate_panel(h)
-        with self.assertRaisesRegex(ValueError,'日线'):
-            factor('qlib158','KMID').evaluate([replace(next(iter(h.values()))[-1], duration=3600)])
+        sample = replace(next(iter(h.values()))[-1], duration=3600)
+        self.assertAlmostEqual(factor('qlib158','KMID').evaluate([sample]), (sample.close-sample.open)/sample.open)
 
     def test_fixed_universe_does_not_rank_survivors(self):
         h = histories(65)

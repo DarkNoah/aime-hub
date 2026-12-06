@@ -1,4 +1,4 @@
-"""Cross-sectional futures research using closed bars and next-open forward returns."""
+"""Cross-sectional market research using closed bars and next-open forward returns."""
 from collections import defaultdict
 from datetime import datetime, timedelta
 import json
@@ -12,7 +12,8 @@ if __name__ == '__main__':
     sys.path.insert(0, sys.argv[1])
 from quant_sdk import Bar, Factor, TradingCalendar
 from quant_sdk.factors import factor_from_source
-from quant_sdk.alpha import ExpressionFactor
+from quant_sdk.alpha import ExpressionFactor, market_kind, period_key
+from quant_sdk.hub import crypto_day
 
 
 def ranks(values):
@@ -50,21 +51,36 @@ def ratio(values):
     return mean(clean)/sd if sd > 1e-12 else None
 
 
-def performance(returns, holding):
+def performance(returns, holding, periods_per_year=252):
     equity, peak, drawdown = 1., 1., 0.
     for value in returns:
         equity *= 1 + value
         peak = max(peak, equity)
         drawdown = max(drawdown, (peak - equity) / peak)
-    annualization = 252 / holding
+    annualization = periods_per_year / holding
     volatility = stdev(returns) * sqrt(annualization) if len(returns) > 1 else None
-    annual = equity ** (annualization / len(returns)) - 1 if returns and equity > 0 else None
+    try:
+        annual = equity ** (annualization / len(returns)) - 1 if returns and equity > 0 else None
+    except OverflowError:
+        annual = None
     return dict(total_return=equity-1, annual_return=annual if annual is None or isfinite(annual) else None,
                 volatility=volatility, sharpe=(mean(returns) * annualization / volatility) if volatility and volatility > 1e-12 else None,
                 max_drawdown=drawdown)
 
 
-def daily_bars(raw, now):
+def closed_bars(raw, now, duration=86400):
+    if not raw:
+        return []
+    if market_kind(raw[0]['symbol']) == 'futures':
+        return futures_bars(raw, now, duration)
+    return [Bar(symbol=row['symbol'], time=row['time'], end_time=row['time'] + duration,
+                duration=duration, trading_day=crypto_day(row['symbol'], row['time']),
+                **{k: row[k] for k in ('open', 'high', 'low', 'close', 'volume')},
+                **{k: row.get(k) for k in ('amount', 'funding_rate', 'open_interest', 'spot_close', 'taker_buy')})
+            for row in raw if row['time'] + duration <= now]
+
+
+def futures_bars(raw, now, duration=86400):
     """Use the same explicit calendar and bar close policy as the strategy SDK."""
     from chinese_calendar import is_holiday
     zone = ZoneInfo('Asia/Shanghai')
@@ -81,23 +97,35 @@ def daily_bars(raw, now):
     calendar = TradingCalendar(calendar_days)
     result = []
     for row in raw:
-        end, day = calendar.bar_end(row['time'], 86400, futures=True)
+        end, day = calendar.bar_end(row['time'], duration, futures=True)
         if end > now:
             continue
         result.append(Bar(symbol=row['symbol'], time=row['time'], end_time=end, trading_day=day,
-                          duration=86400, amount=row.get('amount'),
+                          duration=duration, amount=row.get('amount'),
                           **{k: row[k] for k in ('open', 'high', 'low', 'close', 'volume')}))
     return result
 
 
 def analyze(factor, bars, config, parameters):
     symbols, count, holding = config['symbols'], config['groups'], config['holding_days']
+    duration = config.get('duration', 86400)
+    market = market_kind(symbols[0])
+    crypto = market != 'futures'
+    if any(market_kind(s) != market for s in symbols):
+        raise ValueError('不能混合不同交易日历的标的')
     by_symbol = defaultdict(dict)
+    selected_periods = set()
+    per_day = defaultdict(int)
     for bar in bars:
         if bar.is_final:
-            if bar.trading_day in by_symbol[bar.symbol]:
-                raise ValueError(f'{bar.symbol} 同一交易日存在重复日线')
-            by_symbol[bar.symbol][bar.trading_day] = bar
+            key = period_key(bar)
+            if bar.duration != duration or key in by_symbol[bar.symbol]:
+                raise ValueError(f'{bar.symbol} 存在重复时间或周期不一致')
+            by_symbol[bar.symbol][key] = bar
+            if config['start'] <= bar.trading_day <= config['end'] and key not in selected_periods:
+                selected_periods.add(key)
+                per_day[bar.trading_day] += 1
+    periods_per_year = 365 * 86400 / duration if crypto else 252 * (mean(per_day.values()) if per_day else 1)
     values, coverage, latest, warnings = {}, [], [], []
     lookback = factor.lookback(parameters)
     if type(lookback) is not int or not 1 <= lookback <= 500:
@@ -116,16 +144,17 @@ def analyze(factor, bars, config, parameters):
         history = sorted(by_symbol[symbol].values(), key=lambda bar: bar.end_time)
         computed = {}
         for i, bar in enumerate(history):
-            if config['start'] <= bar.trading_day <= config['end']:
+            key = period_key(bar)
+            if key in selected_periods:
                 # Never give the factor future rows, even when the entire snapshot is present.
                 if panel is None:
                     value = factor.evaluate(history[max(0, i-lookback+1):i+1], parameters)
                 else:
-                    value = float(panel.loc[bar.trading_day, symbol])
+                    value = float(panel.loc[key, symbol])
                     if not isfinite(value):
                         value = None
                 if value is not None:
-                    computed[bar.trading_day] = value
+                    computed[key] = value
         values[symbol] = computed
         if not computed:
             raise ValueError(f'{symbol} 在所选区间没有有效因子值，请检查行情覆盖和 lookback')
@@ -133,12 +162,13 @@ def analyze(factor, bars, config, parameters):
         latest.append(dict(symbol=symbol, day=day, value=computed[day]))
         coverage.append(dict(symbol=symbol, bars=len(history), values=len(computed), first=min(computed), last=day))
     # Union calendar prevents missing observations from shortening the holding horizon.
-    dates = sorted({day for rows in by_symbol.values() for day in rows
-                    if config['start'] <= day <= config['end']})
+    dates = sorted(selected_periods)
     positions = {day: i for i, day in enumerate(dates)}
     signal_dates = [day for day in dates if all(day in values[s] for s in symbols)]
     if len(signal_dates) < 2:
-        raise ValueError('共同交易日不足，无法进行横截面分析')
+        raise ValueError('共同有效 K 线不足，无法进行横截面分析')
+
+    signal_set = set(signal_dates)
 
     def sample(day, horizon):
         pos = positions[day]
@@ -149,6 +179,8 @@ def analyze(factor, bars, config, parameters):
         if any(any(d not in by_symbol[s] for d in window) for s in symbols):
             return None
         entry, end = window[0], window[-1]
+        if crypto and by_symbol[symbols[0]][end].time - by_symbol[symbols[0]][day].time != (horizon+1)*duration:
+            return None
         if any(by_symbol[s][entry].open <= 0 for s in symbols):
             return None
         forward = [by_symbol[s][end].open / by_symbol[s][entry].open - 1 for s in symbols]
@@ -170,7 +202,7 @@ def analyze(factor, bars, config, parameters):
     # Non-overlapping holding windows. Missing data skips the whole scheduled period.
     for pos in range(positions[signal_dates[0]], len(dates)-holding-1, holding):
         day = dates[pos]
-        point = sample(day, holding) if day in signal_dates else None
+        point = sample(day, holding) if day in signal_set else None
         if point is None:
             skipped += 1
             continue
@@ -203,7 +235,7 @@ def analyze(factor, bars, config, parameters):
         curve.append(dict(time=end_time, values=[value-1 for value in equities]))
     if not curve:
         raise ValueError('没有可分析的完整持有区间，或所有横截面因子值相同')
-    groups = [dict(name=f'分组 {i+1}' if i < count else '多空组合', **performance(result, holding),
+    groups = [dict(name=f'分组 {i+1}' if i < count else '多空组合', **performance(result, holding, periods_per_year),
                    turnover=average(turnovers[i]) if i < count else average(turnovers[0]+turnovers[-1]))
               for i, result in enumerate(returns)]
     ic_values = [row['ic'] for row in ic if row['ic'] is not None]
@@ -216,10 +248,20 @@ def analyze(factor, bars, config, parameters):
                           rank_ic=average([correlation(ranks(p[0]), ranks(p[1])) for p in samples if p])))
     if skipped:
         warnings.append(f'{skipped} 个计划调仓点因数据缺失或因子值相同而跳过；未按未来数据筛除单个合约。')
-    if any(row['first'] > config['start'] or row['last'] < config['end'] for row in coverage):
-        warnings.append('有效因子值未覆盖所选区间的全部日期，请查看各合约的数据覆盖。')
+    if (min(per_day) > config['start'] or max(per_day) < config['end'] or
+            any(row['values'] < len(dates) for row in coverage)):
+        warnings.append('有效因子值未覆盖全部 K 线，请查看各合约的数据覆盖。')
     if len(set(item['value'] for item in latest)) < len(latest):
         warnings.append('相同因子值按合约代码稳定排序分组；大量并列值会降低分组区分度。')
+    # Keep report JSON bounded on minute histories. Statistics above use every observation.
+    def chart_points(points):
+        if len(points) <= 12000:
+            return points
+        indices = {round(i*(len(points)-1)/11999) for i in range(12000)}
+        return [points[i] for i in sorted(indices)]
+
+    if max(len(ic), len(curve)) > 12000:
+        warnings.append('图表已等距抽样至最多 12,000 个点，统计指标使用全部有效样本。')
     return dict(metrics=dict(ic_mean=average(ic_values), rank_ic_mean=average(rank_values), ic_std=ic_std,
                              ic_ir=ratio(ic_values), rank_ic_ir=ratio(rank_values),
                              t_stat=(mean(ic_values)/ic_std*sqrt(len(ic_values))) if ic_std and ic_std > 1e-12 else None,
@@ -227,14 +269,18 @@ def analyze(factor, bars, config, parameters):
                              negative_ic_ratio=average([int(v < -.02) for v in ic_values]),
                              monotonicity=correlation(list(range(count)), ranks([g['total_return'] for g in groups[:count]])),
                              observations=len(ic_values), periods=len(returns[0])),
-                groups=groups, curve=curve, ic=ic, decay=decay,
+                groups=groups, curve=chart_points(curve), ic=chart_points(ic), decay=decay,
                 latest=sorted(latest, key=lambda item: item['value'], reverse=True), coverage=coverage, warnings=warnings,
                 methodology=[
-                    '期货日线横截面分析；每次计算仅传入截至该交易日收盘的历史 K 线。',
-                    '收盘因子对应下一交易日开盘至持有期结束后开盘的价格收益；分组按固定周期等权调仓，收益复利累计。',
+                    f'每根 K 线 {duration} 秒，窗口和持有期按 K 线根数计算。仅使用已收盘数据。',
+                    {'spot': 'Binance 现货按北京时间自然日，全年连续交易。',
+                     'perpetual': 'Binance 永续按 UTC 自然日，全年连续交易。收益未计资金费。',
+                     'futures': '国内期货按交易日归属，夜盘计入下一交易日。'}[market],
+                    '收盘因子对应下一根 K 线开盘至持有期结束后开盘的价格收益；分组按固定周期等权调仓，收益复利累计。',
                     '按方向调整后的因子从低到高分组；多空组合为 50% 多最高组、50% 空最低组，总名义敞口为 1。',
-                    '仅使用已有行情快照；不包含手续费、滑点、保证金、主连换月价差及实际合约执行成本。',
-                    '年化按 252 个交易日及有效持有期估计；IC 使用重叠日样本，t 值未作自相关修正。',
+                    '以本次行情快照计算；不包含手续费、滑点、保证金、主连换月价差及实际合约执行成本。',
+                    ('年化按 365 个自然日' if crypto else '年化按 252 个交易日及样本内日均 K 线数') +
+                    f'（每年约 {periods_per_year:g} 根）；IC 使用重叠样本，t 值未作自相关修正。',
                     '净值在调仓点采样；回撤未包含持有期内及盘中波动。换手率是等权目标权重差，不含价格漂移与首次建仓。',
                     '固定所选合约池，未校正幸存者偏差；最新因子值不乘方向，可能属于不同交易日。',
                 ])
@@ -244,5 +290,5 @@ if __name__ == '__main__':
     root = Path(sys.argv[2])
     raw = json.loads((root/'input.json').read_text(encoding='utf-8'))
     factor = factor_from_source(raw['source'])
-    result = analyze(factor, daily_bars(raw['bars'], raw['now']), raw['config'], raw['parameters'])
+    result = analyze(factor, closed_bars(raw['bars'], raw['now'], raw['config'].get('duration', 86400)), raw['config'], raw['parameters'])
     (root/'result.json').write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding='utf-8')
