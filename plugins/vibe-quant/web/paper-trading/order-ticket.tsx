@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { randomUUID } from '@aime/shared/uuid';
 import { pluginRequest, PluginRequestError } from '@app/plugin-sdk/web';
 import { Badge, Button, Input, Label } from '@app/plugin-ui';
+import { Check, TrendingDown, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMarketSearch } from '../use-market-search';
 import type { DemoPending } from '../../paper-trading';
@@ -37,6 +38,11 @@ import { PaperContractChoices } from './contract-choices';
 import { dateTime, number } from '../strategies/format';
 import { useMarketView } from '../use-market-view';
 import { priceText } from './records';
+
+const sideColors = {
+  long: 'bg-rose-600 text-white hover:bg-rose-700',
+  short: 'bg-emerald-700 text-white hover:bg-emerald-800',
+};
 
 export interface PaperOrderTarget {
   symbol: string;
@@ -113,6 +119,7 @@ export function OrderTicket({
     : view?.view?.instrument;
   const stock = item?.kind === 'stock';
   const perpetual = isPerpetual(symbol);
+  const showDirection = !closeId && (item?.kind === 'future' || perpetual);
   const currency = paperCurrency(account.settings);
   const [leverageInput, setLeverage] = useState<string>();
   const leverage = perpetual
@@ -304,7 +311,7 @@ export function OrderTicket({
       className="min-w-0 self-start space-y-3 rounded-lg border p-3 sm:p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">{closing ? '持仓离场' : '模拟下单'}</h3>
+        <h3 className="font-medium">{closing ? '持仓平仓' : '模拟下单'}</h3>
         <div
           role="group"
           aria-label="下单操作"
@@ -409,32 +416,46 @@ export function OrderTicket({
             )}
             {closing && (
               <span>
-                可离场 {closing.remaining} {quantityUnit} ·{' '}
+                可平仓 {closing.remaining} {quantityUnit} ·{' '}
                 {closing.entry.kind === 'option' ? '持仓均价' : '开仓价'}{' '}
                 {priceText(closing.cost.entryPrice)}
               </span>
             )}
           </div>
           <div className="flex flex-wrap items-end gap-3">
-            {!closing && (item?.kind === 'future' || perpetual) && (
-              <div className="flex gap-1">
-                {(['long', 'short'] as const).map((s) => (
-                  <Button
-                    size="sm"
-                    key={s}
-                    aria-pressed={side === s}
-                    variant={side === s ? 'secondary' : 'outline'}
-                    disabled={busy}
-                    onClick={() => setSide(s)}
-                  >
-                    {s === 'long' ? '做多' : '做空'}
-                  </Button>
-                ))}
+            {showDirection && (
+              <div
+                role="group"
+                aria-label="开仓方向"
+                className="grid w-full grid-cols-2 gap-1 rounded-lg bg-muted p-1"
+              >
+                {(['long', 'short'] as const).map((s) => {
+                  const selected = side === s;
+                  const Trend = s === 'long' ? TrendingUp : TrendingDown;
+                  return (
+                    <Button
+                      key={s}
+                      aria-pressed={selected}
+                      variant={selected ? 'default' : 'ghost'}
+                      className={
+                        selected
+                          ? sideColors[s] + ' font-semibold shadow-sm'
+                          : 'text-muted-foreground hover:bg-background'
+                      }
+                      disabled={busy}
+                      onClick={() => setSide(s)}
+                    >
+                      <Trend aria-hidden="true" />
+                      {s === 'long' ? '做多' : '做空'}
+                      {selected && <Check aria-hidden="true" strokeWidth={3} />}
+                    </Button>
+                  );
+                })}
               </div>
             )}
             <div className="grid gap-1.5">
               <Label htmlFor="paper-size">
-                {closing ? '离场数量' : '开仓数量'}（{quantityUnit}）
+                {closing ? '平仓数量' : '开仓数量'}（{quantityUnit}）
               </Label>
               <Input
                 id="paper-size"
@@ -471,6 +492,7 @@ export function OrderTicket({
               </Label>
             )}
             <Button
+              className={showDirection ? sideColors[side] : undefined}
               disabled={!!blocked || !ready || busy}
               onClick={() => void submit()}
             >
@@ -478,7 +500,7 @@ export function OrderTicket({
                 ? '成交中…'
                 : closing
                   ? stock || item?.kind === 'option' || (crypto && !perpetual)
-                    ? '卖出离场'
+                    ? '卖出平仓'
                     : side === 'long'
                       ? '卖出平多'
                       : '买入平空'

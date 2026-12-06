@@ -46,6 +46,7 @@ import {
   PaperFillEvents1796428801000,
 } from '../server/paper-strategies/migration.js';
 import { paperTradingRoutes } from '../server/paper-trading/routes.js';
+import { paperTradeRecords } from '../server/paper-trading/records.js';
 import { executeMonitorOrders } from '../server/signals/paper-orders.js';
 import type { StoredMonitor } from '../server/signals/store.js';
 
@@ -490,7 +491,7 @@ test('option positions average the remaining lots and match a sale in opening se
   assert.equal(partial.positions[0].remaining, 1);
   assert.equal(partial.positions[0].cost.entryPrice, 100);
   assert.equal(paperPnl(partial.positions[0].cost, 1, 300), 20_000);
-  const net = paperLedger([
+  const fills = [
     { ...first, quantity: 2, fee: 8 },
     { ...second, quantity: 2, fee: 6 },
     {
@@ -502,7 +503,20 @@ test('option positions average the remaining lots and match a sale in opening se
         { entryId: second.id, quantity: 1 },
       ],
     },
-  ]);
+  ];
+  const net = paperLedger(fills);
+  const { records } = paperTradeRecords(fills);
+  assert.deepEqual(
+    records.map(({ fill, exits, realizedPnl }) => [
+      fill.id,
+      exits.map((e) => [e.id, e.quantity, e.fee]),
+      realizedPnl,
+    ]),
+    [
+      [first.id, [[sale.id, 2, 6]], 20_000 - 8 - 6],
+      [second.id, [[sale.id, 1, 3]], 20_000 - 3 - 3],
+    ],
+  );
   assert.equal(net.realizedByEntry.get(first.id), 20_000 - 8 - 6);
   assert.equal(net.realizedByEntry.get(second.id), 20_000 - 3 - 3);
   assert.equal(net.realizedByClose.get(sale.id), 39_980);
@@ -1027,6 +1041,17 @@ test(
                 [partial.id],
               );
               await fx.broker.process();
+              const quick = await req('/groups/' + group.id + '/close', {
+                entryIds: [first.id, second.id],
+              });
+              assert.deepEqual(await quick.json(), [
+                { entryId: first.id, status: 'closed' },
+                { entryId: second.id, status: 'closed' },
+              ]);
+              assert.deepEqual(
+                (await call(positions, { group_id: group.id })).positions,
+                [],
+              );
               const monitor = {
                 id: randomUUID(),
                 user_id: 'alice',
@@ -1362,7 +1387,7 @@ test(
         );
       }
       await t.test(
-        'pages mixed fills without repeating holdings and values FIFO lots across pages',
+        'pages opening lots with their partial and shared exits across page boundaries',
         async () => {
           const account = await (
             await req('/groups', { name: 'Paged options' })
@@ -1388,25 +1413,39 @@ test(
           };
           prices.set(option, 100);
           const entries: PaperFill[] = [];
-          for (let i = 0; i < 21; i++) entries.push(await order(2));
+          for (let i = 0; i < 22; i++) entries.push(await order(2));
           prices.set(option, 110);
           const partial = await order(1, entries[0].id);
           const first = await read();
           assert.deepEqual([first.page, first.pages, first.total], [1, 2, 22]);
           assert.deepEqual(
             first.records.map((r) => r.fill.id),
-            [partial, ...entries.slice(2).reverse()].map((f) => f.id),
+            entries
+              .slice(2)
+              .reverse()
+              .map((f) => f.id),
           );
-          assert.equal(first.records[0].realizedPnl, 1000);
-          assert.equal(first.ledger.positions[0].remaining, 41);
+          assert.deepEqual(first.records[0].exits, []);
+          assert.equal(first.records[0].realizedPnl, null);
+          assert.equal(first.ledger.positions[0].remaining, 43);
           const older = await read('?page=2&through=22');
           assert.deepEqual(
             older.records.map((r) => r.fill.id),
             [entries[1].id, entries[0].id],
           );
           assert.equal(older.records[1].realizedPnl, 1000);
+          assert.deepEqual(older.records[1].exits, [
+            {
+              id: partial.id,
+              time: partial.time,
+              price: 110,
+              quantity: 1,
+              fee: 0,
+            },
+          ]);
           assert.equal(older.ledger.positions[0].lots[0].remaining, 1);
           const nextClose = await order(2, entries[0].id);
+          const added = await order(1);
           const refreshed = await read(
             '?page=2&through=22&orderId=' + nextClose.id,
           );
@@ -1419,14 +1458,74 @@ test(
             refreshed.records.map((r) => r.realizedPnl),
             [1000, 2000],
           );
+          assert.deepEqual(
+            refreshed.records.map((r) =>
+              r.exits.map((e) => [e.id, e.quantity]),
+            ),
+            [
+              [[nextClose.id, 1]],
+              [
+                [partial.id, 1],
+                [nextClose.id, 1],
+              ],
+            ],
+          );
           assert.equal(refreshed.ledger.positions[0].entry.id, entries[1].id);
-          assert.equal(refreshed.ledger.positions[0].remaining, 39);
-          assert.equal((await read()).records[0].fill.id, nextClose.id);
+          assert.equal(refreshed.ledger.positions[0].remaining, 42);
+          const latest = await read();
+          assert.equal(latest.total, 23);
+          assert.equal(latest.records[0].fill.id, added.id);
           assert.equal(
             (await req(path + '/records', undefined, 'bob')).status,
             404,
           );
           assert.equal((await req(path + '/records?page=0')).status, 400);
+          const quick = (entryIds: string[], owner = 'alice') =>
+            req(path + '/close', { entryIds }, owner);
+          assert.equal((await quick([])).status, 400);
+          assert.equal((await quick([added.id], 'bob')).status, 404);
+          const selected = entries[12];
+          const concurrent = await Promise.all([
+            quick([selected.id, selected.id]),
+            quick([selected.id]),
+          ]);
+          const statuses = await Promise.all(
+            concurrent.map(async (r) => (await r.json())[0].status),
+          );
+          assert.deepEqual(statuses.sort(), ['closed', 'failed']);
+          const afterSingle = await read();
+          assert.equal(afterSingle.ledger.positions[0].remaining, 40);
+          assert.equal(afterSingle.ledger.positions[0].entry.id, entries[1].id);
+          assert.equal(
+            afterSingle.records.find((r) => r.fill.id === selected.id)?.exits[0]
+              .quantity,
+            2,
+          );
+          // Include lots from both pages, but exclude an option bought after the click.
+          const allIds = afterSingle.ledger.positions.flatMap((p) =>
+            p.lots.map((l) => l.entry.id),
+          );
+          const later = await order(1);
+          const blocked = { ...equity, id: randomUUID() };
+          assert.equal((await req(path + '/orders', blocked)).status, 200);
+          const batch = await quick([...allIds, blocked.id]);
+          assert.deepEqual(await batch.json(), [
+            ...allIds.map((entryId) => ({ entryId, status: 'closed' })),
+            { entryId: blocked.id, status: 'failed', code: 'PAPER_STOCK_T1' },
+          ]);
+          assert.deepEqual(
+            (await read()).ledger.positions.map((p) => p.entry.id),
+            [later.id, blocked.id],
+          );
+          age = 600;
+          assert.deepEqual(await (await quick([later.id])).json(), [
+            {
+              entryId: later.id,
+              status: 'failed',
+              code: 'PAPER_QUOTE_UNAVAILABLE',
+            },
+          ]);
+          age = 0;
           assert.equal(
             (await app.request(path + '/fills', { method: 'DELETE' })).status,
             200,

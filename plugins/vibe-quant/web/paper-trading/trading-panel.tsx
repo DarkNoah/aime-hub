@@ -2,11 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { pluginRequest } from '@app/plugin-sdk/web';
 import { Button } from '@app/plugin-ui';
 import { toast } from 'sonner';
+import { paperOrderMessages } from '../../paper-order-messages';
 import type { Engine } from '../../shared';
 import {
   availablePaperCash,
   isPerpetual,
   type PaperAccount,
+  type PaperCloseResult,
   type PaperFill,
   type PaperRecordsPage,
 } from '../../paper-trading';
@@ -43,6 +45,7 @@ export function TradingPanel({
   const [paging, setPaging] = useState<{ page: number; through?: number }>({
     page: 1,
   });
+  const [closingId, setClosingId] = useState<string>();
   const [orderId, setOrderId] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [readFailed, setReadFailed] = useState(false);
@@ -117,6 +120,62 @@ export function TradingPanel({
     setOrderId(pendingId);
     setLoading(true);
     reload();
+  }
+  async function quickClose(entryId?: string) {
+    if (busy || loading || !ledger || closingId) return;
+    const lots = ledger.positions.flatMap((p) => p.lots);
+    const entryIds = entryId ? [entryId] : lots.map((lot) => lot.entry.id);
+    if (!entryIds.length) return;
+    setClosingId(entryId ?? 'all');
+    onBusy(true);
+    try {
+      const results = await pluginRequest<PaperCloseResult[]>(
+        pluginId,
+        path + '/close',
+        {
+          method: 'POST',
+          body: JSON.stringify({ entryIds }),
+        },
+      );
+      const closed = results.filter((r) => r.status === 'closed');
+      if (target?.entryId && closed.some((r) => r.entryId === target.entryId))
+        onTargetChange({ symbol: target.symbol });
+      const failed = results.filter((r) => r.status === 'failed');
+      const pending = results.filter((r) => r.status === 'pending').length;
+      const partial = results.filter((r) => r.status === 'partial').length;
+      const summary = [
+        closed.length && `已平仓 ${closed.length} 笔`,
+        partial && `部分成交 ${partial} 笔`,
+        pending && `待确认 ${pending} 笔`,
+        failed.length && `未成交 ${failed.length} 笔`,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      if (failed.length) {
+        const first = failed[0];
+        const symbol = lots.find((lot) => lot.entry.id === first.entryId)?.entry
+          .symbol;
+        const reason =
+          paperOrderMessages[first.code ?? ''] ?? '请核对持仓和委托状态';
+        toast.error(summary, {
+          description: [symbol, reason].filter(Boolean).join(' · '),
+        });
+      } else if (partial || pending) {
+        toast.info(summary, {
+          description: '请查看 Binance Demo 委托和剩余持仓',
+        });
+      } else toast.success(summary);
+    } catch (error) {
+      toast.error(
+        (error instanceof Error && paperOrderMessages[error.message]) ||
+          '平仓状态待核实，请查看交易记录',
+      );
+    } finally {
+      setClosingId(undefined);
+      onBusy(false);
+      setLoading(true);
+      reload();
+    }
   }
   return (
     <div className="flex min-w-0 flex-col gap-4 @2xl/paper:flex-row @2xl/paper:items-start">
@@ -193,6 +252,8 @@ export function TradingPanel({
             engine={engine}
             marks={snapshot?.marks}
             busy={busy}
+            closingId={closingId}
+            onQuickClose={quickClose}
             onClosePosition={(p) =>
               onTargetChange({ symbol: p.entry.symbol, entryId: p.entry.id })
             }

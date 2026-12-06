@@ -248,12 +248,12 @@ export function AccountDialog({
               ) : (
                 <>
                   <FeeField
-                    label="入场手续费"
+                    label="开仓手续费"
                     field="entryFee"
                     rule={settings.entryFee}
                   />
                   <FeeField
-                    label="离场手续费"
+                    label="平仓手续费"
                     field="exitFee"
                     rule={settings.exitFee}
                   />

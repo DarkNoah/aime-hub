@@ -23,6 +23,8 @@ import {
   paperTradable,
   shanghaiDay,
   type PaperFill,
+  type PaperPosition,
+  type PaperLedgerSummary,
   type PaperAccountSettings,
 } from '../../paper-trading.js';
 import type { Engine } from '../../shared.js';
@@ -89,23 +91,19 @@ export async function accountFills(
   return rows.map((row) => row.fill);
 }
 
-export async function recordPaperOrder(
+type OrderInput =
+  | z.infer<typeof orderSchema>
+  | { id: string; entryId: string; quantity?: number };
+type OrderSource =
+  | { id: string; name: string; direction: 'long' | 'short' }
+  | { monitor: NonNullable<PaperFill['monitor']> };
+type Observation = Awaited<ReturnType<typeof paperOrderQuote>>;
+
+export async function lockPaperAccount(
   tx: EntityManager,
-  market: PaperMarket,
   owner: string,
   groupId: string,
-  input:
-    | z.infer<typeof orderSchema>
-    | { id: string; entryId: string; quantity?: number },
-  source?:
-    | { id: string; name: string; direction: 'long' | 'short' }
-    | { monitor: NonNullable<PaperFill['monitor']> },
-  observation?: Awaited<ReturnType<typeof paperOrderQuote>>,
-): Promise<PaperFill | DemoPending> {
-  const { id, entryId } = input;
-  const monitor = source && 'monitor' in source ? source.monitor : undefined;
-  const strategy = source && 'id' in source ? source : undefined;
-  const contract = 'symbol' in input ? input : undefined;
+) {
   const [owned] = await tx.query<
     { name: string; settings: PaperAccountSettings }[]
   >(
@@ -113,6 +111,21 @@ export async function recordPaperOrder(
     [groupId, owner],
   );
   if (!owned) throw new TradeError('PAPER_GROUP_MISSING', 404);
+  return owned;
+}
+
+export async function recordPaperOrder(
+  tx: EntityManager,
+  market: PaperMarket,
+  owner: string,
+  groupId: string,
+  input: OrderInput,
+  source?: OrderSource,
+  observation?: Observation,
+): Promise<PaperFill | DemoPending> {
+  const { id, entryId } = input;
+  const contract = 'symbol' in input ? input : undefined;
+  const owned = await lockPaperAccount(tx, owner, groupId);
   const cryptoAccount = owned.settings.accountType === 'crypto';
   if (
     cryptoAccount &&
@@ -142,11 +155,51 @@ export async function recordPaperOrder(
       throw new TradeError('PAPER_ORDER_CONFLICT');
     return old;
   }
-  const { settings } = owned;
   const ledger = paperLedger(await accountFills(tx, groupId));
   const position = entryId
     ? ledger.positions.find(({ entry }) => entry.id === entryId)
     : undefined;
+  return executePaperOrder({
+    tx,
+    market,
+    groupId,
+    owned,
+    ledger,
+    position,
+    input,
+    source,
+    observation,
+  });
+}
+
+// The caller holds the account lock and resolves the requested lots from its ledger.
+export async function executePaperOrder({
+  tx,
+  market,
+  groupId,
+  owned,
+  ledger,
+  position,
+  input,
+  source,
+  observation,
+}: {
+  tx: EntityManager;
+  market: PaperMarket;
+  groupId: string;
+  owned: Awaited<ReturnType<typeof lockPaperAccount>>;
+  ledger: PaperLedgerSummary;
+  position?: PaperPosition;
+  input: OrderInput;
+  source?: OrderSource;
+  observation?: Observation;
+}): Promise<PaperFill | DemoPending> {
+  const { id, entryId } = input;
+  const monitor = source && 'monitor' in source ? source.monitor : undefined;
+  const strategy = source && 'id' in source ? source : undefined;
+  const contract = 'symbol' in input ? input : undefined;
+  const { settings } = owned;
+  const cryptoAccount = settings.accountType === 'crypto';
   const target = contract ?? position?.entry;
   let quantity = input.quantity ?? position?.remaining;
   if (

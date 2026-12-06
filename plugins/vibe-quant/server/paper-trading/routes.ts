@@ -27,6 +27,7 @@ import { messages, registrations } from '../paper-strategies/migration.js';
 import { paperInstruments, withOptionUnderlyings } from './instruments.js';
 import { demoOrders } from './migration.js';
 import { paperAccounts, selectPaperAccount } from './accounts.js';
+import { closePaperPositions } from './close.js';
 import { paperRecordReader } from './records.js';
 
 const feeRule = z.discriminatedUnion('mode', [
@@ -376,6 +377,23 @@ export function paperTradingRoutes(
     return c.json(
       await readByEngine(config, input.data.symbols, (source, symbols) =>
         paperMarks(store, source, symbols),
+      ),
+    );
+  });
+  api.post('/groups/:id/close', async (c) => {
+    const group = z.uuid().safeParse(c.req.param('id'));
+    const input = z
+      .strictObject({ entryIds: z.array(z.uuid()).nonempty() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!group.success || !input.success)
+      return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    return c.json(
+      await closePaperPositions(
+        database,
+        get(),
+        c.get('userId'),
+        group.data,
+        input.data.entryIds,
       ),
     );
   });

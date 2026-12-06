@@ -12,7 +12,7 @@ export const paperOrderMessages: Record<string, string> = {
   DEMO_OPPOSITE_POSITION: '单向持仓模式下请先平掉反向持仓',
   DEMO_ACCOUNT_REQUIRED: '请先绑定 Binance Demo 账户',
   PAPER_QUOTE_UNAVAILABLE: '当前合约暂无可成交的实时报价',
-  PAPER_POSITION_CHANGED: '可离场数量已变化，请核对最新持仓',
+  PAPER_POSITION_CHANGED: '可平仓数量已变化，请核对最新持仓',
   PAPER_MULTIPLIER_MISSING: '合约乘数尚未同步',
   PAPER_STOCK_T1: '当日买入的股票须在后续交易日卖出',
   PAPER_ENGINE_CHANGED: '行情源已切换，请重新打开交易单',

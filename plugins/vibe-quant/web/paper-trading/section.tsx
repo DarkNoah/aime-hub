@@ -279,7 +279,7 @@ export function PaperTradingSection({
                     }}
                   />
                   <Label htmlFor="paper-chart-markers">
-                    在 K 线显示入场 / 离场点位
+                    在 K 线显示开仓 / 平仓点位
                   </Label>
                 </div>
                 <Label htmlFor="paper-account">交易账户</Label>

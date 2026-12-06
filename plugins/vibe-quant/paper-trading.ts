@@ -228,12 +228,25 @@ export interface PaperLedgerSummary {
   fees: number;
   openCapital: number;
 }
+export interface PaperCloseResult {
+  entryId: string;
+  status: 'closed' | 'partial' | 'pending' | 'failed';
+  code?: string;
+}
+export interface PaperTradeRecord {
+  fill: PaperFill;
+  exits: Pick<
+    PaperFill,
+    'id' | 'time' | 'quantity' | 'price' | 'fee' | 'commissions'
+  >[];
+  realizedPnl: number | null;
+}
 export interface PaperRecordsPage {
   page: number;
   pages: number;
   total: number;
   confirmedOrderId: string | null;
-  records: { fill: PaperFill; realizedPnl: number | null }[];
+  records: PaperTradeRecord[];
   ledger: PaperLedgerSummary;
 }
 export function paperPnl(entry: PaperCost, quantity: number, price: number) {
@@ -313,6 +326,10 @@ function lotCost(lots: PaperLot[]) {
   };
 }
 
+export function paperPosition(lots: PaperLot[]): PaperPosition {
+  return { entry: lots[0].entry, lots, ...lotCost(lots) };
+}
+
 export function paperCloseLots(position: PaperPosition, quantity: number) {
   if (
     !Number.isFinite(quantity) ||
@@ -332,6 +349,13 @@ export function paperCloseLots(position: PaperPosition, quantity: number) {
     if (!needed) break;
   }
   return { lots: matched, cost: lotCost(matched).cost };
+}
+
+export function paperExitAllocations(fill: PaperFill) {
+  if (fill.entryId === null) return [];
+  return (
+    fill.allocations ?? [{ entryId: fill.entryId, quantity: fill.quantity }]
+  );
 }
 
 export function paperLedger(fills: PaperFill[]) {
@@ -354,9 +378,7 @@ export function paperLedger(fills: PaperFill[]) {
       basis += fill.price * fill.quantity * fill.multiplier;
     } else {
       let closePnl = 0;
-      for (const match of fill.allocations ?? [
-        { entryId: fill.entryId, quantity: fill.quantity },
-      ]) {
+      for (const match of paperExitAllocations(fill)) {
         const lot = lots.get(match.entryId)!;
         lot.remaining =
           fill.kind === 'crypto'
@@ -401,14 +423,7 @@ export function paperLedger(fills: PaperFill[]) {
     if (group) group.push(lot);
     else groups.set(key, [lot]);
   }
-  const positions: PaperPosition[] = Array.from(
-    groups.values(),
-    (openLots) => ({
-      entry: openLots[0].entry,
-      lots: openLots,
-      ...lotCost(openLots),
-    }),
-  );
+  const positions = Array.from(groups.values(), paperPosition);
   return {
     crypto: fills.some((f) => f.kind === 'crypto'),
     positions,

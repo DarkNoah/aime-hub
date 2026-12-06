@@ -24,10 +24,10 @@ const direction = (f: PaperFill) =>
   f.kind === 'stock' ||
   f.kind === 'option' ||
   (f.kind === 'crypto' && !isPerpetual(f.symbol))
-    ? f.entryId
-      ? '卖出'
-      : '买入'
-    : (f.entryId ? '平' : '开') + (f.side === 'long' ? '多' : '空');
+    ? '买入'
+    : f.side === 'long'
+      ? '做多'
+      : '做空';
 function signedValue(v: number | null, format = number) {
   return (
     <span
@@ -67,6 +67,8 @@ export function PaperRecords({
   engine,
   marks,
   onClosePosition,
+  onQuickClose,
+  closingId,
   busy,
 }: {
   data: PaperRecordsPage;
@@ -77,6 +79,8 @@ export function PaperRecords({
   engine?: Engine;
   marks?: Map<string, PaperMark>;
   onClosePosition: (p: PaperPosition) => void;
+  onQuickClose: (entryId?: string) => void;
+  closingId?: string;
   busy: boolean;
 }) {
   const { ledger, records, page, pages } = data;
@@ -136,9 +140,9 @@ export function PaperRecords({
             </div>
           </dl>
           <p className="text-xs text-muted-foreground">
-            {crypto ? '现货买入手续费' : '入场手续费'}{' '}
+            {crypto ? '现货买入手续费' : '开仓手续费'}{' '}
             {feeText(settings.entryFee)} ·{' '}
-            {crypto ? '现货卖出手续费' : '离场手续费'}{' '}
+            {crypto ? '现货卖出手续费' : '平仓手续费'}{' '}
             {feeText(settings.exitFee)} · 滑点 {settings.slippageTicks} 跳
           </p>
           <p className="text-xs text-muted-foreground">
@@ -162,7 +166,7 @@ export function PaperRecords({
       )}
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-medium tabular-nums">
-          成交 {data.total} 笔 · 当前持仓 {ledger.positions.length} 项
+          交易 {data.total} 笔 · 当前持仓 {ledger.positions.length} 项
         </h3>
         <dl
           className="flex items-baseline gap-2 text-sm"
@@ -177,6 +181,16 @@ export function PaperRecords({
             {signedValue(floating, money)} {currency}
           </dd>
         </dl>
+        <Button
+          size="sm"
+          variant="outline"
+          className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+          title="按市价平掉当前账户所有分页中的剩余持仓"
+          disabled={busy || loading || !liveLots.size}
+          onClick={() => onQuickClose()}
+        >
+          {closingId === 'all' ? '全部平仓中…' : '一键全平'}
+        </Button>
       </div>
       <ScrollArea
         key={page}
@@ -188,7 +202,7 @@ export function PaperRecords({
           </p>
         )}
         <ul aria-label="交易记录" className="divide-y">
-          {records.map(({ fill, realizedPnl }) => {
+          {records.map(({ fill, exits, realizedPnl }) => {
             const live = liveLots.get(fill.id);
             const unit = paperQuantityUnit(fill.kind, fill.symbol);
             const position = live?.position;
@@ -205,15 +219,9 @@ export function PaperRecords({
                       {direction(fill)}
                       {fill.leverage && ` · ${fill.leverage}×`}
                     </Badge>
-                    {!fill.entryId && (
-                      <Badge variant={live ? 'secondary' : 'outline'}>
-                        {live
-                          ? realizedPnl === null
-                            ? '持仓中'
-                            : '部分平仓'
-                          : '已平仓'}
-                      </Badge>
-                    )}
+                    <Badge variant={live ? 'secondary' : 'outline'}>
+                      {live ? (exits.length ? '部分平仓' : '持仓中') : '已平仓'}
+                    </Badge>
                     {fill.strategyName && (
                       <Badge variant="secondary">{fill.strategyName}</Badge>
                     )}
@@ -223,15 +231,23 @@ export function PaperRecords({
                       </Badge>
                     )}
                   </div>
-                  <p className="text-muted-foreground">
-                    {dateTime(fill.time)} · {fill.quantity} {unit} ×{' '}
-                    {priceText(fill.price)} · 手续费{' '}
-                    {fill.commissions
-                      ? fill.commissions
-                          .map((c) => money(c.amount) + ' ' + c.asset)
-                          .join(' + ') || '0'
-                      : money(fill.fee ?? 0) + ' ' + currency}
-                  </p>
+                  {[fill, ...exits].map((trade, index) => (
+                    <p
+                      key={trade.id}
+                      className="text-muted-foreground tabular-nums"
+                    >
+                      <span className="font-medium text-foreground">
+                        {index === 0 ? '开仓' : '平仓'}
+                      </span>{' '}
+                      {dateTime(trade.time)} · {trade.quantity} {unit} ×{' '}
+                      {priceText(trade.price)} · 手续费{' '}
+                      {trade.commissions
+                        ? trade.commissions
+                            .map((c) => money(c.amount) + ' ' + c.asset)
+                            .join(' + ') || '0'
+                        : money(trade.fee ?? 0) + ' ' + currency}
+                    </p>
+                  ))}
                   {live && (
                     <p>
                       剩余 {live.remaining} {unit} · 最新{' '}
@@ -254,9 +270,6 @@ export function PaperRecords({
                   )}
                   {realizedPnl !== null && (
                     <p>
-                      {fill.entryId && fill.kind === 'option' && (
-                        <>平仓成本均价 {priceText(fill.entryPrice)} · </>
-                      )}
                       已实现盈亏 {signedValue(realizedPnl, money)} {currency}
                     </p>
                   )}
@@ -270,23 +283,37 @@ export function PaperRecords({
                   }
                 />
                 {position && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={
-                      busy ||
-                      fill.engine !== engine ||
-                      (crypto && !position.entry.exchangeOrderId)
-                    }
-                    title={
-                      fill.engine !== engine
-                        ? '请切回 ' + fill.engine + ' 行情源'
-                        : undefined
-                    }
-                    onClick={() => onClosePosition(position)}
-                  >
-                    {grouped ? '合并持仓离场' : '离场'}
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={
+                        busy ||
+                        loading ||
+                        fill.engine !== engine ||
+                        (crypto && !position.entry.exchangeOrderId)
+                      }
+                      title={
+                        fill.engine !== engine
+                          ? '请切回 ' + fill.engine + ' 行情源'
+                          : '填写平仓数量'
+                      }
+                      onClick={() => onClosePosition(position)}
+                    >
+                      {grouped ? '合并平仓' : '平仓'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={
+                        busy || loading || (crypto && !fill.exchangeOrderId)
+                      }
+                      title={`仅平掉本笔 ${fill.symbol} 剩余的 ${live.remaining} ${unit}`}
+                      onClick={() => onQuickClose(fill.id)}
+                    >
+                      {closingId === fill.id ? '平仓中…' : '本笔全平'}
+                    </Button>
+                  </div>
                 )}
               </li>
             );
