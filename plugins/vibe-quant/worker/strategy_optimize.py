@@ -12,8 +12,6 @@ from pathlib import Path
 import optuna
 from optuna.trial import TrialState
 
-MAX_RESULT_BYTES = 128 * 1024 * 1024
-
 
 def write_json(path, value):
     temporary = path.with_suffix('.tmp')
@@ -22,8 +20,8 @@ def write_json(path, value):
 
 
 def read_json(path):
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_RESULT_BYTES:
-        raise ValueError('回测产物无效或超过 128 MiB')
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('回测产物无效')
     return json.loads(path.read_text(encoding='utf-8'))
 
 

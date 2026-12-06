@@ -5,6 +5,7 @@ from quant_sdk.tq_metrics import performance
 from quant_sdk.tq_restore import snapshot_runner
 from strategy_monitor import SignalOutput
 from position_valuation import open_valuation
+from monitor_paper import paper_orders
 
 
 class NativeSignalOutput(SignalOutput):
@@ -37,6 +38,7 @@ class NativeHistory:
     def __init__(self, client, config, saved=None):
         self.client, self.config = client, config
         self.pending, self.notifications = [], []
+        self.paper_orders = []
         self.overlay = None
         self.runner = self.feed = self.sim = self.api = self.output = None
         self.last_commit = monotonic()
@@ -60,6 +62,8 @@ class NativeHistory:
 
     def observe(self, runner, feed, sequence):
         self.sequence, self.feed = sequence, feed
+        if self.phase == 'live':
+            self.paper_orders.extend(paper_orders(runner.broker))
         for point in runner.curve:
             self.state['daily'][point['trading_day']] = point
         runner.curve.clear()
@@ -132,12 +136,13 @@ class NativeHistory:
         return {'native_schema': 1, 'phase': self.phase, 'config': self.config,
             'native': self.sim.snapshot(self.api), 'context': snapshot_runner(self.runner, self.sequence),
             'targets': self.output.targets, 'risk_times': self.output.risk_times, 'history': self.state,
-            'outbox': outbox}
+            'outbox': outbox, **({'paper_orders': self.paper_orders} if self.paper_orders else {})}
 
     def commit(self):
         records = list({(record['kind'], record['id']): record for record in self.pending}.values())
         outbox = {'batch': {'records': records, 'summary': self.summary()},
                   'overlay': self.overlay, 'signals': self.notifications}
         self.client.call('commit', checkpoint=self.checkpoint(outbox))
+        self.paper_orders = []
         self.pending, self.notifications, self.overlay = [], [], None
         self.last_commit = monotonic()

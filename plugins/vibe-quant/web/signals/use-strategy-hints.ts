@@ -84,6 +84,8 @@ export function useStrategyHints(
     > &
       Partial<MonitorFillSettings> & {
         deleted?: boolean;
+        paper_trading_enabled?: boolean;
+        paper_account_id?: string;
         parameter_overrides?: Record<string, unknown>;
         recalculate?: boolean;
       },
@@ -126,9 +128,19 @@ export function useStrategyHints(
                   ),
             },
       );
+      if (patch.paper_trading_enabled !== undefined) {
+        toast.success(
+          patch.paper_trading_enabled
+            ? `已开启模拟交易 · ${next.config.paper_account_name}`
+            : '已关闭自动开平仓，已有模拟持仓可在「模拟交易」中管理',
+        );
+        return next;
+      }
       toast.success(
         patch.deleted
-          ? '已移除策略提示并清除历史记录'
+          ? item.config.paper_account_id
+            ? '已停止自动模拟交易，已有模拟持仓可在「模拟交易」中管理'
+            : '已移除策略提示并清除历史记录'
           : next.id !== item.id
             ? next.enabled
               ? '参数已更新，已提交历史重算'

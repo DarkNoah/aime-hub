@@ -19,6 +19,7 @@ from strategy_entrypoint import resolve_strategy
 from signal_history import BufferedEvents, MonitorHistory, history_events
 from position_valuation import exit_valuation
 from monitor_options import LiveOptionEvents, MarketOptionCoverage
+from monitor_paper import paper_orders
 
 
 class BridgeClient(HubClient):
@@ -313,6 +314,10 @@ def main():
                 if preparing and monotonic() - checkpoint_at < 10:
                     runner._checkpoint_at = runner.data.now
                     return runner.directory / 'checkpoint.json'
+                orders = []
+                # Account binding can change without restarting this calculation.
+                if not preparing and not points and output.event:
+                    orders = paper_orders(runner.broker, output.event.available_at)
                 history.flush(force=True)
                 retained = {value['id'] for value in runner.risk_levels}
                 output.risk_times = {key: value for key, value in output.risk_times.items() if key in retained}
@@ -324,7 +329,8 @@ def main():
                 result = checkpoint()
                 client.call('checkpoint', checkpoint={'runner': json.loads(result.read_text()),
                     'targets': output.targets, 'risk_times': output.risk_times,
-                    'history_version': 3, 'history': history.state})
+                    'history_version': 3, 'history': history.state,
+                    **({'paper_orders': orders} if orders else {})})
                 checkpoint_at = monotonic()
                 return result
             runner.checkpoint = persist

@@ -14,6 +14,11 @@ import type {
 } from '../../market-positions';
 import { durationLabel } from '../../shared';
 import { dateTime } from '../strategies/format';
+import { monitorPaperEnabled } from '../../signal-types';
+import {
+  MonitorPaperSwitch,
+  type ChangePaperTrading,
+} from './monitor-paper-switch';
 
 const statuses = {
   starting: '准备中',
@@ -23,6 +28,8 @@ const statuses = {
 };
 
 export function MarketStrategyList({
+  pluginId,
+  onPaperChange,
   data,
   filtered = false,
   loading,
@@ -33,6 +40,8 @@ export function MarketStrategyList({
   onRemove,
   busy,
 }: {
+  pluginId: string;
+  onPaperChange: ChangePaperTrading;
   data?: MarketPositionsPage;
   filtered?: boolean;
   loading: boolean;
@@ -121,6 +130,12 @@ export function MarketStrategyList({
                     </dd>
                   </div>
                 </dl>
+                <MonitorPaperSwitch
+                  pluginId={pluginId}
+                  monitor={monitor}
+                  busy={busy}
+                  onChange={onPaperChange}
+                />
                 <Label className="flex items-center justify-between gap-3 text-xs">
                   图表显示
                   <span className="flex shrink-0 items-center gap-2">
@@ -136,13 +151,16 @@ export function MarketStrategyList({
                     />
                   </span>
                 </Label>
-                {monitor.message && status !== 'running' && (
-                  <p
-                    className={`break-words text-xs leading-5 ${status === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
-                  >
-                    {monitor.message}
-                  </p>
-                )}
+                {monitor.message &&
+                  (status !== 'running' ||
+                    (monitorPaperEnabled(monitor.config) &&
+                      monitor.message.includes('失败'))) && (
+                    <p
+                      className={`break-words text-xs leading-5 ${status === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
+                    >
+                      {monitor.message}
+                    </p>
+                  )}
                 <div className="flex items-center gap-1">
                   <p className="mr-auto text-[11px] text-muted-foreground">
                     {monitor.through == null

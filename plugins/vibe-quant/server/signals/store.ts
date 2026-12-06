@@ -197,10 +197,9 @@ export class MonitorStore extends ClickHouseClient {
     revision: number,
     enabled: boolean,
     deleted = false,
-    notificationOptions: Pick<
-      SignalMonitor,
-      'notifications' | 'notifications_enabled'
-    > = {},
+    settings: Pick<SignalMonitor, 'notifications' | 'notifications_enabled'> & {
+      config?: SignalMonitorInput;
+    } = {},
     calculation?: Pick<
       SignalMonitorInput,
       'parameters' | 'duration' | 'slippage_ticks' | 'participation_rate'
@@ -215,7 +214,7 @@ export class MonitorStore extends ClickHouseClient {
       throw new StrategyError('MONITOR_CONFLICT', 409);
     const row = {
       ...previous,
-      ...notificationOptions,
+      ...settings,
       enabled,
       deleted,
       revision: revision + 1,
@@ -229,7 +228,7 @@ export class MonitorStore extends ClickHouseClient {
           ...row,
           id: randomUUID(),
           attachment_id: previous.attachment_id ?? previous.id,
-          config: { ...previous.config, ...calculation },
+          config: { ...row.config, ...calculation },
         }
       : row;
     const changes = calculation

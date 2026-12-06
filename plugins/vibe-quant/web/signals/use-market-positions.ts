@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { SignalMonitor } from '../../signal-types';
 import { pluginRequest } from '@app/plugin-sdk/web';
 import type { MarketPositionsPage } from '../../market-positions';
 import { errorText } from '../strategies/format';
@@ -13,6 +14,7 @@ export function useMarketPositions(
     cursors: string[];
   }>({ strategyIds: [], cursors: [] });
   const [revision, setRevision] = useState(0);
+  const monitorRevision = useRef(0);
   const [state, setState] = useState<{
     context: string;
     scope: string;
@@ -41,11 +43,12 @@ export function useMarketPositions(
     setLoading(true);
     setFailure(undefined);
     async function poll() {
+      const started = monitorRevision.current;
       try {
         const data = await pluginRequest<MarketPositionsPage>(pluginId, path, {
           signal: abort.signal,
         });
-        if (abort.signal.aborted) return;
+        if (abort.signal.aborted || started !== monitorRevision.current) return;
         setState((old) =>
           old?.scope === scope &&
           old.path === path &&
@@ -75,6 +78,18 @@ export function useMarketPositions(
   const historyReady = !!data && state?.path === path;
   return {
     data,
+    updateMonitor(next: SignalMonitor) {
+      monitorRevision.current++;
+      setState((old) => {
+        if (!old || old.context !== context) return old;
+        const monitors = old.data.monitors.map((item) =>
+          item.id === next.id && item.revision <= next.revision
+            ? { ...item, ...next }
+            : item,
+        );
+        return { ...old, data: { ...old.data, monitors } };
+      });
+    },
     strategies: state?.context === context ? state.data.strategies : [],
     strategyIds,
     filterKey: scope,

@@ -14,8 +14,11 @@ import {
 } from '../../strategy-notifications.js';
 import { supports } from '../symbols.js';
 import type { MonitorStore } from './store.js';
+import type { PaperStrategyStore } from '../paper-strategies/store.js';
+import { matchesPaperAccount, paperTradable } from '../../paper-trading.js';
 import {
   isIndexSymbol,
+  monitorPaperEnabled,
   monitorParameters,
   monitorExecutionModel,
   monitorFillSettings,
@@ -36,6 +39,7 @@ import type { MarketPositionsPage } from '../../market-positions.js';
 const shape = backtestSchema.shape;
 const overridesSchema = z.record(z.string(), z.json()).optional();
 export const monitorSchema = z.object({
+  paper_account_id: z.uuid().optional(),
   simulation_engine: z.enum(['builtin', 'tqsdk']).optional(),
   display_symbol: shape.symbol.optional(),
   crypto: shape.crypto,
@@ -94,12 +98,26 @@ export function signalRoutes(
   get: () => {
     records: StrategyStore;
     monitors: MonitorStore;
+    paper?: Pick<PaperStrategyStore, 'groups'>;
     state: StateStore;
     config: QuantConfig;
     wake: () => void;
   },
 ) {
   const api = new Hono<PluginHttpEnv>();
+  async function paperBinding(owner: string, id: string, crypto: boolean) {
+    const accounts = await get().paper?.groups(owner);
+    const account = accounts?.find((item) => item.id === id);
+    if (!account) throw new StrategyError('PAPER_GROUP_MISSING', 404);
+    if (!matchesPaperAccount(account, crypto))
+      throw new StrategyError('PAPER_ACCOUNT_TYPE_MISMATCH');
+    return {
+      paper_account_id: account.id,
+      paper_account_name: account.name,
+      paper_trading_enabled: true,
+      paper_trading_since: Date.now() / 1000,
+    };
+  }
   api.onError((error, c) =>
     error instanceof StrategyError
       ? c.json({ code: error.code }, error.status)
@@ -326,6 +344,22 @@ export function signalRoutes(
       throw new StrategyError('UNSUPPORTED_INSTRUMENT');
     const stock = item?.kind === 'stock';
     const points = executionModel === 'points';
+    let paperAccount;
+    if (parsed.data.paper_account_id) {
+      if (
+        points ||
+        (item &&
+          item.kind !== 'continuous' &&
+          !parsed.data.option_execution &&
+          !paperTradable(item))
+      )
+        throw new StrategyError('MONITOR_PAPER_UNTRADEABLE');
+      paperAccount = await paperBinding(
+        owner,
+        parsed.data.paper_account_id,
+        engine === 'binance',
+      );
+    }
     const rules = parsed.data.rules ?? {
       multiplier: stock ? 1 : 200,
       margin_rate: stock ? 1 : 0.12,
@@ -398,7 +432,10 @@ export function signalRoutes(
       strategyId,
       version.number,
       native ? 'tqsdk' : engine,
-      normalizeOptionParameters(monitorConfig),
+      normalizeOptionParameters({
+        ...monitorConfig,
+        ...paperAccount,
+      }),
       {
         notifications: strategyNotifications(
           notifications ?? {
@@ -421,6 +458,8 @@ export function signalRoutes(
       .object({
         revision: z.number().int().positive(),
         enabled: z.boolean().optional(),
+        paper_trading_enabled: z.boolean().optional(),
+        paper_account_id: monitorSchema.shape.paper_account_id,
         notifications_enabled: z.boolean().optional(),
         notifications: strategyNotificationsSchema.optional(),
         parameter_overrides: overridesSchema,
@@ -435,6 +474,13 @@ export function signalRoutes(
     const owner = c.get('userId'),
       row = await monitors.get(c.req.param('id'), owner);
     const overrides = parsed.data.parameter_overrides;
+    const { paper_trading_enabled: trading, paper_account_id: accountId } =
+      parsed.data;
+    if (
+      (accountId && !trading) ||
+      (trading !== undefined && parsed.data.deleted)
+    )
+      throw new StrategyError('INVALID_MONITOR_CONFIG');
     const { participation_rate, slippage_ticks } = parsed.data;
     const editsCalculation =
       overrides !== undefined ||
@@ -447,11 +493,26 @@ export function signalRoutes(
       throw new StrategyError('INVALID_MONITOR_CONFIG');
     if (
       editsCalculation ||
+      trading ||
       (parsed.data.enabled && !parsed.data.deleted && !row.enabled)
     ) {
       if (!c.get('isAdmin'))
         throw new StrategyError('SCRIPT_EXECUTION_ADMIN_REQUIRED', 403);
       await editable(row.strategy_id);
+    }
+    let paperConfig;
+    if (trading) {
+      if (monitorExecutionModel(row.config) === 'points')
+        throw new StrategyError('MONITOR_PAPER_UNTRADEABLE');
+      const id = accountId ?? row.config.paper_account_id;
+      if (!id) throw new StrategyError('PAPER_GROUP_MISSING', 404);
+      if (monitorPaperEnabled(row.config) && id !== row.config.paper_account_id)
+        throw new StrategyError('INVALID_MONITOR_CONFIG');
+      const binding = await paperBinding(owner, id, row.engine === 'binance');
+      if (!monitorPaperEnabled(row.config))
+        paperConfig = { ...row.config, ...binding };
+    } else if (trading === false) {
+      paperConfig = { ...row.config, paper_trading_enabled: false };
     }
     let calculation;
     if (editsCalculation) {
@@ -498,6 +559,7 @@ export function signalRoutes(
       (parsed.data.enabled ?? row.enabled) && !parsed.data.deleted,
       parsed.data.deleted,
       {
+        ...(paperConfig && { config: paperConfig }),
         ...(parsed.data.notifications === undefined
           ? {}
           : { notifications: parsed.data.notifications }),

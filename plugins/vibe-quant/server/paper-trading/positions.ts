@@ -109,7 +109,7 @@ export async function readPaperPositions(
       engine: entry.engine,
       kind: entry.kind,
       side: entry.side,
-      strategy_name: entry.strategyName ?? null,
+      strategy_name: entry.monitor?.name ?? entry.strategyName ?? null,
       quantity: position.remaining,
       ...(entry.leverage && { leverage: entry.leverage }),
       multiplier: position.cost.multiplier,

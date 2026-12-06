@@ -120,6 +120,12 @@ export interface PaperAccount {
   name: string;
   settings: PaperAccountSettings;
 }
+export function matchesPaperAccount(account: PaperAccount, crypto: boolean) {
+  return crypto
+    ? account.settings.accountType === 'crypto' &&
+        account.settings.execution === 'binance-demo'
+    : account.settings.accountType !== 'crypto';
+}
 export interface DemoCredentials {
   apiKey: string;
   apiSecret: string;
@@ -146,6 +152,8 @@ export interface DemoPending {
   groupId: string;
 }
 export interface PaperFill {
+  /** Chart monitors are independent of chat-registered paper strategies. */
+  monitor?: { id: string; name: string; lot: string };
   exchangeOrderId?: string;
   commissions?: { asset: string; amount: number }[];
   baseCommission?: number;
@@ -381,7 +389,7 @@ export function paperLedger(fills: PaperFill[]) {
         entry.leverage,
       ) + entryFeeShare(entry, lot.remaining);
     const key =
-      entry.kind === 'option'
+      entry.kind === 'option' && !entry.monitor
         ? JSON.stringify([
             entry.engine,
             entry.symbol,

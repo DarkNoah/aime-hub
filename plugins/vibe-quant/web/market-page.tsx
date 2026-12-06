@@ -786,6 +786,7 @@ export function MarketPage({
           onNavigate={navigateChart}
           hiddenStrategyIds={strategyVisibility.hiddenStrategyIds}
           onStrategyVisibleChange={strategyVisibility.setVisible}
+          onMonitorChange={hints.change}
           onEditParameters={setParameterMonitor}
           onRemove={removeMonitor}
           busy={!!hints.busy}

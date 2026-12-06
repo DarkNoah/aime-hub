@@ -217,6 +217,11 @@ export function PaperRecords({
                     {fill.strategyName && (
                       <Badge variant="secondary">{fill.strategyName}</Badge>
                     )}
+                    {fill.monitor && (
+                      <Badge variant="secondary">
+                        行情 · {fill.monitor.name}
+                      </Badge>
+                    )}
                   </div>
                   <p className="text-muted-foreground">
                     {dateTime(fill.time)} · {fill.quantity} {unit} ×{' '}

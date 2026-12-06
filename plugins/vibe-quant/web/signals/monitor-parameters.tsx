@@ -146,6 +146,8 @@ export function MonitorParametersDialog({
             {item.enabled
               ? '应用后将从历史起点重新计算信号和持仓。'
               : '当前已暂停，启用计算后将从历史起点重新计算。'}
+            {item.config.paper_account_id &&
+              '重算后，原策略在模拟账户中的持仓需手动管理。'}
           </DialogDescription>
         </DialogHeader>
         <ScrollArea

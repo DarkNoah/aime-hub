@@ -82,6 +82,10 @@ const errors: Record<string, string> = {
   MONITOR_CONFLICT: '监控设置已更新，请稍后重试',
   MONITOR_LIMIT: '每位用户最多保留 8 条策略提示，请先移除不需要的提示',
   INVALID_MONITOR_CONFIG: '请检查信号标的、版本、周期与交易规则',
+  PAPER_GROUP_MISSING: '模拟账户不存在或无权访问，请重新选择',
+  PAPER_ACCOUNT_TYPE_MISMATCH: '请选择与策略标的匹配的模拟账户',
+  MONITOR_PAPER_UNTRADEABLE:
+    '该标的无法直接模拟下单，请选择可交易合约或开启智能选约',
   INVALID_MONITOR_DURATION:
     'duration 支持的秒数为 60、180、300、900、1800、3600 或 86400',
   MONITOR_RESERVED_PARAMETER:

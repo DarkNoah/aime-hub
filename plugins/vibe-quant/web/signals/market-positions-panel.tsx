@@ -29,6 +29,7 @@ import { tradeExitAnchor, tradeHoldingEnd } from '../../strategy-types';
 import { dateTime, holdingDuration, number } from '../strategies/format';
 import { TradeExitBadge } from '../trade-exit-badge';
 import { useMarketPositions } from './use-market-positions';
+import type { useStrategyHints } from './use-strategy-hints';
 import { MarketStrategyList } from './market-strategy-list';
 import { MarketStrategyFilter } from './market-strategy-filter';
 import { MarketMonthlySummary } from './market-monthly-summary';
@@ -243,6 +244,7 @@ export function MarketPositionsPanel({
   onNavigate,
   hiddenStrategyIds,
   onStrategyVisibleChange,
+  onMonitorChange,
   onEditParameters,
   onRemove,
   busy,
@@ -255,6 +257,7 @@ export function MarketPositionsPanel({
   onNavigate: (target: MarketChartTarget) => void;
   hiddenStrategyIds: ReadonlySet<string>;
   onStrategyVisibleChange: (id: string, visible: boolean) => void;
+  onMonitorChange: ReturnType<typeof useStrategyHints>['change'];
   onEditParameters: (item: MarketPositionMonitor) => void;
   onRemove: (item: MarketPositionMonitor) => void;
   busy: boolean;
@@ -458,9 +461,19 @@ export function MarketPositionsPanel({
           className="flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
         >
           <p className="px-4 pb-2 text-xs text-muted-foreground">
-            显示开关控制策略的全部图表标记，策略计算和通知按原设置继续运行。
+            模拟交易只跟随开启后的实时成交。关闭后，已有模拟持仓需手动管理。
           </p>
           <MarketStrategyList
+            pluginId={pluginId}
+            onPaperChange={async (monitor, enabled, accountId) => {
+              const next = await onMonitorChange(monitor, {
+                paper_trading_enabled: enabled,
+                paper_account_id: accountId,
+              });
+              if (!next) return false;
+              positions.updateMonitor(next);
+              return true;
+            }}
             data={data}
             filtered={filtered}
             loading={positions.loading}

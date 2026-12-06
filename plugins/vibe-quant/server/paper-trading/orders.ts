@@ -97,10 +97,14 @@ export async function recordPaperOrder(
   input:
     | z.infer<typeof orderSchema>
     | { id: string; entryId: string; quantity?: number },
-  strategy?: { id: string; name: string; direction: 'long' | 'short' },
+  source?:
+    | { id: string; name: string; direction: 'long' | 'short' }
+    | { monitor: NonNullable<PaperFill['monitor']> },
   observation?: Awaited<ReturnType<typeof paperOrderQuote>>,
 ): Promise<PaperFill | DemoPending> {
   const { id, entryId } = input;
+  const monitor = source && 'monitor' in source ? source.monitor : undefined;
+  const strategy = source && 'id' in source ? source : undefined;
   const contract = 'symbol' in input ? input : undefined;
   const [owned] = await tx.query<
     { name: string; settings: PaperAccountSettings }[]
@@ -186,7 +190,10 @@ export async function recordPaperOrder(
       position.entry.engine !== engine ||
       position.entry.symbol !== symbol ||
       position.entry.side !== side ||
-      (strategy && position.entry.strategyName !== strategy.name))
+      (strategy && position.entry.strategyName !== strategy.name) ||
+      (monitor &&
+        (position.entry.monitor?.id !== monitor.id ||
+          position.entry.monitor.lot !== monitor.lot)))
   )
     throw new TradeError('PAPER_POSITION_CHANGED');
   if (crypto) {
@@ -216,6 +223,7 @@ export async function recordPaperOrder(
         entryPrice: origin?.entryPrice,
         ...(perpetual && { leverage }),
         ...(input.quantity === undefined && { closeAll: true }),
+        monitor: monitor ?? origin?.monitor,
         strategyId: strategy?.id ?? origin?.strategyId,
         strategyName: strategy?.name ?? origin?.strategyName,
         signalDirection: strategy?.direction ?? origin?.signalDirection,
@@ -276,7 +284,9 @@ export async function recordPaperOrder(
   )
     throw new TradeError('PAPER_INSUFFICIENT_FUNDS');
   const opened = closing?.lots[0].entry;
+  const originMonitor = monitor ?? opened?.monitor;
   const details = {
+    ...(originMonitor && { monitor: originMonitor }),
     ...(input.quantity === undefined && { closeAll: true }),
     ...(opened?.strategyName && {
       strategyName: opened.strategyName,

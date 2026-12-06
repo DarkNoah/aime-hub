@@ -146,6 +146,7 @@ export default function createServer(context: PluginContext): PluginServer {
     signalRoutes(() => ({
       records,
       monitors,
+      paper,
       state,
       config,
       wake: () => signals?.wake(true),
@@ -414,6 +415,7 @@ export default function createServer(context: PluginContext): PluginServer {
         (symbol) => source(symbol).status(),
         undefined,
         () => config,
+        paperMarket,
       );
       signals.start();
       backtests = new BacktestWorker(context, records, {

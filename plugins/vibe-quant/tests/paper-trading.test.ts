@@ -46,6 +46,8 @@ import {
   PaperFillEvents1796428801000,
 } from '../server/paper-strategies/migration.js';
 import { paperTradingRoutes } from '../server/paper-trading/routes.js';
+import { executeMonitorOrders } from '../server/signals/paper-orders.js';
+import type { StoredMonitor } from '../server/signals/store.js';
 
 const future = 'CFFEX.IM2612',
   option = 'CFFEX.MO2612-P-7000',
@@ -1020,6 +1022,52 @@ test(
                 (await req(url, { ...partial, id: randomUUID() })).status,
                 409,
               );
+              await db.query(
+                'UPDATE plugin_vibe_quant_demo_orders SET due=now() WHERE id=$1',
+                [partial.id],
+              );
+              await fx.broker.process();
+              const monitor = {
+                id: randomUUID(),
+                user_id: 'alice',
+                engine: 'binance',
+                config: { symbol: perp, paper_account_id: group.id },
+              } as StoredMonitor;
+              const execution = {
+                id: 'fill-1',
+                offset: 'open',
+                side: 'short',
+                quantity: 0.005,
+                entry_signal: 'perp',
+                entry_time: 10,
+                observed: Date.now() / 1000,
+                symbol: perp,
+              };
+              const follow = () =>
+                executeMonitorOrders(
+                  db,
+                  market,
+                  monitor,
+                  '趋势',
+                  [execution, { ...execution, id: 'trade-1', offset: 'close' }],
+                  new AbortController().signal,
+                );
+              assert.equal(await follow(), undefined);
+              assert.equal(await follow(), undefined);
+              const history: PaperFill[] = await (
+                await req('/groups/' + group.id)
+              ).json();
+              const automated = history.filter(
+                (fill) => fill.monitor?.id === monitor.id,
+              );
+              assert.equal(automated.length, 2);
+              assert.equal(automated[0].leverage, 5);
+              assert.equal(automated[1].entryId, automated[0].id);
+              assert.ok(
+                automated.every(
+                  (fill) => fill.exchangeOrderId && fill.quantity === 0.005,
+                ),
+              );
             },
           );
         },
@@ -1514,6 +1562,113 @@ test(
             (await req('/groups', { name: funded.name })).status,
             201,
           );
+        },
+      );
+      await t.test(
+        'market monitors isolate same-name and manual lots across retries and partial exits',
+        async () => {
+          const group = await (
+            await req('/groups', {
+              name: 'chart',
+              settings: { ...defaultPaperSettings, slippageTicks: 1 },
+            })
+          ).json();
+          const path = '/groups/' + group.id;
+          const read = async (): Promise<PaperFill[]> =>
+            (await req(path)).json();
+          const row = {
+            id: randomUUID(),
+            engine: 'tqsdk',
+            user_id: 'alice',
+            config: { paper_account_id: group.id, symbol: 'KQ.m@CFFEX.IM' },
+          } as StoredMonitor;
+          const enter = {
+            id: 'fill-1',
+            symbol: option,
+            entry_signal: 'same',
+            entry_time: 100,
+            observed: Date.now() / 1000,
+            offset: 'open',
+            side: 'long',
+            quantity: 3,
+          };
+          const exit = {
+            ...enter,
+            id: 'trade-1',
+            offset: 'close',
+            quantity: 1,
+          };
+          const submit = (event: typeof enter, monitor = row) =>
+            executeMonitorOrders(
+              db,
+              market,
+              monitor,
+              '同名策略',
+              [event],
+              new AbortController().signal,
+            );
+          const other = { ...row, id: randomUUID() };
+          prices.set(option, 100);
+          age = 0;
+          assert.match(
+            (await submit(enter, { ...row, user_id: 'bob' }))!,
+            /无权访问/,
+          );
+          assert.match((await submit({ ...enter, observed: 1 }))!, /过期/);
+          const disabled = {
+            ...row,
+            config: { ...row.config, paper_trading_enabled: false },
+          };
+          await submit(enter, disabled);
+          await submit(enter, {
+            ...row,
+            config: { ...row.config, paper_trading_since: enter.observed + 1 },
+          });
+          await executeMonitorOrders(
+            db,
+            market,
+            row,
+            '同名策略',
+            [enter],
+            new AbortController().signal,
+            async () => disabled,
+          );
+          assert.deepEqual(await read(), []);
+          await Promise.all([
+            submit(enter),
+            submit(enter),
+            submit(enter, other),
+          ]);
+          const manual = await (
+            await req(path + '/orders', {
+              id: randomUUID(),
+              symbol: option,
+              engine: 'tqsdk',
+              side: 'long',
+              quantity: 1,
+            })
+          ).json();
+          const entries = await read();
+          assert.equal(entries.length, 3);
+          assert.equal(paperLedger(entries).positions.length, 3);
+          const own = entries.find((entry) => entry.monitor?.id === row.id)!;
+          assert.equal(own.price, 100.2);
+          assert.equal(own.monitor?.name, '同名策略');
+          await submit({ ...exit, entry_time: 99 });
+          assert.equal((await read()).length, 3);
+          await Promise.all([submit(exit), submit(exit)]);
+          const partial = await read();
+          assert.equal(partial.length, 4);
+          assert.equal(partial[3].entryId, own.id);
+          assert.equal(partial[3].quantity, 1);
+          await submit({ ...exit, id: 'trade-2', quantity: 2 });
+          const remaining = paperLedger(await read()).positions;
+          assert.deepEqual(
+            remaining.map((position) => position.remaining),
+            [3, 1],
+          );
+          assert.equal(remaining[0].entry.monitor?.id, other.id);
+          assert.equal(remaining[1].entry.id, manual.id);
         },
       );
     } finally {

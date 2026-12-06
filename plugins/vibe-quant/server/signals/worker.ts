@@ -14,6 +14,7 @@ import type { QuantConfig } from '../config.js';
 import type { StrategySignal } from '../../signal-types.js';
 import {
   monitorExecutionModel,
+  monitorPaperEnabled,
   monitorFillSettings,
   signalPnlLabels,
 } from '../../signal-types.js';
@@ -23,6 +24,8 @@ import { StrategyError } from '../strategies/schema.js';
 import { ensurePython } from '../python.js';
 import type { MonitorStore, StoredMonitor } from './store.js';
 import { runSignalProcess } from './process.js';
+import { executeMonitorOrders } from './paper-orders.js';
+import type { PaperMarket } from '../paper-trading/orders.js';
 import type { SignalHistoryBatch } from '../../signal-history.js';
 
 const signalSchema = z.object({
@@ -87,6 +90,7 @@ export class SignalWorker {
     private status: (symbol?: string) => SyncStatus,
     private preparePython = ensurePython,
     private config?: () => QuantConfig,
+    private paperMarket?: () => PaperMarket,
   ) {}
   start() {
     this.stopped = false;
@@ -325,12 +329,69 @@ export class SignalWorker {
         }),
         { mode: 0o600 },
       );
-      if (runtime?.checkpoint)
-        await writeFile(
-          join(directory, 'checkpoint.json'),
-          runtime.checkpoint,
-          { mode: 0o600 },
+      let paperNotice: string | undefined;
+      const liveMessage = native
+        ? '天勤历史已计算，TqSim 实时模拟交易中'
+        : '全量历史已计算，实时更新入场与离场记录';
+      const currentMonitor = () => this.monitors.get(row.id, row.user_id);
+      const saveCheckpoint = async (checkpoint: unknown) => {
+        const data = JSON.stringify(checkpoint);
+        if (data.length > 32 * 1024 * 1024)
+          throw new Error('检查点过大，请暂停后重新添加此标的');
+        if (
+          !(await this.monitors.heartbeat(
+            row.id,
+            run.token,
+            run.status,
+            run.message,
+            data,
+          ))
+        )
+          throw new Error('实时计算租约已失效');
+        return data;
+      };
+      const persistCheckpoint = async (checkpoint: {
+        paper_orders?: unknown;
+      }) => {
+        if (!checkpoint.paper_orders) return saveCheckpoint(checkpoint);
+        const { paper_orders, ...acknowledged } = checkpoint;
+        const current = await currentMonitor();
+        if (!monitorPaperEnabled(current.config)) {
+          paperNotice = undefined;
+          if (run.status === 'running') run.message = liveMessage;
+          return saveCheckpoint(acknowledged);
+        }
+        // Fence the live outbox under this lease before touching the account.
+        await saveCheckpoint(checkpoint);
+        const reason = await this.pauseReason(row);
+        if (reason) this.pause(run, reason);
+        signal.throwIfAborted();
+        await this.context.assertEnabled(row.user_id);
+        if (!this.paperMarket) throw new Error('模拟交易服务不可用');
+        const strategy = await this.records.storedStrategy(row.strategy_id);
+        paperNotice = await executeMonitorOrders(
+          this.context.database,
+          this.paperMarket(),
+          current,
+          strategy.name,
+          paper_orders,
+          signal,
+          currentMonitor,
         );
+        run.message = paperNotice ?? liveMessage;
+        return saveCheckpoint(acknowledged);
+      };
+      if (runtime?.checkpoint) {
+        let saved = runtime.checkpoint;
+        if (row.config.paper_account_id) {
+          const checkpoint = JSON.parse(saved);
+          if (checkpoint.paper_orders)
+            saved = await persistCheckpoint(checkpoint);
+        }
+        await writeFile(join(directory, 'checkpoint.json'), saved, {
+          mode: 0o600,
+        });
+      }
       const handle = async (
         message: Record<string, unknown>,
       ): Promise<unknown> => {
@@ -421,19 +482,10 @@ export class SignalWorker {
           return result;
         }
         if (message.kind === 'checkpoint') {
-          const checkpoint = JSON.stringify(message.checkpoint);
-          if (checkpoint.length > 32 * 1024 * 1024)
-            throw new Error('检查点过大，请暂停后重新添加此标的');
-          if (
-            !(await this.monitors.heartbeat(
-              row.id,
-              run.token,
-              run.status,
-              run.message,
-              checkpoint,
-            ))
-          )
-            throw new Error('实时计算租约已失效');
+          const checkpoint = message.checkpoint as { paper_orders?: unknown };
+          if (checkpoint.paper_orders && run.status !== 'running')
+            throw new Error('仅允许实时策略进行模拟交易');
+          await persistCheckpoint(checkpoint);
           return true;
         }
         if (message.kind === 'history') {
@@ -474,9 +526,7 @@ export class SignalWorker {
         }
         if (message.kind === 'ready') {
           run.status = 'running';
-          run.message = native
-            ? '天勤历史已计算，TqSim 实时模拟交易中'
-            : '全量历史已计算，实时更新入场与离场记录';
+          run.message = paperNotice ?? liveMessage;
           if (
             !(await this.monitors.heartbeat(
               row.id,

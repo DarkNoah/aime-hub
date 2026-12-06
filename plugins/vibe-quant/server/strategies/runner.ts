@@ -14,7 +14,6 @@ import { ensurePython } from '../python.js';
 import { ClickHouseError } from '../clickhouse-client.js';
 import { collectSnapshot } from './snapshot.js';
 import { StrategyStore } from './store.js';
-import { MAX_ARTIFACT_BYTES } from './limits.js';
 
 class HeartbeatError extends Error {
   constructor() {
@@ -118,8 +117,7 @@ async function readArtifact(path: string) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const stat = await file.stat();
-    if (!stat.isFile() || stat.size > MAX_ARTIFACT_BYTES)
-      throw new Error('回测产物无效或超过 128 MiB');
+    if (!stat.isFile()) throw new Error('回测产物无效');
     return await file.readFile('utf8');
   } finally {
     await file.close();
@@ -271,8 +269,9 @@ export class BacktestWorker {
             job.config.end,
           );
         stage = '保存原始行情快照';
-        await this.records.putArtifact(job.id, 'market', JSON.stringify(raw));
-        await writeFile(join(directory, 'market.json'), JSON.stringify(raw), {
+        const marketText = JSON.stringify(raw);
+        await this.records.putArtifact(job.id, 'market', marketText);
+        await writeFile(join(directory, 'market.json'), marketText, {
           mode: 0o600,
         });
         await runPython(

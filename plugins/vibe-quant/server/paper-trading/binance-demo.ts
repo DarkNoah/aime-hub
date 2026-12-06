@@ -6,6 +6,7 @@ import {
   isPerpetual,
   type DemoCredentials,
   type DemoWallet,
+  type PaperFill,
   type PaperSide,
 } from '../../paper-trading.js';
 
@@ -16,6 +17,7 @@ const origins = {
 type Venue = keyof typeof origins;
 type Params = Record<string, string>;
 export interface DemoIntent {
+  monitor?: PaperFill['monitor'];
   symbol: string;
   name: string;
   side: PaperSide;

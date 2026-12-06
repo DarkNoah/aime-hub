@@ -44,6 +44,11 @@ export interface SignalMonitorInput extends Pick<
   | 'point_cost'
 > {
   simulation_engine?: 'builtin' | 'tqsdk';
+  paper_account_id?: string;
+  paper_account_name?: string;
+  paper_trading_enabled?: boolean;
+  /** Ignore executions observed before the most recent activation. */
+  paper_trading_since?: number;
   tq_options?: BacktestInput['tq_options'];
   slippage_ticks?: number;
   participation_rate?: number;
@@ -54,6 +59,10 @@ export interface SignalMonitorInput extends Pick<
   warmup_days: number;
   events: { entry: boolean; exit: boolean };
 }
+export function monitorPaperEnabled(config: SignalMonitorInput) {
+  return !!config.paper_account_id && config.paper_trading_enabled !== false;
+}
+
 export function monitorExecutionModel(
   config: Pick<
     SignalMonitorInput,

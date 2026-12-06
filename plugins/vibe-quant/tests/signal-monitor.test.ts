@@ -9,14 +9,18 @@ import { Hono } from 'hono';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
 import { signalRoutes, monitorSchema } from '../server/signals/routes.js';
 import { strategyDataRoutes } from '../server/sdk/routes.js';
-import { monitorExecutionModel } from '../signal-types.js';
+import { monitorExecutionModel, monitorPaperEnabled } from '../signal-types.js';
+import {
+  defaultPaperSettings,
+  defaultCryptoSettings,
+} from '../paper-trading.js';
 import { runSignalProcess } from '../server/signals/process.js';
 import { input, start, actual } from './strategy-fixture.js';
 import { collectSnapshot } from '../server/strategies/snapshot.js';
 import { StrategyStore } from '../server/strategies/store.js';
 import type { StateStore } from '../server/state-store.js';
 import type { QuantConfig } from '../server/config.js';
-import { MonitorStore } from '../server/signals/store.js';
+import { MonitorStore, type StoredMonitor } from '../server/signals/store.js';
 import { runInNewContext } from 'node:vm';
 import { NotificationService } from '../../../apps/server/src/modules/notifications/service.js';
 import type {
@@ -53,6 +57,16 @@ test('monitor creation uses shared strategies and enforces administrator, versio
   const value = config(),
     calls: unknown[] = [];
   let versionParameters: Record<string, unknown> = { lookback: 42 };
+  const account = {
+    id: randomUUID(),
+    name: '策略测试账户',
+    settings: defaultPaperSettings,
+  };
+  const crypto = {
+    id: randomUUID(),
+    name: 'Demo',
+    settings: { ...defaultCryptoSettings, execution: 'binance-demo' as const },
+  };
   const app = new Hono<PluginHttpEnv>();
   app.use('*', async (c, next) => {
     c.set('userId', 'alice');
@@ -63,6 +77,9 @@ test('monitor creation uses shared strategies and enforces administrator, versio
     '/strategies',
     signalRoutes(() => ({
       config: { engine: 'tqsdk' } as QuantConfig,
+      paper: {
+        groups: async (owner) => (owner === 'alice' ? [account, crypto] : []),
+      },
       state: {
         instrument: async () => ({
           symbol: actual,
@@ -239,6 +256,118 @@ test('monitor creation uses shared strategies and enforces administrator, versio
       (await request({ ...value, parameter_overrides })).status,
       400,
     );
+  assert.equal(
+    (await request({ ...value, paper_account_id: randomUUID() })).status,
+    404,
+  );
+  assert.equal(
+    (await request({ ...value, paper_account_id: crypto.id })).status,
+    400,
+  );
+  assert.equal(
+    (
+      await request({
+        ...value,
+        paper_account_id: account.id,
+        paper_account_name: '伪造',
+      })
+    ).status,
+    201,
+  );
+  const bound = (calls.at(-2) as unknown[])[4] as Record<string, unknown>;
+  assert.equal(bound.paper_account_id, account.id);
+  assert.equal(bound.paper_account_name, account.name);
+});
+
+test('paper trading switches on an existing monitor without replacing its calculation or notification settings', async (t) => {
+  const account = {
+    id: randomUUID(),
+    name: '测试',
+    settings: defaultPaperSettings,
+  };
+  const store = new MonitorStore(
+    { clickhouseDatabase: 'test' } as QuantConfig,
+    'test',
+  );
+  let stored: StoredMonitor = {
+    id: randomUUID(),
+    user_id: 'alice',
+    strategy_id: 'strategy',
+    version_number: 1,
+    revision: 1,
+    updated_at: new Date().toISOString(),
+    config: config(),
+    engine: 'tqsdk',
+    enabled: true,
+    deleted: false,
+    notifications_enabled: false,
+  };
+  const original = stored;
+  t.mock.method(store, 'get', async () => stored);
+  t.mock.method(store, 'runtime', async () => undefined);
+  t.mock.method(
+    store,
+    'execute',
+    async (_query: string, _params: unknown, body: string) => {
+      const { payloads } = JSON.parse(body);
+      assert.equal(payloads.length, 1);
+      stored = JSON.parse(payloads[0]);
+      return { writtenRows: 1 };
+    },
+  );
+  const app = new Hono<PluginHttpEnv>();
+  app.use('*', async (c, next) => {
+    c.set('userId', 'alice');
+    c.set('isAdmin', c.req.header('admin') === 'yes');
+    await next();
+  });
+  app.route(
+    '/',
+    signalRoutes(() => ({
+      config: { engine: 'tqsdk' } as QuantConfig,
+      state: {} as StateStore,
+      records: {
+        storedStrategy: async () => ({ enabled: true }),
+      } as unknown as StrategyStore,
+      paper: { groups: async (owner) => (owner === 'alice' ? [account] : []) },
+      monitors: store,
+      wake() {},
+    })),
+  );
+  const patch = (
+    enabled: boolean,
+    id?: string,
+    admin = 'yes',
+    revision = stored.revision,
+  ) =>
+    app.request('/monitors/' + original.id, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', admin },
+      body: JSON.stringify({
+        revision,
+        paper_trading_enabled: enabled,
+        paper_account_id: id,
+      }),
+    });
+  assert.equal(monitorPaperEnabled(stored.config), false);
+  assert.equal((await patch(true, account.id, 'no')).status, 403);
+  assert.equal((await patch(true, randomUUID())).status, 404);
+  assert.equal((await patch(true)).status, 404);
+  assert.equal((await patch(true, account.id)).status, 200);
+  assert.equal(monitorPaperEnabled(stored.config), true);
+  assert.equal(stored.config.paper_account_name, account.name);
+  assert.ok(stored.config.paper_trading_since);
+  assert.equal((await patch(false, undefined, 'yes', 1)).status, 409);
+  assert.equal((await patch(false, undefined, 'no')).status, 200);
+  assert.equal(monitorPaperEnabled(stored.config), false);
+  assert.equal(stored.config.paper_account_id, account.id);
+  assert.equal((await patch(true)).status, 200);
+  assert.equal(monitorPaperEnabled(stored.config), true);
+  assert.equal(stored.id, original.id);
+  assert.equal(stored.revision, 4);
+  assert.equal(stored.enabled, true);
+  assert.equal(stored.notifications_enabled, false);
+  assert.deepEqual(stored.config.parameters, original.config.parameters);
 });
 
 test('editing market parameters uses the loaded version and rebuilds only when effective inputs change', async () => {
@@ -388,6 +517,16 @@ for (const [monitorSymbol, executionModel] of [
         );
       const settings = { ...config(), execution_model: executionModel };
       const points = executionModel === 'points';
+      // Even a worker started unbound must report live fills for a later switch.
+      if (monitorSymbol === 'BINANCE.BTCUSDT-PERP')
+        settings.paper_account_id = randomUUID();
+      const orders: {
+        offset: string;
+        side: string;
+        quantity: number;
+        entry_signal: string;
+        entry_time: number;
+      }[] = [];
       const simulated = executionModel !== 'actual_contract';
       settings.symbol = monitorSymbol;
       const perpetual = monitorSymbol === 'BINANCE.BTCUSDT-PERP';
@@ -486,6 +625,13 @@ class Signals(Strategy):
                 }
                 if (message.kind === 'checkpoint') {
                   checkpoint = message.checkpoint;
+                  const pending = (
+                    checkpoint as { paper_orders?: typeof orders }
+                  ).paper_orders;
+                  if (pending) {
+                    assert.equal(ready, 1);
+                    orders.push(...pending);
+                  }
                   return true;
                 }
                 if (message.kind === 'ready') {
@@ -689,6 +835,21 @@ class Signals(Strategy):
         );
         await execute(true);
         assert.equal(ready, 2);
+        assert.deepEqual(
+          orders.map((o) => [o.offset, o.side]),
+          points
+            ? []
+            : [
+                ['close', 'long'],
+                ['open', 'short'],
+                ['close', 'short'],
+              ],
+        );
+        if (!points) {
+          assert.equal(orders[1].quantity, perpetual ? 0.023 : 1);
+          assert.equal(orders[1].entry_signal, orders[2].entry_signal);
+          assert.equal(orders[1].entry_time, orders[2].entry_time);
+        }
         assert.equal(
           signals.length,
           1,

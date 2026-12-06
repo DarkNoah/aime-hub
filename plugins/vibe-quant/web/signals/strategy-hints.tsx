@@ -30,7 +30,7 @@ import {
 import type { Instrument } from '../../shared';
 import { durationLabel } from '../../shared';
 import type { MarketStrategyHint, SignalMonitor } from '../../signal-types';
-import { monitorExecutionModel } from '../../signal-types';
+import { monitorExecutionModel, monitorPaperEnabled } from '../../signal-types';
 import { StrategyPicker } from './strategy-picker';
 import { strategyNotifications } from '../../strategy-notifications';
 import { StrategyNotificationSettings } from './notification-settings';
@@ -132,6 +132,17 @@ export function StrategyHints({
                       </Badge>
                     )}
                   </span>
+                  {monitorPaperEnabled(item.config) && (
+                    <Badge
+                      variant="secondary"
+                      className="max-w-32"
+                      title={item.message}
+                    >
+                      <span className="truncate">
+                        模拟 · {item.config.paper_account_name}
+                      </span>
+                    </Badge>
+                  )}
                   <Badge
                     variant={
                       (replay ? !!replay.error : item.status === 'error')
@@ -311,6 +322,8 @@ function HintSettings({
             {monitorExecutionModel(item.config) === 'continuous_price' &&
               ' · 主连价格模拟'}
             {monitorExecutionModel(item.config) === 'points' && ' · 点数模拟'}
+            {item.config.paper_account_name &&
+              ` · 模拟账户「${item.config.paper_account_name}」${monitorPaperEnabled(item.config) ? '（已开启）' : '（已关闭）'}`}
           </DialogDescription>
         </DialogHeader>
         <ScrollArea

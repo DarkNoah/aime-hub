@@ -25,6 +25,8 @@ import {
   ScrollArea,
 } from '@app/plugin-ui';
 import { InstrumentInput } from '../components/instrument-input';
+import type { PaperAccount } from '../../paper-trading';
+import { MonitorAccountSelect } from './monitor-account-select';
 import type { SignalMonitor } from '../../signal-types';
 import { monitorExecutionModel, monitorParameters } from '../../signal-types';
 import type { StrategySummary, StrategyVersion } from '../../strategy-types';
@@ -57,6 +59,7 @@ export function StrategyPicker({
   const [items, setItems] = useState<StrategySummary[]>();
   const { ids: favoriteIds } = useStrategyFavorites(pluginId);
   const [sourceSymbol, setSourceSymbol] = useState(symbol);
+  const [account, setAccount] = useState<PaperAccount>();
   const [simulationEngine, setSimulationEngine] = useState<'builtin' | 'tqsdk'>(
     'builtin',
   );
@@ -79,6 +82,11 @@ export function StrategyPicker({
     SignalMonitor['config']['option_execution']
   >(defaultOptionExecution);
   const optionExecution = !native && available ? options : undefined;
+  const points =
+    monitorExecutionModel({
+      symbol: sourceSymbol.trim(),
+      option_execution: optionExecution,
+    }) === 'points';
   const fills = useMonitorFillFields({
     symbol: sourceSymbol.trim(),
     simulation_engine: simulationEngine,
@@ -164,6 +172,7 @@ export function StrategyPicker({
             symbol: sourceSymbol.trim(),
             display_symbol: symbol,
             simulation_engine: simulationEngine,
+            paper_account_id: points ? undefined : account?.id,
             ...fills.settings,
             ...(crypto
               ? { crypto: cryptoRules, initial_cash: Number(cash) }
@@ -186,7 +195,11 @@ export function StrategyPicker({
         },
       );
       onCreated(item, strategy);
-      toast.success('已添加策略提示，开始计算全量历史并监听实时行情');
+      toast.success(
+        account && !points
+          ? `已绑定「${account.name}」，历史计算完成后开始自动模拟交易`
+          : '已添加策略提示，开始计算全量历史并监听实时行情',
+      );
     } catch (error) {
       setError(errorText(error));
       toast.error(errorText(error));
@@ -230,11 +243,15 @@ export function StrategyPicker({
               value={sourceSymbol}
               futuresOnly={native}
               onChange={(value) => {
+                if (value.trim() !== sourceSymbol.trim()) setAccount(undefined);
                 setSourceSymbol(value);
                 if (value.trim().startsWith('BINANCE.'))
                   setSimulationEngine('builtin');
               }}
-              onSelect={(item) => setSourceSymbol(item.symbol)}
+              onSelect={(item) => {
+                if (item.symbol !== sourceSymbol.trim()) setAccount(undefined);
+                setSourceSymbol(item.symbol);
+              }}
             />
             <p className="text-xs text-muted-foreground">
               信号显示在 {symbol}{' '}
@@ -280,7 +297,15 @@ export function StrategyPicker({
               <OptionExecutionFields
                 symbol={sourceSymbol.trim()}
                 value={options}
-                onChange={setOptions}
+                onChange={(next) => {
+                  if (
+                    !next &&
+                    monitorExecutionModel({ symbol: sourceSymbol.trim() }) ===
+                      'points'
+                  )
+                    setAccount(undefined);
+                  setOptions(next);
+                }}
               />
             )}
             {native && (
@@ -332,6 +357,14 @@ export function StrategyPicker({
                 </p>
               </div>
             )}
+            <MonitorAccountSelect
+              pluginId={pluginId}
+              crypto={crypto}
+              points={points}
+              account={account}
+              onChange={setAccount}
+              disabled={busy || !canRun}
+            />
             <MonitorFillFields fields={fills} disabled={busy || !canRun} />
             {error && (
               <p role="alert" className="text-sm text-destructive">
