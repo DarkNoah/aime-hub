@@ -85,7 +85,8 @@ export class SqlQueryClient extends ClickHouseClient {
         message: '请省略 SQL 的 FORMAT 子句。',
       };
     }
-    return response;
+    // Hono can replace global Response without changing what Node fetch returns.
+    return { response };
   }
 }
 

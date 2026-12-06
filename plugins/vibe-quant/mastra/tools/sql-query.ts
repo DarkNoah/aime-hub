@@ -198,12 +198,13 @@ export class SqlQueryTool extends PluginTool {
               }
               signal?.throwIfAborted();
             }
-            const response = await new SqlQueryClient(config).open(
+            const result = await new SqlQueryClient(config).open(
               sql,
               signal,
               target?.format,
             );
-            if (!(response instanceof Response)) return response;
+            if ('error' in result) return result;
+            const { response } = result;
             return target && filesystem
               ? saveExport(
                   response,

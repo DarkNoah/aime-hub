@@ -10,7 +10,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { RequestContext } from '@mastra/core/request-context';
 import { noopObserve } from '@mastra/core/tools';
 import {
@@ -22,6 +22,16 @@ import type { PluginContext } from '@app/plugin-sdk/server';
 import { createQuantMastra } from '../mastra/index.js';
 import type { QuantDependencies } from '../mastra/tools/context.js';
 import { ClickHouseClient } from '../server/clickhouse-client.js';
+
+// Hono replaces the global constructor, while Node fetch keeps returning native responses.
+function simulateServerResponse(t: TestContext) {
+  const NativeResponse = globalThis.Response;
+  globalThis.Response = class extends NativeResponse {};
+  t.after(() => {
+    globalThis.Response = NativeResponse;
+  });
+  return NativeResponse;
+}
 
 async function fixture(workspace?: Workspace) {
   let role = 'admin';
@@ -134,18 +144,25 @@ test('invalid relative paths and extensions fail before querying ClickHouse', as
 
 test('inline output preserves small results and bounds escaped text including the truncation marker', async (t) => {
   const f = await fixture();
+  const NativeResponse = simulateServerResponse(t);
   const meta = [{ name: 'note', type: 'String' }];
   let note = '短文本';
   t.mock.method(globalThis, 'fetch', () =>
-    Response.json(
-      { meta, data: [[note]] },
+    NativeResponse.json(
+      { meta, data: note ? [[note]] : [] },
       { headers: { 'X-ClickHouse-Format': 'JSONCompact' } },
     ),
   );
-  assert.deepEqual(await f.query('SELECT note'), {
+  assert.deepEqual(structuredClone(await f.query('SELECT note')), {
     columns: meta,
     rows: [[note]],
     row_count: 1,
+  });
+  note = '';
+  assert.deepEqual(structuredClone(await f.query('SELECT note LIMIT 0')), {
+    columns: meta,
+    rows: [],
+    row_count: 0,
   });
   note = '汉😀"\n\\'.repeat(2200);
   const result = await f.query('SELECT note');
@@ -165,6 +182,7 @@ test('export uses the project attachment mount and removes partial output after 
   await workspace.init();
   t.after(() => workspace.destroy());
   const f = await fixture(workspace);
+  const NativeResponse = simulateServerResponse(t);
   const headers = {
     'X-ClickHouse-Format': 'CSVWithNames',
     'X-ClickHouse-Summary': '{"result_rows":"1"}',
@@ -173,8 +191,8 @@ test('export uses the project attachment mount and removes partial output after 
   t.mock.method(globalThis, 'fetch', (url: URL) => {
     assert.equal(url.searchParams.get('default_format'), 'CSVWithNames');
     assert.equal(url.searchParams.get('result_overflow_mode'), 'throw');
-    if (!fail) return new Response('"value"\n1\n', { headers });
-    return new Response(
+    if (!fail) return new NativeResponse('"value"\n1\n', { headers });
+    return new NativeResponse(
       new ReadableStream({
         start(controller) {
           controller.enqueue(new TextEncoder().encode('"value"\n'));
@@ -191,7 +209,7 @@ test('export uses the project attachment mount and removes partial output after 
     (await (await fixture()).query('SELECT 1', options)).error,
     'SQL_EXPORT_UNAVAILABLE',
   );
-  const saved = await f.query('SELECT 1', options);
+  const saved = structuredClone(await f.query('SELECT 1', options));
   assert.equal(await readFile(saved.file_path, 'utf8'), '"value"\n1\n');
   assert.equal(saved.file_path, join(root, '报表', '行情.CSV'));
   assert.match(saved.sample, /value/);
