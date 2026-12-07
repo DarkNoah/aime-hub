@@ -104,6 +104,51 @@ test('GEX inverts reference marks, aggregates each side, reprices Flip, and proj
 function expirySeconds() {
   return Date.parse(expiry + 'T15:00:00+08:00') / 1000 - asOf;
 }
+test('25Δ skew subtracts put IV from call IV after interpolating each wing', () => {
+  // MO2612 closing wing prices with a synthetic ATM pair fixing F at 5950.5.
+  const marks = (
+    [
+      ['P', 5600, 54.2],
+      ['P', 5700, 75.7],
+      ['C', 6000, 125],
+      ['P', 6000, 174.5],
+      ['C', 6200, 65.9],
+      ['C', 6300, 45.1],
+    ] as const
+  ).map(([right, strike, price]) => ({
+    ...chain[0],
+    symbol: 'CFFEX.MO2612-' + right + '-' + strike,
+    right,
+    strike,
+    price,
+  }));
+  const end = Date.parse('2026-12-07T15:00:00+08:00') / 1000;
+  const snapshot = calculateGex(marks, [expiry], end, 5980.25, 5960.6);
+  // Call IV 38.39575%, put IV 43.26541%.
+  assert.ok(Math.abs(snapshot.skew! + 4.86966) < 0.00001);
+  const overlay = gexIndicator.renderOverlay!(
+    [{ ...bar, time: end - 60 }],
+    params,
+    60,
+    { gex: { snapshot } },
+  );
+  assert.equal(
+    overlay.dashboards![0].rows.find((row) => row.label.includes('25Δ'))?.value,
+    '-4.87 pp',
+  );
+});
+
+test('positive 25Δ skew when exchange call IV exceeds put IV', () => {
+  const marks = chain.slice(0, 2).map((o) => ({
+    ...o,
+    gamma: 0.001,
+    delta: o.right === 'C' ? 0.25 : -0.25,
+    iv: o.right === 'C' ? 0.26 : 0.21,
+  }));
+  const s = calculateGex(marks, [expiry], asOf, 6400, 6400, 'binance');
+  assert.ok(Math.abs(s.skew! - 5) < 1e-8);
+});
+
 test('missing OI or prices stay unavailable, balanced books have no flip, sparse wings have no skew', () => {
   const missing = calculateGex(
     chain.map((o) => ({ ...o, oi: null })),

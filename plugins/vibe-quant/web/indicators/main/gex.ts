@@ -118,7 +118,7 @@ export const gexIndicator: IndicatorDefinition = {
       { label: '净 GEX', value: money(net), status: true },
       { label: '总绝对 GEX', value: money(gross) },
       { label: '平值隐波', value: fmt(s.atmIv, 2, '%') },
-      { label: '25Δ 偏度', value: fmt(s.skew, 2, ' pp') },
+      { label: '25Δ 偏度（C−P）', value: fmt(s.skew, 2, ' pp') },
     ];
     if (params.details)
       panel.rows.push(

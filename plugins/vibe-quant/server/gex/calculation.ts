@@ -270,8 +270,8 @@ export function calculateGex(
         (l) => l.mark.strike === atm.mark.strike && Number.isFinite(l.iv),
       )
     : [];
-  const p = wingIv(tenor, 'P'),
-    c = wingIv(tenor, 'C');
+  const callIv25 = wingIv(tenor, 'C'),
+    putIv25 = wingIv(tenor, 'P');
   const covered = legs.filter((l) => l.exposure !== null);
   const positive = covered.filter((l) => l.exposure! > 0);
   const strikes = positive.map((l) => l.mark.strike);
@@ -299,7 +299,8 @@ export function calculateGex(
     atmIv: pair.length
       ? (pair.reduce((s, l) => s + l.iv, 0) / pair.length) * 100
       : null,
-    skew: p !== null && c !== null ? (p - c) * 100 : null,
+    skew:
+      callIv25 !== null && putIv25 !== null ? (callIv25 - putIv25) * 100 : null,
     atmGamma: atm?.gamma ?? null,
     atmContract: atm?.mark.symbol ?? null,
   };

@@ -32,6 +32,7 @@ export interface GexSnapshot {
   putWall: number | null;
   flip: number | null;
   atmIv: number | null;
+  /** +25Δ call IV minus −25Δ put IV, in volatility percentage points. */
   skew: number | null;
   atmGamma: number | null;
   atmContract: string | null;
