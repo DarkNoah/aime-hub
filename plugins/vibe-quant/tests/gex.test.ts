@@ -5,6 +5,9 @@ import { readGex } from '../server/gex/snapshot.js';
 import { gexIndicator } from '../web/indicators/main/gex.js';
 import { defaultParameters } from '../web/indicators/preferences.js';
 import { marketViewRoutes } from '../server/market-view.js';
+import { readChartExtras } from '../server/chart-image/context.js';
+import { historicalInstrument } from '../server/symbols.js';
+import { supportsGex } from '../gex.js';
 import type { Bar } from '../shared.js';
 
 import { randomUUID } from 'node:crypto';
@@ -226,6 +229,147 @@ test('snapshot bounds all history reads, uses archived OI or contemporaneous quo
     );
   }
 });
+test('cash, dated and main charts read the matching chain and project levels only on futures', async () => {
+  for (const [product, option, index] of [
+    ['IH', 'HO', 'SSE.000016'],
+    ['IF', 'IO', 'SSE.000300'],
+    ['IM', 'MO', 'SSE.000852'],
+  ] as const) {
+    const options = chain.map((o) => ({
+      ...o,
+      symbol: o.symbol.replace('MO', option),
+    }));
+    for (const target of [
+      index,
+      'CFFEX.' + product + '2612',
+      'KQ.m@CFFEX.' + product,
+    ]) {
+      const cash = target === index;
+      const chart = { ...bar, symbol: target, close: cash ? 6400 : 6384 };
+      const store = {
+        table: (name: string) => name,
+        bars: async (
+          engine: string,
+          s: string,
+          duration: number,
+          query: { before: number },
+        ) => {
+          assert.deepEqual(
+            [engine, s, duration, query.before],
+            [cash ? 'tdx' : 'tqsdk', target, 60, asOf - 59],
+          );
+          return [chart];
+        },
+        rows: async (sql: string, p: Record<string, string>) => {
+          if (sql.includes('FROM quotes')) return [];
+          assert.match(sql, /startsWith\(symbol,\s*\{prefix:String\}\)/);
+          assert.equal(p.prefix, 'CFFEX.' + option);
+          return options.map((o) => ({
+            metadata: JSON.stringify({
+              kind: 'option',
+              symbol: o.symbol,
+              expiryDay: expiry,
+              optionRight: o.right,
+              strike: o.strike,
+              volumeMultiple: o.multiplier,
+            }),
+          }));
+        },
+        minuteSnapshot: async (
+          engine: string,
+          symbols: string[],
+          minute: number,
+        ) => {
+          assert.equal(minute, bar.time);
+          if (symbols[0] === index) {
+            assert.ok(!cash);
+            assert.equal(engine, 'tdx');
+            return [{ ...bar, symbol: index, close: 6400 }];
+          }
+          assert.equal(engine, 'tqsdk');
+          assert.deepEqual(
+            symbols,
+            options.map((o) => o.symbol),
+          );
+          return options.map((o) => ({
+            ...bar,
+            symbol: o.symbol,
+            close: o.price,
+            openInterest: o.oi,
+          }));
+        },
+      } as unknown as MarketStore;
+      const config = {
+        engine: 'tdx',
+        tqUser: 'test',
+        tqPassword: 'test',
+      } as const;
+      const instrument = historicalInstrument(target);
+      const routes = marketViewRoutes(
+        () =>
+          ({
+            config,
+            store,
+            state: { viewInstrument: async () => instrument },
+          }) as unknown as ReturnType<Parameters<typeof marketViewRoutes>[0]>,
+      );
+      const response = await routes.request(
+        '/gex?' + new URLSearchParams({ symbol: target, asOf: String(asOf) }),
+      );
+      assert.equal(response.status, 200);
+      const { snapshot } = await response.json();
+      assert.equal(snapshot.covered, chain.length);
+      assert.equal(snapshot.spot, 6400);
+      assert.equal(snapshot.future, chart.close);
+      assert.match(snapshot.atmContract, new RegExp('^CFFEX[.]' + option));
+      const overlay = gexIndicator.renderOverlay!(
+        [chart],
+        { ...params, details: true },
+        60,
+        { gex: { snapshot } },
+      );
+      const panel = overlay.dashboards![0];
+      assert.equal(panel.title, 'GEX · ' + option + ' 期权');
+      assert.equal(panel.gexProfile?.tenor, option + '2612');
+      assert.equal(panel.gexProfile?.futureProduct, cash ? undefined : product);
+      assert.equal(
+        panel.rows.some((r) => r.label === '期现基差'),
+        !cash,
+      );
+      assert.equal(overlay.drawings[0].top, cash ? 6600 : 6584);
+      assert.equal(overlay.drawings[2].top, cash ? 6200 : 6184);
+      const extras = await readChartExtras(
+        store,
+        config as Parameters<typeof readChartExtras>[1],
+        {} as Parameters<typeof readChartExtras>[2],
+        {
+          bars: [chart],
+          instrument,
+          indicators: ['gex'],
+          asOf: asOf + 3600,
+          signal: new AbortController().signal,
+        },
+      );
+      assert.deepEqual(extras.gex, { snapshot });
+    }
+  }
+});
+
+test('GEX requires a matching index option family and an available options provider', () => {
+  for (const symbol of [
+    'SSE.000001',
+    'SSE.000905',
+    'CFFEX.IC2612',
+    'CFFEX.HO2612-C-3000',
+    'SHFE.rb2612',
+  ])
+    assert.equal(supportsGex(symbol, ['tqsdk']), false);
+  assert.equal(supportsGex('SSE.000016', ['tdx']), false);
+  assert.equal(supportsGex('SSE.000016', ['tushare', 'tqsdk']), true);
+  assert.equal(supportsGex('BINANCE.BTCUSDT', ['binance']), true);
+  assert.equal(supportsGex('BINANCE.ETHUSDT', ['binance']), true);
+});
+
 test('15:00 replay recovers only contracts with same-minute ticks and preserves authoritative zero OI', async () => {
   const end = Date.parse('2026-12-03T15:00:00+08:00') / 1000;
   const minute = end - 60;

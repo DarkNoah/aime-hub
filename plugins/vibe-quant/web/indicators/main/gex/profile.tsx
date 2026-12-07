@@ -18,7 +18,7 @@ const signed = new Intl.NumberFormat('zh-CN', {
   signDisplay: 'exceptZero',
 });
 const points = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
-const imPoints = new Intl.NumberFormat('zh-CN', {
+const chartPoints = new Intl.NumberFormat('zh-CN', {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });
@@ -32,18 +32,27 @@ function amount(n: number | null) {
 
 function StrikeTable({
   snapshot: s,
+  futureProduct,
   basis,
   tenor,
   sized,
 }: Profile & { sized: boolean }) {
   const viewport = useRef<HTMLDivElement>(null);
-  const imRow = useRef<HTMLTableRowElement>(null);
+  const currentRow = useRef<HTMLTableRowElement>(null);
+  const cashIndex = !futureProduct && !s.currency;
   const rows = new Map<number, { exposure?: GexStrike; labels: string[] }>(
     s.strikes.map((row) => [row.strike, { exposure: row, labels: [] }]),
   );
   for (const [price, label] of [
-    // Group markers in the chain's native index coordinates before projecting into IM.
-    [s.spot, s.currency ? '标的指数' : 'IM 现价'],
+    // Group markers in index coordinates before projecting onto the chart.
+    [
+      s.spot,
+      s.currency
+        ? '标的指数'
+        : futureProduct
+          ? futureProduct + ' 现价'
+          : '指数现价',
+    ],
     [s.flip, 'Gamma Flip'],
     [s.callWall, 'Call Wall'],
     [s.putWall, 'Put Wall'],
@@ -54,16 +63,16 @@ function StrikeTable({
     rows.set(price, row);
   }
   const max = Math.max(0, ...s.strikes.map((row) => Math.abs(row.net ?? 0)));
-  // Open around the charted IM close, preserving manual scroll on refresh.
+  // Open around the chart close, preserving manual scroll on refresh.
   useLayoutEffect(() => {
     const el = viewport.current,
-      current = imRow.current;
+      current = currentRow.current;
     if (el && current)
       el.scrollTop +=
         current.getBoundingClientRect().top -
         el.getBoundingClientRect().top -
         (el.clientHeight - current.clientHeight) / 2;
-  }, [tenor]);
+  }, [tenor, futureProduct]);
   return (
     <ScrollArea
       className={sized ? 'min-h-0 flex-1' : undefined}
@@ -83,10 +92,16 @@ function StrikeTable({
         </caption>
         <thead className="sticky top-0 z-10 bg-card text-muted-foreground">
           <tr className="text-right">
-            <th className="w-[18%] py-1 text-left font-normal">
-              {s.currency ? '标的价位' : 'IM 点位'}
-            </th>
-            <th className="w-[18%] text-left font-normal">行权价</th>
+            {cashIndex ? (
+              <th className="w-[30%] py-1 text-left font-normal">指数点位</th>
+            ) : (
+              <>
+                <th className="w-[18%] py-1 text-left font-normal">
+                  {s.currency ? '标的价位' : futureProduct + ' 点位'}
+                </th>
+                <th className="w-[18%] text-left font-normal">行权价</th>
+              </>
+            )}
             <th className="w-[22%] font-normal">
               <span className="flex justify-between px-1">
                 <span>负</span>
@@ -113,7 +128,7 @@ function StrikeTable({
               return (
                 <tr
                   key={indexLevel}
-                  ref={isCurrent ? imRow : undefined}
+                  ref={isCurrent ? currentRow : undefined}
                   className={
                     isCurrent
                       ? 'border-y bg-muted/60'
@@ -121,11 +136,17 @@ function StrikeTable({
                   }
                 >
                   <th scope="row" className="py-1 text-left font-medium">
-                    {imPoints.format(isCurrent ? s.future : indexLevel + basis)}
+                    {cashIndex
+                      ? points.format(indexLevel)
+                      : chartPoints.format(
+                          isCurrent ? s.future : indexLevel + basis,
+                        )}
                   </th>
-                  <td className="text-left text-muted-foreground">
-                    {exposure ? points.format(exposure.strike) : '—'}
-                  </td>
+                  {!cashIndex && (
+                    <td className="text-left text-muted-foreground">
+                      {exposure ? points.format(exposure.strike) : '—'}
+                    </td>
+                  )}
                   <td className="relative">
                     <span
                       aria-hidden
@@ -247,6 +268,8 @@ export function GexProfile({
           ) : (
             <p className="py-3 text-muted-foreground">
               该分钟缺少可计算敞口的报价或持仓量。
+              {!s.currency &&
+                '请在「自动同步品种」中检查对应期权链的同步状态。'}
             </p>
           )}
           {s.strikes.some(

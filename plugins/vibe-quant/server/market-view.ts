@@ -67,7 +67,7 @@ export function marketViewRoutes(
     const { config, state, store } = get();
     const { symbol, scope } = query.data;
     const engine = marketEngine(config, symbol);
-    if (!supportsGex(symbol) || (engine !== 'tqsdk' && engine !== 'binance'))
+    if (!supportsGex(symbol, marketEngines(config)))
       return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
     if (!(await state.viewInstrument(engine, symbol)))
       return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
@@ -85,8 +85,15 @@ export function marketViewRoutes(
     c.req.raw.signal.throwIfAborted();
     // Concurrent readers share this short calculation independently of client disconnects.
     return c.json(
-      await cache.read([symbol, minute, scope].join(':'), () =>
-        readGex(store, symbol, minute, scope, AbortSignal.timeout(30_000)),
+      await cache.read([config.engine, symbol, minute, scope].join(':'), () =>
+        readGex(
+          store,
+          symbol,
+          minute,
+          scope,
+          AbortSignal.timeout(30_000),
+          config.engine,
+        ),
       ),
     );
   });

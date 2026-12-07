@@ -1,4 +1,4 @@
-import { marketEngine } from '../market-engines.js';
+import { marketEngine, marketEngines } from '../market-engines.js';
 import type { ChartImageExtras } from '../../chart-image.js';
 import { basisProduct, parseBasisReferences } from '../../rolling-basis.js';
 import type { Bar, Instrument } from '../../shared.js';
@@ -14,7 +14,7 @@ import type { MarketStore } from '../clickhouse.js';
 import type { QuantConfig } from '../config.js';
 import { readRollingBasis } from '../rolling-basis.js';
 import { readGex } from '../gex/snapshot.js';
-import { isBinanceAnalytics, supportsGex } from '../../gex.js';
+import { gexUnavailable, isBinanceAnalytics, supportsGex } from '../../gex.js';
 import { replayBarEnd } from '../../replay-types.js';
 import type { TradeReader } from '../trades/service.js';
 import { footprintWindows, type FootprintData } from '../../footprint.js';
@@ -74,16 +74,16 @@ export async function readChartExtras(
     };
   }
   if (indicators.includes('gex')) {
-    extras.gex =
-      supportsGex(symbol) && (engine === 'tqsdk' || engine === 'binance')
-        ? await readGex(
-            store,
-            symbol,
-            Math.min(asOf, replayBarEnd(last, duration)),
-            'near',
-            signal,
-          )
-        : { message: 'GEX 适用于 IM 和 Binance BTC、ETH。' };
+    extras.gex = supportsGex(symbol, marketEngines(config))
+      ? await readGex(
+          store,
+          symbol,
+          Math.min(asOf, replayBarEnd(last, duration)),
+          'near',
+          signal,
+          config.engine,
+        )
+      : { message: gexUnavailable };
   }
   if (engine !== 'binance' && indicators.includes(volumeProfileIndicator.id)) {
     const settings = defaultParameters(volumeProfileIndicator);

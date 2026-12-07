@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { pluginRequest } from '@app/plugin-sdk/web';
-import { GEX_SPOT, isBinanceAnalytics, type GexResult } from '../../../../gex';
+import type { GexResult } from '../../../../gex';
+import { indexOptionFamily } from '../../../../option-families';
 import { useMarketView } from '../../../use-market-view';
 
 export interface GexSource {
@@ -16,13 +17,11 @@ export function useGex(
   historical: boolean,
 ) {
   const { pluginId = '', symbol = '' } = source ?? {};
+  const family = indexOptionFamily(symbol);
   useMarketView(
     pluginId,
-    symbol && !isBinanceAnalytics(symbol) && source?.live && !historical
-      ? GEX_SPOT
-      : '',
+    family?.future && source?.live && !historical ? family.underlying : '',
     0,
-    'tqsdk',
   );
   const key =
     symbol && end !== undefined

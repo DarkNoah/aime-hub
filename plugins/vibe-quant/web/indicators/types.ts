@@ -132,6 +132,7 @@ export interface IndicatorDashboard {
   resizable?: boolean;
   gexProfile?: {
     snapshot: GexSnapshot;
+    futureProduct?: string;
     basis: number;
     time: string;
     tenor: string;

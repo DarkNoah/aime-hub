@@ -1878,6 +1878,13 @@ test(
       symbol: 'CFFEX.IM2612',
       name: '次月合约',
     };
+    const ih = {
+      ...watchlist[0],
+      symbol: 'KQ.m@CFFEX.IH',
+      kind: 'continuous',
+      name: '上证50主连',
+    };
+    const csi300 = { ...watchlist[1], symbol: 'SSE.000300', name: '沪深300' };
     const seen = [];
     await page.addInitScript(() => {
       const key = 'vibe-quant:indicators:v1';
@@ -1892,7 +1899,8 @@ test(
       let json = [];
       if (url.pathname.endsWith('/activity'))
         json = { latest: null, strategies: [] };
-      if (url.pathname.endsWith('/watchlist')) json = [watchlist[0], second];
+      if (url.pathname.endsWith('/watchlist'))
+        json = [watchlist[0], second, ih, csi300];
       if (url.pathname.endsWith('/paper-trading/groups')) json = paperGroups;
       if (url.pathname.endsWith('/paper-group/records')) json = paperPage();
       if (url.pathname.endsWith('/snapshot'))
@@ -1921,19 +1929,22 @@ test(
           time: start + i * 60,
           duration: 60,
           open: 6380,
-          high: 6388,
+          high: url.searchParams.get('symbol') === csi300.symbol ? 6404 : 6388,
           low: 6378,
-          close: 6384,
+          close: url.searchParams.get('symbol') === csi300.symbol ? 6400 : 6384,
           volume: 100,
         }));
       if (url.pathname.endsWith('/gex')) {
         seen.push(new URLSearchParams(url.search));
+        const target = url.searchParams.get('symbol');
+        const option =
+          target === ih.symbol ? 'HO' : target === csi300.symbol ? 'IO' : 'MO';
         json = {
           snapshot: {
             asOf: Number(url.searchParams.get('asOf')),
             expiries: ['2026-11-20'],
             spot: 6400,
-            future: 6384,
+            future: target === csi300.symbol ? 6400 : 6384,
             covered: 9,
             contracts: 10,
             call: 128000000,
@@ -1956,7 +1967,7 @@ test(
             atmIv: 21,
             skew: 3.2,
             atmGamma: 0.001,
-            atmContract: 'CFFEX.MO2611-C-6400',
+            atmContract: `CFFEX.${option}2611-C-6400`,
           },
         };
       }
@@ -2111,6 +2122,37 @@ test(
     await menu.click();
     await page.getByRole('menuitemcheckbox', { name: 'GEX · 期权 Gamma 敞口' }).click();
     await panel.waitFor({ state: 'hidden' });
+    await page.keyboard.press('Escape');
+    for (const [item, option, marker, wall] of [
+      [ih, 'HO', 'IH 现价', '6,484.0'],
+      [csi300, 'IO', '指数现价', '6,500'],
+    ]) {
+      await page
+        .getByRole('button', {
+          name: new RegExp(item.name + ' ' + item.symbol),
+        })
+        .click();
+      await menu.click();
+      await page
+        .getByRole('menuitemcheckbox', { name: 'GEX · 期权 Gamma 敞口' })
+        .click();
+      await page.keyboard.press('Escape');
+      const next = page.getByRole('region', {
+        name: `GEX · ${option} 期权`,
+        exact: true,
+      });
+      await next.getByText(`净 GEX · ${option}2611`, { exact: true }).waitFor();
+      await next.getByText(marker, { exact: true }).waitFor();
+      await next
+        .getByRole('row')
+        .filter({ hasText: 'Call Wall' })
+        .getByRole('rowheader', { name: wall, exact: true })
+        .waitFor();
+      assert.equal(seen.at(-1).get('symbol'), item.symbol);
+      await next.screenshot({
+        path: path.join(artifacts, `gex-${option}.png`),
+      });
+    }
     assert.deepEqual(errors, []);
   },
 );

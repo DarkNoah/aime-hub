@@ -686,10 +686,7 @@ export function MarketPage({
                 }
                 priceTick={item.priceTick}
                 gexSource={
-                  !chartTarget?.monitor &&
-                  (status?.engine === 'tqsdk' ||
-                    status?.engine === 'binance') &&
-                  supportsGex(selected)
+                  !chartTarget?.monitor && supportsGex(selected, engines)
                     ? {
                         pluginId,
                         symbol: selected,

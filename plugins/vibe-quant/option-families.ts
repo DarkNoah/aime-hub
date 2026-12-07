@@ -11,7 +11,16 @@ export function indexOptionSeries(symbol: string) {
   if (!product) return undefined;
   const [option, underlying] =
     indexOptions[product as keyof typeof indexOptions];
-  return { option, underlying, month: contract?.[2] };
+  return { option, underlying, future: product, month: contract?.[2] };
+}
+
+/** A cash index uses its own price axis. Keep futures-only order selection separate. */
+export function indexOptionFamily(symbol: string) {
+  const series = indexOptionSeries(symbol);
+  if (series) return series;
+  for (const [option, underlying] of Object.values(indexOptions)) {
+    if (symbol === underlying) return { option, underlying, future: undefined };
+  }
 }
 
 /** Recover the dated underlying from exchange option codes, including old fills without metadata. */

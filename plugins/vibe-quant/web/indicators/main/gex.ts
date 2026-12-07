@@ -4,6 +4,7 @@ import type {
   IndicatorDrawing,
 } from '../types.js';
 import { replayBarEnd } from '../../../replay-types.js';
+import { indexOptionFamily } from '../../../option-families.js';
 
 const fmt = (n: number | null, digits: number, suffix = '') =>
   n === null
@@ -27,7 +28,7 @@ export const gexIndicator: IndicatorDefinition = {
   defaultVisible: false,
   contextKey: 'gex',
   description:
-    '按期权持仓量估算标的变动 1% 时的 Gamma 敞口，Call 记正、Put 记负。IM 使用 MO 期权，BTC、ETH 使用 Binance 期权公布的 Gamma，金额以 USDT 计。',
+    '按期权持仓量估算标的变动 1% 时的 Gamma 敞口，Call 记正、Put 记负。上证 50（IH）、沪深 300（IF）、中证 1000（IM）分别使用 HO、IO、MO 期权。BTC、ETH 使用 Binance 期权公布的 Gamma，金额以 USDT 计。',
   parameters: [
     {
       key: 'scope',
@@ -69,12 +70,15 @@ export const gexIndicator: IndicatorDefinition = {
   renderOverlay(bars, params, duration, context) {
     const data = context?.gex;
     if (!data || !bars.length) return { drawings: [] };
+    const family = indexOptionFamily(bars[0].symbol);
     const panel: IndicatorDashboard = {
       id: 'gex-summary',
       resizable: true,
       title: bars[0].symbol.startsWith('BINANCE.')
         ? 'GEX · Binance 期权'
-        : 'GEX · MO 期权',
+        : family
+          ? `GEX · ${family.option} 期权`
+          : 'GEX · 期权',
       position: 'top-right',
       rows: [],
     };
@@ -95,11 +99,20 @@ export const gexIndicator: IndicatorDefinition = {
       fmt(v === null ? null : v / 1e8, 2, ' 亿');
     const crypto = s.currency === 'USDT';
     const month = (e: string) =>
-      crypto ? e.slice(0, 10) : 'MO' + e.slice(2, 4) + e.slice(5, 7);
+      crypto || !family
+        ? e.slice(0, 10)
+        : family.option + e.slice(2, 4) + e.slice(5, 7);
     const tenor = s.expiries.map(month).join(' / ');
     const time = clock.format(s.asOf * 1000);
     if (params.showProfile && Array.isArray(s.strikes))
-      panel.gexProfile = { snapshot: s, time, tenor, net, basis };
+      panel.gexProfile = {
+        snapshot: s,
+        futureProduct: family?.future,
+        time,
+        tenor,
+        net,
+        basis,
+      };
     panel.rows = [
       { label: '到期', value: tenor },
       { label: '净 GEX', value: money(net), status: true },
@@ -115,7 +128,9 @@ export const gexIndicator: IndicatorDefinition = {
         },
         { label: '平值 Γ', value: fmt(s.atmGamma, 6) },
         { label: 'Γ 合约', value: s.atmContract?.replace('CFFEX.', '') ?? '—' },
-        ...(crypto ? [] : [{ label: '期现基差', value: fmt(basis, 1, ' 点') }]),
+        ...(family?.future
+          ? [{ label: '期现基差', value: fmt(basis, 1, ' 点') }]
+          : []),
       );
     const drawings: IndicatorDrawing[] = [];
     // The reference levels are known at the end of this minute only.
@@ -123,14 +138,15 @@ export const gexIndicator: IndicatorDefinition = {
     while (index >= 0 && bars[index].time >= s.asOf) index--;
     const hasAnchor =
       index >= 0 && s.asOf <= replayBarEnd(bars[index].time, duration);
+    const digits = family && !family.future ? 2 : 1;
     for (const [name, value, color, style] of [
       ['Call Wall', s.callWall, '#2886bb', 'solid'],
       ['Gamma Flip', s.flip, '#9364bc', 'dashed'],
       ['Put Wall', s.putWall, '#bd772b', 'dotted'],
     ] as const) {
       const price = value === null ? null : value + basis;
-      panel.rows.push({ label: name, value: fmt(price, 1) });
-      if (params.details && value !== null)
+      panel.rows.push({ label: name, value: fmt(price, digits) });
+      if (params.details && family?.future && value !== null)
         panel.rows.push({ label: name + ' 指数位', value: fmt(value, 1) });
       if (hasAnchor && params.showLevels && price !== null)
         drawings.push({
@@ -144,7 +160,7 @@ export const gexIndicator: IndicatorDefinition = {
           color,
           style,
           lineWidth: 2,
-          text: name + ' ' + fmt(price, 1),
+          text: name + ' ' + fmt(price, digits),
           clampLabel: true,
           rightEdgeLabel: true,
           align: 'above',

@@ -1,11 +1,11 @@
 import {
-  GEX_SPOT,
+  gexUnavailable,
   isBinanceAnalytics,
-  supportsGex,
   type GexResult,
   type GexScope,
 } from '../../gex.js';
-import type { Instrument, Quote } from '../../shared.js';
+import { indexOptionFamily } from '../../option-families.js';
+import type { Engine, Instrument, Quote } from '../../shared.js';
 import type { MarketStore } from '../clickhouse.js';
 import { ClickHouseError } from '../clickhouse-client.js';
 import { calculateGex, expiryClose, type OptionMark } from './calculation.js';
@@ -68,6 +68,7 @@ export async function readGex(
   asOf: number,
   scope: GexScope,
   signal: AbortSignal,
+  spotEngine: Engine = 'tqsdk',
 ): Promise<GexResult> {
   signal.throwIfAborted();
   if (isBinanceAnalytics(symbol))
@@ -76,34 +77,39 @@ export async function readGex(
         message: 'Binance 期权行情暂不可用。',
       }
     );
-  if (!supportsGex(symbol))
-    return { message: 'GEX 适用于 IM 合约及 IM 主连。' };
+  const family = indexOptionFamily(symbol);
+  if (!family) return { message: gexUnavailable };
+  const { option, underlying, future } = family;
   if (asOf < 60) return { message: '所选时点缺少已结束的交易分钟。' };
   // KQ.m is the charted, unadjusted main price. Reading the same symbol's
   // historical bar preserves the basis across contract rolls.
-  const [future] = await store.bars('tqsdk', symbol, 60, {
+  const [chart] = await store.bars(future ? 'tqsdk' : spotEngine, symbol, 60, {
     before: Math.floor(asOf) - 59,
     limit: 1,
     rebuildTicks: false,
   });
   signal.throwIfAborted();
-  if (!future || !(future.close > 0) || asOf - future.time > 86400)
-    return { message: '所选时点缺少 IM 分钟行情。' };
-  const minute = future.time,
+  if (!chart || !(chart.close > 0) || asOf - chart.time > 86400)
+    return { message: `所选时点缺少 ${symbol} 分钟行情。` };
+  const minute = chart.time,
     end = minute + 60;
   const [spots, catalog] = await Promise.all([
-    store.minuteSnapshot('tqsdk', [GEX_SPOT], minute),
+    future ? store.minuteSnapshot(spotEngine, [underlying], minute) : [chart],
     store.rows<{ metadata: string }>(
       `SELECT metadata FROM ${store.table('quant_instruments')} FINAL
-       WHERE engine='tqsdk' AND startsWith(symbol,'CFFEX.MO')
+       WHERE engine='tqsdk' AND startsWith(symbol,{prefix:String})
        AND JSONExtractString(metadata,'expiryDay') BETWEEN {day:String} AND {until:String}`,
-      { day: localDay(end), until: localDay(end + 100 * 86400) },
+      {
+        prefix: 'CFFEX.' + option,
+        day: localDay(end),
+        until: localDay(end + 100 * 86400),
+      },
     ),
   ]);
   signal.throwIfAborted();
   const spot = spots.find((s) => s.time === minute)?.close;
   if (!spot || !(spot > 0))
-    return { message: '缺少与 IM 同一分钟的中证 1000 指数行情。' };
+    return { message: `缺少与 ${symbol} 同一分钟的 ${underlying} 指数行情。` };
   const instruments = catalog
     .map((row) => JSON.parse(row.metadata) as Instrument)
     .filter(
@@ -116,7 +122,7 @@ export async function readGex(
       ? listed.slice(1, 2)
       : listed.slice(0, scope === 'both' ? 2 : 1);
   if (!expiries.length || (scope === 'both' && expiries.length !== 2))
-    return { message: '合约目录缺少所选时点的 MO 到期月份。' };
+    return { message: `合约目录缺少所选时点的 ${option} 到期月份。` };
   const chain = instruments.filter((o) => expiries.includes(o.expiryDay!)),
     symbols = chain.map((o) => o.symbol);
   const [bars, quotes] = await Promise.all([
@@ -161,7 +167,7 @@ export async function readGex(
     (m) => m.strike > 0 && (m.right === 'C' || m.right === 'P'),
   );
   await fillFromMinuteTicks(store, valid, minute, signal);
-  const snapshot = calculateGex(valid, expiries, end, spot, future.close);
+  const snapshot = calculateGex(valid, expiries, end, spot, chart.close);
   snapshot.contracts = chain.length;
   return { snapshot };
 }

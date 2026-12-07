@@ -1,15 +1,17 @@
-import { indexOptionSeries } from './option-families.js';
+import { indexOptionFamily } from './option-families.js';
+import type { Engine } from './shared.js';
 
-export const GEX_SPOT = 'SSE.000852';
+export const gexUnavailable =
+  'GEX 支持上证 50、沪深 300、中证 1000 指数及对应期货和主连（需天勤期权数据），以及 Binance BTC、ETH。';
 export const gexScopes = ['near', 'next', 'both'] as const;
 export type GexScope = (typeof gexScopes)[number];
 export function isBinanceAnalytics(symbol: string) {
   return symbol === 'BINANCE.BTCUSDT' || symbol === 'BINANCE.ETHUSDT';
 }
-export function supportsGex(symbol: string) {
-  return (
-    isBinanceAnalytics(symbol) || indexOptionSeries(symbol)?.option === 'MO'
-  );
+export function supportsGex(symbol: string, engines?: readonly Engine[]) {
+  if (isBinanceAnalytics(symbol))
+    return !engines || engines.includes('binance');
+  return (!engines || engines.includes('tqsdk')) && !!indexOptionFamily(symbol);
 }
 
 /** Snapshot time is the end of the completed market minute, in epoch seconds. */
@@ -18,6 +20,7 @@ export interface GexSnapshot {
   asOf: number;
   expiries: string[];
   spot: number;
+  /** Chart price at the snapshot minute. Equals spot on a cash index. */
   future: number;
   covered: number;
   contracts: number;
