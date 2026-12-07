@@ -3,6 +3,10 @@ import test from 'node:test';
 import { calculateGex, type OptionMark } from '../server/gex/calculation.js';
 import { readGex } from '../server/gex/snapshot.js';
 import { gexIndicator } from '../web/indicators/main/gex.js';
+import {
+  drawGexProfile,
+  gexProfileWidth,
+} from '../web/indicators/main/gex/draw.js';
 import { defaultParameters } from '../web/indicators/preferences.js';
 import { marketViewRoutes } from '../server/market-view.js';
 import { readChartExtras } from '../server/chart-image/context.js';
@@ -91,15 +95,27 @@ test('GEX inverts reference marks, aggregates each side, reprices Flip, and proj
     [6584, s.flip! - 16, 6184],
   );
   assert.equal(overlay.dashboards?.length, 1);
+  assert.equal(overlay.dashboards![0].position, 'top-left');
+  assert.equal(overlay.gexProfile?.basis, -16);
+  assert.equal(overlay.gexProfile?.strikes.length, 5);
   assert.deepEqual(
     gexIndicator.renderOverlay!(
       [bar],
-      { ...params, showLevels: false, showPanel: false },
+      { ...params, showLevels: false, showPanel: false, showProfile: false },
       60,
       context,
     ),
     { drawings: [], dashboards: [] },
   );
+  const profileOnly = gexIndicator.renderOverlay!(
+    [bar],
+    { ...params, showLevels: false, showPanel: false, showProfile: true },
+    60,
+    context,
+  );
+  assert.equal(profileOnly.drawings.length, 0);
+  assert.equal(profileOnly.dashboards?.length, 0);
+  assert.equal(profileOnly.gexProfile?.strikes.length, 5);
 });
 function expirySeconds() {
   return Date.parse(expiry + 'T15:00:00+08:00') / 1000 - asOf;
@@ -375,8 +391,13 @@ test('cash, dated and main charts read the matching chain and project levels onl
       );
       const panel = overlay.dashboards![0];
       assert.equal(panel.title, 'GEX · ' + option + ' 期权');
-      assert.equal(panel.gexProfile?.tenor, option + '2612');
-      assert.equal(panel.gexProfile?.futureProduct, cash ? undefined : product);
+      assert.equal(panel.gexSummary?.tenor, option + '2612');
+      assert.equal(panel.gexSummary?.futureProduct, cash ? undefined : product);
+      assert.equal(overlay.gexProfile?.basis, cash ? 0 : -16);
+      assert.equal(
+        overlay.gexProfile?.futureProduct,
+        cash ? undefined : product,
+      );
       assert.equal(
         panel.rows.some((r) => r.label === '期现基差'),
         !cash,
@@ -508,6 +529,66 @@ test('GEX route rejects unsupported, unregistered and malformed requests before 
     ['symbol=CFFEX.IM2612&asOf=1', 404],
   ] as const)
     assert.equal((await routes.request('/gex?' + query)).status, status);
+});
+
+test('drawGexProfile anchors bars to the right edge extending leftward aligned with basis-projected prices', () => {
+  const ops: string[] = [];
+  const ctx = {
+    save: () => ops.push('save'),
+    restore: () => ops.push('restore'),
+    beginPath: () => {},
+    closePath: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    arcTo: () => {},
+    rect: () => {},
+    stroke: () => ops.push('stroke'),
+    fill: () => ops.push('fill'),
+    setLineDash: () => {},
+    fillText: () => ops.push('text'),
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+  } as unknown as CanvasRenderingContext2D;
+  const host = {
+    series: {
+      priceToCoordinate: (price: number) => 6800 - price,
+    },
+  } as unknown as Parameters<typeof drawGexProfile>[1];
+  const width = 600;
+  const height = 500;
+  const bars = drawGexProfile(
+    ctx,
+    host,
+    {
+      strikes: [
+        { strike: 6600, net: 2e8, covered: 2, contracts: 2 },
+        { strike: 6500, net: 0, covered: 2, contracts: 2 },
+        { strike: 6400, net: -1e8, covered: 2, contracts: 2 },
+      ],
+      basis: -16,
+      callWall: 6600,
+      putWall: 6400,
+      flip: 6500,
+    },
+    width,
+    height,
+  );
+  assert.equal(bars.length, 2);
+  const expectedRight = width - 2;
+  const expectedMaxLen = gexProfileWidth(width) - 10;
+  assert.equal(bars[0].chartPrice, 6584);
+  assert.equal(bars[0].cy, 6800 - 6584);
+  assert.equal(Math.round(bars[0].x + bars[0].width), expectedRight);
+  assert.equal(bars[0].width, expectedMaxLen);
+  assert.equal(bars[1].chartPrice, 6384);
+  assert.equal(Math.round(bars[1].x + bars[1].width), expectedRight);
+  assert.equal(bars[1].width, expectedMaxLen / 2);
+  assert.ok(ops.includes('fill'));
+  assert.ok(ops.includes('text'));
 });
 
 test(

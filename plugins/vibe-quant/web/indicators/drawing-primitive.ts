@@ -12,6 +12,12 @@ import {
   type FootprintBubble,
   type FootprintLayer,
 } from './main/footprint/draw';
+import {
+  drawGexProfile,
+  gexProfileWidth,
+  type GexProfileBar,
+  type GexProfileLayer,
+} from './main/gex/draw';
 import type { IndicatorDrawing } from './types';
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0];
@@ -21,6 +27,9 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
   private attachedTo?: SeriesAttachedParameter;
   private footprint?: FootprintLayer;
   private bubbles: FootprintBubble[] = [];
+  private gexProfile?: GexProfileLayer;
+  private gexBars: GexProfileBar[] = [];
+  private hoveredGexStrike: number | null = null;
   private drawings: IndicatorDrawing[] = [];
   private snapshotLevels: IndicatorDrawing[] = [];
   private readonly views: IPrimitivePaneView[] = [
@@ -46,20 +55,46 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
     const b = this.bubbles.findLast(
       (b) => (x - b.x) ** 2 + (y - b.y) ** 2 <= b.radius ** 2,
     );
-    return b
+    if (b) {
+      return {
+        externalId: 'footprint:' + b.time + ':' + b.price,
+        zOrder: 'normal' as const,
+        hitTestPriority: 2,
+        distance: 0,
+      };
+    }
+    const gex = this.gexBars.find(
+      (bar) =>
+        x >= bar.x - 4 &&
+        x <= bar.x + bar.width + 4 &&
+        y >= bar.y - 2 &&
+        y <= bar.y + bar.height + 2,
+    );
+    return gex
       ? {
-          externalId: 'footprint:' + b.time + ':' + b.price,
+          externalId: 'gex:' + gex.strike,
           zOrder: 'normal' as const,
           hitTestPriority: 2,
           distance: 0,
         }
       : null;
   }
-  setDrawings(drawings: IndicatorDrawing[], footprint?: FootprintLayer) {
+  setDrawings(
+    drawings: IndicatorDrawing[],
+    footprint?: FootprintLayer,
+    gexProfile?: GexProfileLayer,
+  ) {
     this.footprint = footprint;
     this.bubbles = [];
+    this.gexProfile = gexProfile;
+    this.gexBars = [];
     this.drawings = drawings;
     this.snapshotLevels = drawings.filter((d) => d.rightEdgeLabel);
+    this.attachedTo?.requestUpdate();
+  }
+  setHoveredGexStrike(strike: number | null) {
+    if (!this.gexProfile || this.hoveredGexStrike === strike) return;
+    this.hoveredGexStrike = strike;
     this.attachedTo?.requestUpdate();
   }
   autoscaleInfo(_start: number, end: number) {
@@ -93,6 +128,15 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
       ctx.beginPath();
       ctx.rect(0, 0, mediaSize.width, mediaSize.height);
       ctx.clip();
+      if (this.gexProfile && background)
+        this.gexBars = drawGexProfile(
+          ctx,
+          attached,
+          this.gexProfile,
+          mediaSize.width,
+          mediaSize.height,
+          this.hoveredGexStrike,
+        );
       if (this.footprint && !background)
         this.bubbles = drawFootprintBubbles(
           ctx,
@@ -236,11 +280,15 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
             continue;
           lastLabelRight = x + halfWidth;
         }
+        const rightInset =
+          this.gexProfile && this.gexProfile.strikes.length > 0
+            ? gexProfileWidth(mediaSize.width) + 8
+            : 6;
         const labelX = drawing.clampLabel
           ? Math.max(
               halfWidth + 6,
               drawing.rightEdgeLabel
-                ? mediaSize.width - halfWidth - 6
+                ? mediaSize.width - halfWidth - rightInset
                 : Math.min(
                     mediaSize.width - halfWidth - 6,
                     mediaSize.width / 2,

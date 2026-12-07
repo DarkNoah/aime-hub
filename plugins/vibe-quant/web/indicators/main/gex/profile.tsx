@@ -1,289 +1,256 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import {
-  Badge,
-  ScrollArea,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from '@app/plugin-ui';
-import type { GexStrike } from '../../../../gex';
-import type { IndicatorDashboard } from '../../types';
+import { Badge, ScrollArea } from '@app/plugin-ui';
+import type { GexSummary } from '../../types';
+import { formatGexAmount } from './draw';
 
-type Profile = NonNullable<IndicatorDashboard['gexProfile']>;
-const positive = 'text-emerald-700 dark:text-emerald-400';
-const negative = 'text-rose-700 dark:text-rose-400';
-const signed = new Intl.NumberFormat('zh-CN', {
-  maximumFractionDigits: 2,
-  signDisplay: 'exceptZero',
-});
-const points = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
-const chartPoints = new Intl.NumberFormat('zh-CN', {
-  minimumFractionDigits: 1,
-  maximumFractionDigits: 1,
-});
+const positiveText = 'text-emerald-700 dark:text-emerald-400';
+const negativeText = 'text-rose-700 dark:text-rose-400';
+const positiveBadge =
+  'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400';
+const negativeBadge =
+  'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-400';
 
-function amount(n: number | null) {
+function fmtNumber(n: number | null, digits: number, suffix = '') {
   if (n === null) return '—';
-  if (Math.abs(n) >= 1e8) return signed.format(n / 1e8) + '亿';
-  if (Math.abs(n) >= 1e4) return signed.format(n / 1e4) + '万';
-  return signed.format(n);
-}
-
-function StrikeTable({
-  snapshot: s,
-  futureProduct,
-  basis,
-  tenor,
-  sized,
-}: Profile & { sized: boolean }) {
-  const viewport = useRef<HTMLDivElement>(null);
-  const currentRow = useRef<HTMLTableRowElement>(null);
-  const cashIndex = !futureProduct && !s.currency;
-  const rows = new Map<number, { exposure?: GexStrike; labels: string[] }>(
-    s.strikes.map((row) => [row.strike, { exposure: row, labels: [] }]),
-  );
-  for (const [price, label] of [
-    // Group markers in index coordinates before projecting onto the chart.
-    [
-      s.spot,
-      s.currency
-        ? '标的指数'
-        : futureProduct
-          ? futureProduct + ' 现价'
-          : '指数现价',
-    ],
-    [s.flip, 'Gamma Flip'],
-    [s.callWall, 'Call Wall'],
-    [s.putWall, 'Put Wall'],
-  ] as const) {
-    if (price === null) continue;
-    const row = rows.get(price) ?? { labels: [] as string[] };
-    row.labels.push(label);
-    rows.set(price, row);
-  }
-  const max = Math.max(0, ...s.strikes.map((row) => Math.abs(row.net ?? 0)));
-  // Open around the chart close, preserving manual scroll on refresh.
-  useLayoutEffect(() => {
-    const el = viewport.current,
-      current = currentRow.current;
-    if (el && current)
-      el.scrollTop +=
-        current.getBoundingClientRect().top -
-        el.getBoundingClientRect().top -
-        (el.clientHeight - current.clientHeight) / 2;
-  }, [tenor, futureProduct]);
   return (
-    <ScrollArea
-      className={sized ? 'min-h-0 flex-1' : undefined}
-      viewportProps={{
-        ref: viewport,
-        className:
-          (sized ? 'h-full' : 'max-h-[min(12rem,32cqh)]') +
-          ' overscroll-contain [&>div]:!block',
-        tabIndex: 0,
-        'aria-label': '各行权价净敞口',
-      }}
-    >
-      <table className="w-full table-fixed border-collapse text-[10px] tabular-nums">
-        <caption className="sr-only">
-          行权价净敞口，{s.currency ?? '人民币元'} / 指数变动
-          1%。星号表示部分合约有数据。
-        </caption>
-        <thead className="sticky top-0 z-10 bg-card text-muted-foreground">
-          <tr className="text-right">
-            {cashIndex ? (
-              <th className="w-[30%] py-1 text-left font-normal">指数点位</th>
-            ) : (
-              <>
-                <th className="w-[18%] py-1 text-left font-normal">
-                  {s.currency ? '标的价位' : futureProduct + ' 点位'}
-                </th>
-                <th className="w-[18%] text-left font-normal">行权价</th>
-              </>
-            )}
-            <th className="w-[22%] font-normal">
-              <span className="flex justify-between px-1">
-                <span>负</span>
-                <span>0</span>
-                <span>正</span>
-              </span>
-            </th>
-            <th className="w-[24%] pr-1 font-normal">
-              净额（{s.currency ?? '元'}）
-            </th>
-            <th className="pl-1 text-left font-normal">标记</th>
-          </tr>
-        </thead>
-        <tbody>
-          {[...rows]
-            .sort(([a], [b]) => b - a)
-            .map(([indexLevel, { exposure, labels }]) => {
-              const isCurrent = indexLevel === s.spot;
-              const net = exposure?.net ?? null;
-              const partial =
-                exposure &&
-                exposure.covered > 0 &&
-                exposure.covered < exposure.contracts;
-              return (
-                <tr
-                  key={indexLevel}
-                  ref={isCurrent ? currentRow : undefined}
-                  className={
-                    isCurrent
-                      ? 'border-y bg-muted/60'
-                      : 'border-t border-border/50'
-                  }
-                >
-                  <th scope="row" className="py-1 text-left font-medium">
-                    {cashIndex
-                      ? points.format(indexLevel)
-                      : chartPoints.format(
-                          isCurrent ? s.future : indexLevel + basis,
-                        )}
-                  </th>
-                  {!cashIndex && (
-                    <td className="text-left text-muted-foreground">
-                      {exposure ? points.format(exposure.strike) : '—'}
-                    </td>
-                  )}
-                  <td className="relative">
-                    <span
-                      aria-hidden
-                      className="absolute inset-y-0 left-1/2 border-l border-border"
-                    />
-                    {net !== null && net !== 0 && (
-                      <span
-                        aria-hidden
-                        className={
-                          'absolute top-1/2 h-2 -translate-y-1/2 ' +
-                          (net > 0
-                            ? 'left-1/2 rounded-r-sm bg-emerald-500'
-                            : 'right-1/2 rounded-l-sm bg-rose-500')
-                        }
-                        style={{ width: (Math.abs(net) / max) * 50 + '%' }}
-                      />
-                    )}
-                  </td>
-                  <td
-                    className={
-                      'pr-1 text-right ' +
-                      (net === null || net === 0
-                        ? 'text-muted-foreground'
-                        : net > 0
-                          ? positive
-                          : negative)
-                    }
-                    title={
-                      exposure &&
-                      '有效合约 ' + exposure.covered + '/' + exposure.contracts
-                    }
-                  >
-                    {exposure ? amount(net) : ''}
-                    {partial && '*'}
-                  </td>
-                  <td className="pl-1">
-                    {labels.map((label) => (
-                      <span
-                        key={label}
-                        className="mr-0.5 inline-block rounded border bg-muted/40 px-1 text-[9px]"
-                      >
-                        {label}
-                      </span>
-                    ))}
-                  </td>
-                </tr>
-              );
-            })}
-        </tbody>
-      </table>
-    </ScrollArea>
+    n.toLocaleString('zh-CN', {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }) + suffix
   );
 }
 
-export function GexProfile({
-  profile,
-  tab,
+function fmtSigned(n: number | null, digits: number, suffix = '') {
+  if (n === null) return '—';
+  return (
+    n.toLocaleString('zh-CN', {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+      signDisplay: 'exceptZero',
+    }) + suffix
+  );
+}
+
+export function GexSummaryPanel({
+  summary: s,
+  note,
   sized,
-  onTabChange,
-  children,
 }: {
-  profile: Profile;
-  tab: string;
+  summary: GexSummary;
+  note?: string;
   sized: boolean;
-  onTabChange: (tab: string) => void;
-  children: ReactNode;
 }) {
-  const { net, time, tenor, snapshot: s } = profile;
+  const unit = s.currency ?? '元';
   const regime =
-    net === null
+    s.net === null
       ? '数据不足'
-      : net === 0
+      : s.net === 0
         ? '中性 Gamma'
-        : net > 0
+        : s.net > 0
           ? '正 Gamma'
           : '负 Gamma';
+  const callAbs = s.call !== null ? Math.abs(s.call) : 0;
+  const putAbs = s.put !== null ? Math.abs(s.put) : 0;
+  const sideTotal = callAbs + putAbs;
+  const callShare = sideTotal > 0 ? (callAbs / sideTotal) * 100 : 0;
+  const levels = [
+    { label: 'Call Wall', indexPrice: s.callWall, dot: '#2886bb' },
+    { label: 'Gamma Flip', indexPrice: s.flip, dot: '#9364bc' },
+    { label: 'Put Wall', indexPrice: s.putWall, dot: '#bd772b' },
+  ] as const;
+
   return (
-    <div className={sized ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'min-w-0'}>
-      <div className="flex flex-wrap items-center justify-between gap-1 border-t pt-2 text-[10px] text-muted-foreground">
-        <span>净 GEX · {tenor}</span>
-        <time>{time} · 北京时间</time>
-      </div>
-      <div className="my-1 flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <span className="text-xl font-semibold tracking-tight tabular-nums">
-            {amount(net)}
-          </span>
-          <span className="ml-1 text-[10px] text-muted-foreground">
-            {s.currency ?? '元'} / 指数变动 1%
-          </span>
+    <ScrollArea
+      className={sized ? 'min-h-0 flex-1' : 'min-h-0'}
+      viewportProps={{
+        className: sized
+          ? 'h-full [&>div]:!block'
+          : 'max-h-[min(22rem,68cqh)] [&>div]:!block',
+      }}
+    >
+      <div className="space-y-2.5 pr-1 text-[11px] tabular-nums">
+        {/* Top meta & net GEX hero */}
+        <div className="rounded-md border border-border/60 bg-muted/25 px-2.5 py-2">
+          <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+            <span className="truncate font-medium text-foreground/80">
+              {s.tenor}
+            </span>
+            <time className="shrink-0">{s.time}</time>
+          </div>
+
+          <div className="mt-1.5 flex items-baseline justify-between gap-2">
+            <div className="min-w-0">
+              <span
+                className={
+                  'text-lg font-semibold tracking-tight ' +
+                  (s.net === null || s.net === 0
+                    ? 'text-foreground'
+                    : s.net > 0
+                      ? positiveText
+                      : negativeText)
+                }
+              >
+                {formatGexAmount(s.net)}
+              </span>
+              <span className="ml-1 text-[10px] text-muted-foreground">
+                {unit} / 1%
+              </span>
+            </div>
+            <Badge
+              variant="outline"
+              className={
+                'shrink-0 px-1.5 py-0 text-[10px] ' +
+                (s.net ? (s.net > 0 ? positiveBadge : negativeBadge) : '')
+              }
+            >
+              {regime}
+            </Badge>
+          </div>
+
+          {sideTotal > 0 && (
+            <div className="mt-2 space-y-1">
+              <div
+                className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                aria-hidden
+              >
+                <div
+                  className="bg-emerald-500/80 transition-all"
+                  style={{ width: `${callShare}%` }}
+                />
+                <div
+                  className="bg-rose-500/80 transition-all"
+                  style={{ width: `${100 - callShare}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[10px]">
+                <span className={positiveText}>
+                  Call {formatGexAmount(s.call)}
+                </span>
+                <span className={negativeText}>
+                  Put {formatGexAmount(s.put)}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
-        <Badge
-          variant="outline"
-          className={net ? (net > 0 ? positive : negative) : ''}
-        >
-          {regime}
-        </Badge>
+
+        {/* Key levels matching K-line overlay colors */}
+        <div className="rounded-md border border-border/60 bg-muted/20 px-2.5 py-1.5">
+          <div className="mb-1 text-[10px] font-medium text-muted-foreground">
+            关键价位{s.futureProduct ? `（${s.futureProduct} 映射）` : ''}
+          </div>
+          <dl className="divide-y divide-border/40">
+            {levels.map(({ label, indexPrice, dot }) => {
+              const chartPrice =
+                indexPrice === null ? null : indexPrice + s.basis;
+              return (
+                <div
+                  key={label}
+                  className="flex items-center justify-between gap-2 py-1 first:pt-0.5 last:pb-0.5"
+                >
+                  <dt className="flex items-center gap-1.5 text-muted-foreground">
+                    <span
+                      aria-hidden
+                      className="size-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: dot }}
+                    />
+                    <span>{label}</span>
+                  </dt>
+                  <dd className="text-right font-medium text-foreground">
+                    <span>{fmtNumber(chartPrice, s.digits)}</span>
+                    {s.showDetails &&
+                      s.futureProduct &&
+                      indexPrice !== null && (
+                        <span className="ml-1 text-[10px] font-normal text-muted-foreground">
+                          (指 {fmtNumber(indexPrice, 1)})
+                        </span>
+                      )}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        </div>
+
+        {/* Unified metrics grid */}
+        <dl className="grid grid-cols-2 gap-1.5">
+          <div className="rounded-md border border-border/50 bg-muted/15 px-2 py-1.5">
+            <dt className="text-[10px] text-muted-foreground">总绝对 GEX</dt>
+            <dd className="mt-0.5 font-medium text-foreground">
+              {formatGexAmount(s.gross)}
+            </dd>
+          </div>
+          <div className="rounded-md border border-border/50 bg-muted/15 px-2 py-1.5">
+            <dt className="text-[10px] text-muted-foreground">有效合约</dt>
+            <dd className="mt-0.5 flex items-center gap-1 font-medium text-foreground">
+              <span>
+                {s.covered}/{s.contracts}
+              </span>
+              {s.covered > 0 && s.covered < s.contracts && (
+                <span className="text-[9px] font-normal text-amber-600 dark:text-amber-400">
+                  部分
+                </span>
+              )}
+            </dd>
+          </div>
+          <div className="rounded-md border border-border/50 bg-muted/15 px-2 py-1.5">
+            <dt className="text-[10px] text-muted-foreground">平值隐波</dt>
+            <dd className="mt-0.5 font-medium text-foreground">
+              {fmtNumber(s.atmIv, 2, '%')}
+            </dd>
+          </div>
+          <div className="rounded-md border border-border/50 bg-muted/15 px-2 py-1.5">
+            <dt className="text-[10px] text-muted-foreground">
+              25Δ 偏度 (C−P)
+            </dt>
+            <dd className="mt-0.5 font-medium text-foreground">
+              {fmtSigned(s.skew, 2, ' pp')}
+            </dd>
+          </div>
+        </dl>
+
+        {/* Extended contract & basis details */}
+        {(s.futureProduct || s.showDetails) && (
+          <dl className="space-y-1 rounded-md border border-border/50 bg-muted/15 px-2.5 py-1.5">
+            {s.futureProduct && (
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-muted-foreground">期现基差</dt>
+                <dd className="font-medium text-foreground">
+                  {fmtSigned(s.basis, 1, ' 点')}
+                </dd>
+              </div>
+            )}
+            {s.showDetails && (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-muted-foreground">平值 Γ</dt>
+                  <dd className="font-medium text-foreground">
+                    {fmtNumber(s.atmGamma, 6)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-muted-foreground">Γ 合约</dt>
+                  <dd className="truncate font-medium text-foreground">
+                    {s.atmContract?.replace('CFFEX.', '') ?? '—'}
+                  </dd>
+                </div>
+              </>
+            )}
+          </dl>
+        )}
+
+        {s.covered === 0 && (
+          <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-700 dark:text-amber-300">
+            该分钟缺少可计算敞口的报价或持仓量。
+            {!s.currency && '请在「自动同步品种」中检查对应期权链的同步状态。'}
+          </p>
+        )}
+
+        {note && (
+          <p className="border-t border-border/50 pt-1.5 text-[10px] leading-relaxed text-muted-foreground">
+            {note}
+          </p>
+        )}
       </div>
-      <p className="mb-2 text-[10px] text-muted-foreground">
-        持仓估算 · 有效合约 {s.covered}/{s.contracts}
-        {s.covered < s.contracts && ' · 部分覆盖'}
-      </p>
-      <Tabs
-        value={tab}
-        onValueChange={onTabChange}
-        className="min-h-0 flex-1 gap-1"
-      >
-        <TabsList aria-label="GEX 面板视图" className="h-7 w-full">
-          <TabsTrigger className="text-[11px]" value="profile">
-            行权价分布
-          </TabsTrigger>
-          <TabsTrigger className="text-[11px]" value="summary">
-            指标明细
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="profile" className="flex min-h-0 flex-col">
-          {s.covered ? (
-            <StrikeTable {...profile} sized={sized} />
-          ) : (
-            <p className="py-3 text-muted-foreground">
-              该分钟缺少可计算敞口的报价或持仓量。
-              {!s.currency &&
-                '请在「自动同步品种」中检查对应期权链的同步状态。'}
-            </p>
-          )}
-          {s.strikes.some(
-            (row) => row.covered > 0 && row.covered < row.contracts,
-          ) && (
-            <p className="mt-1 text-[10px] text-muted-foreground">
-              * 仅计入该行权价已覆盖的合约
-            </p>
-          )}
-        </TabsContent>
-        <TabsContent value="summary" className="flex min-h-0 flex-col">
-          {children}
-        </TabsContent>
-      </Tabs>
-    </div>
+    </ScrollArea>
   );
 }

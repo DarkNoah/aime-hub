@@ -155,6 +155,7 @@ export class IndicatorRenderer {
         instance.primitive.setDrawings(
           instance.overlay.drawings,
           instance.overlay.footprint,
+          instance.overlay.gexProfile,
         );
       }
       const precision = definition.precision ?? 4;
@@ -356,6 +357,10 @@ export class IndicatorRenderer {
   private removePlot(series: PlotSeries) {
     if (series.primitive) series.api.detachPrimitive(series.primitive);
     this.chart.removeSeries(series.api);
+  }
+
+  setHoveredGexStrike(strike: number | null) {
+    this.instances.get('gex')?.primitive?.setHoveredGexStrike(strike);
   }
 
   dispose() {

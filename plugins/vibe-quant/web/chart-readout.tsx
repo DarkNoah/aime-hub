@@ -1,7 +1,9 @@
 import { useImperativeHandle, useMemo, useState, type Ref } from 'react';
 import { Badge } from '@app/plugin-ui';
 import { footprintStep, type FootprintData } from '../footprint';
+import type { GexSnapshot } from '../gex';
 import type { Bar } from '../shared';
+import { formatGexAmount } from './indicators/main/gex/draw';
 import { pricePrecision, readoutQuantity, readoutTime } from './readout-format';
 import { barLabelTime } from './chart-time';
 
@@ -11,6 +13,7 @@ export interface ChartReadoutHandle {
     inside: boolean,
     price?: number | null,
     footprintTime?: number,
+    gexStrike?: number | null,
   ) => void;
 }
 
@@ -19,12 +22,14 @@ export function ChartReadout({
   bars,
   priceTick,
   footprint,
+  gexSnapshot,
   replay = false,
   ref,
 }: {
   bars: Bar[];
   priceTick: number;
   footprint?: { data?: FootprintData; message: string };
+  gexSnapshot?: GexSnapshot;
   replay?: boolean;
   ref: Ref<ChartReadoutHandle>;
 }) {
@@ -37,7 +42,9 @@ export function ChartReadout({
   );
   const [bubbleTime, setBubbleTime] = useState<number>();
   const [pointerPrice, setPointerPrice] = useState<number | null>(null);
+  const [hoveredGexStrike, setHoveredGexStrike] = useState<number | null>(null);
   const trackPrice = !!footprint;
+  const trackGex = !!gexSnapshot;
   const tick = priceTick > 0 ? priceTick : 0.01;
   const levelsByTime = useMemo(
     () =>
@@ -49,16 +56,21 @@ export function ChartReadout({
       ),
     [footprint?.data, tick],
   );
+  const gexByStrike = useMemo(
+    () => new Map(gexSnapshot?.strikes.map((row) => [row.strike, row]) ?? []),
+    [gexSnapshot?.strikes],
+  );
   useImperativeHandle(
     ref,
     () => ({
-      update: (time, inside, price, footprintTime) => {
+      update: (time, inside, price, footprintTime, gexStrike) => {
         setSelection(!inside ? 'latest' : (time ?? 'empty'));
         if (trackPrice) setBubbleTime(footprintTime);
         if (trackPrice) setPointerPrice(inside ? (price ?? null) : null);
+        if (trackGex) setHoveredGexStrike(inside ? (gexStrike ?? null) : null);
       },
     }),
-    [trackPrice],
+    [trackPrice, trackGex],
   );
   const bar =
     selection === 'latest'
@@ -79,6 +91,19 @@ export function ChartReadout({
           (row) => Math.abs(row.price - pointerPrice) <= column.step / 2,
         )
       : undefined;
+  const gexRow =
+    gexSnapshot && hoveredGexStrike !== null
+      ? gexByStrike.get(hoveredGexStrike)
+      : undefined;
+  const gexBasis = gexSnapshot ? gexSnapshot.future - gexSnapshot.spot : 0;
+  const gexWallTag =
+    gexSnapshot && gexRow
+      ? gexRow.strike === gexSnapshot.callWall
+        ? 'Call Wall'
+        : gexRow.strike === gexSnapshot.putWall
+          ? 'Put Wall'
+          : null
+      : null;
   const precision = pricePrecision(priceTick);
   const format = useMemo(
     () =>
@@ -198,6 +223,45 @@ export function ChartReadout({
                 {footprint.message}
               </span>
             )}
+          </div>
+        )}
+        {gexRow && gexSnapshot && (
+          <div
+            aria-label="GEX 行权价敞口"
+            className="flex flex-wrap items-center gap-x-2"
+          >
+            <span className="font-medium">GEX</span>
+            <span>
+              行权价{' '}
+              {gexRow.strike.toLocaleString('zh-CN', {
+                maximumFractionDigits: 2,
+              })}
+            </span>
+            {Math.abs(gexBasis) > 1e-6 && (
+              <span className="text-muted-foreground">
+                映射 {price(gexRow.strike + gexBasis)}
+              </span>
+            )}
+            <span
+              className={
+                gexRow.net !== null && gexRow.net !== 0
+                  ? gexRow.net > 0
+                    ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                    : 'font-medium text-rose-700 dark:text-rose-400'
+                  : 'text-muted-foreground'
+              }
+            >
+              净敞口 {formatGexAmount(gexRow.net)}
+              {gexSnapshot.currency ?? '元'}
+            </span>
+            {gexWallTag && (
+              <Badge variant="outline" className="px-1 py-0 text-[10px]">
+                {gexWallTag}
+              </Badge>
+            )}
+            <span className="text-muted-foreground">
+              合约 {gexRow.covered}/{gexRow.contracts}
+            </span>
           </div>
         )}
       </div>

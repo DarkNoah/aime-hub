@@ -144,9 +144,13 @@ export function MarketChart({
     inside: boolean,
     price?: number | null,
     footprintTime?: number,
+    gexStrike?: number | null,
   ) {
-    readout.current?.update(time, inside, price, footprintTime);
+    readout.current?.update(time, inside, price, footprintTime, gexStrike);
     basisReadout.current?.update(time, inside);
+    indicatorRenderer.current?.setHoveredGexStrike(
+      inside ? (gexStrike ?? null) : null,
+    );
   }
   const chart = useRef<IChartApi | null>(null);
   const prices = useRef<ISeriesApi<'Candlestick'> | ISeriesApi<'Line'> | null>(
@@ -205,6 +209,11 @@ export function MarketChart({
     String(indicators.gex?.parameters.scope ?? 'near'),
     historical || gexSource?.live === false,
   );
+  const gexSnapshot = gex && 'snapshot' in gex ? gex.snapshot : undefined;
+  const gexProfileVisible =
+    !!indicators.gex?.visible &&
+    indicators.gex?.parameters.showProfile !== false &&
+    !!gexSnapshot?.strikes.length;
   const trackTradeViewport = useRef(false);
   trackTradeViewport.current =
     footprintEnabled || (!!indicators.volumeProfile?.visible && !intraday);
@@ -260,6 +269,12 @@ export function MarketChart({
         typeof id === 'string' && id.startsWith('footprint:')
           ? id.split(':')
           : null;
+      const gexRaw =
+        typeof id === 'string' && id.startsWith('gex:')
+          ? Number(id.slice(4))
+          : null;
+      const gexStrike =
+        gexRaw !== null && Number.isFinite(gexRaw) ? gexRaw : null;
       updateReadouts(
         typeof event.time === 'number'
           ? barStartTime(event.time, duration)
@@ -271,6 +286,7 @@ export function MarketChart({
             ? prices.current?.coordinateToPrice(event.point.y)
             : null,
         hit ? Number(hit[1]) : undefined,
+        gexStrike,
       );
     };
     api.subscribeCrosshairMove(onCrosshairMove);
@@ -439,6 +455,22 @@ export function MarketChart({
     drawingSharedScope,
     showDrawingTools,
     hasStrategyHints,
+  ]);
+  useEffect(() => {
+    const baseOffset = hasStrategyHints ? 18 : 5;
+    chart.current?.timeScale().applyOptions({
+      rightOffset: gexProfileVisible ? Math.max(baseOffset, 22) : baseOffset,
+    });
+  }, [
+    gexProfileVisible,
+    hasStrategyHints,
+    identity,
+    priceTick,
+    duration,
+    intraday,
+    drawingScope,
+    drawingSharedScope,
+    showDrawingTools,
   ]);
   const pickingReplay = !!onSelectReplayTime;
   useEffect(() => {
@@ -716,6 +748,7 @@ export function MarketChart({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ChartReadout
           footprint={footprintEnabled ? footprint : undefined}
+          gexSnapshot={gexProfileVisible ? gexSnapshot : undefined}
           key={identity}
           ref={readout}
           bars={bars}

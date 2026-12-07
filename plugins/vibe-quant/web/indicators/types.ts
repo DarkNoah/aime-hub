@@ -1,7 +1,7 @@
 import type { Bar } from '../../shared.js';
 import type { VolumeProfileData } from '../../volume-profile.js';
 import type { BasisMinute } from '../../rolling-basis.js';
-import type { GexResult, GexSnapshot } from '../../gex.js';
+import type { GexResult } from '../../gex.js';
 
 export interface IndicatorContext {
   footprint?: import('../../footprint.js').FootprintData;
@@ -117,27 +117,47 @@ export interface IndicatorDrawing {
 
 export interface IndicatorOverlay {
   footprint?: import('./main/footprint/draw.js').FootprintLayer;
+  gexProfile?: import('./main/gex/draw.js').GexProfileLayer;
   drawings: IndicatorDrawing[];
   candleColors?: (string | undefined)[];
   warnings?: string[];
   dashboards?: IndicatorDashboard[];
 }
 
+export interface GexSummary {
+  tenor: string;
+  time: string;
+  currency?: 'USDT';
+  futureProduct?: string;
+  net: number | null;
+  gross: number | null;
+  call: number | null;
+  put: number | null;
+  spot: number;
+  future: number;
+  basis: number;
+  callWall: number | null;
+  putWall: number | null;
+  flip: number | null;
+  atmIv: number | null;
+  skew: number | null;
+  atmGamma: number | null;
+  atmContract: string | null;
+  covered: number;
+  contracts: number;
+  expiries: string[];
+  showDetails: boolean;
+  digits: number;
+}
+
 export interface IndicatorDashboard {
   id: string;
   title: string;
-  position: 'top-right' | 'right-center' | 'top-center';
+  position: 'top-left' | 'top-right' | 'right-center' | 'top-center';
   rows: { label: string; value: string; status?: boolean }[];
   note?: string;
   resizable?: boolean;
-  gexProfile?: {
-    snapshot: GexSnapshot;
-    futureProduct?: string;
-    basis: number;
-    time: string;
-    tenor: string;
-    net: number | null;
-  };
+  gexSummary?: GexSummary;
 }
 
 export interface IndicatorDefinition {

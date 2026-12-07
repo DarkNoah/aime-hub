@@ -49,7 +49,7 @@ export const gexIndicator: IndicatorDefinition = {
     },
     {
       key: 'showProfile',
-      label: '显示行权价敞口分布',
+      label: 'K 线右侧显示敞口分布',
       type: 'boolean',
       default: true,
     },
@@ -79,7 +79,7 @@ export const gexIndicator: IndicatorDefinition = {
         : family
           ? `GEX · ${family.option} 期权`
           : 'GEX · 期权',
-      position: 'top-right',
+      position: 'top-left',
       rows: [],
     };
     const dashboards = params.showPanel ? [panel] : [];
@@ -104,15 +104,44 @@ export const gexIndicator: IndicatorDefinition = {
         : family.option + e.slice(2, 4) + e.slice(5, 7);
     const tenor = s.expiries.map(month).join(' / ');
     const time = clock.format(s.asOf * 1000);
-    if (params.showProfile && Array.isArray(s.strikes))
-      panel.gexProfile = {
-        snapshot: s,
-        futureProduct: family?.future,
-        time,
-        tenor,
-        net,
-        basis,
-      };
+    const digits = family && !family.future ? 2 : 1;
+    panel.gexSummary = {
+      tenor,
+      time,
+      currency: s.currency,
+      futureProduct: family?.future,
+      net,
+      gross,
+      call: s.call,
+      put: s.put,
+      spot: s.spot,
+      future: s.future,
+      basis,
+      callWall: s.callWall,
+      putWall: s.putWall,
+      flip: s.flip,
+      atmIv: s.atmIv,
+      skew: s.skew,
+      atmGamma: s.atmGamma,
+      atmContract: s.atmContract,
+      covered: s.covered,
+      contracts: s.contracts,
+      expiries: s.expiries,
+      showDetails: Boolean(params.details),
+      digits,
+    };
+    const gexProfile =
+      params.showProfile && Array.isArray(s.strikes) && s.strikes.length > 0
+        ? {
+            strikes: s.strikes,
+            basis,
+            callWall: s.callWall,
+            putWall: s.putWall,
+            flip: s.flip,
+            currency: s.currency,
+            futureProduct: family?.future,
+          }
+        : undefined;
     panel.rows = [
       { label: '到期', value: tenor },
       { label: '净 GEX', value: money(net), status: true },
@@ -138,7 +167,6 @@ export const gexIndicator: IndicatorDefinition = {
     while (index >= 0 && bars[index].time >= s.asOf) index--;
     const hasAnchor =
       index >= 0 && s.asOf <= replayBarEnd(bars[index].time, duration);
-    const digits = family && !family.future ? 2 : 1;
     for (const [name, value, color, style] of [
       ['Call Wall', s.callWall, '#2886bb', 'solid'],
       ['Gamma Flip', s.flip, '#9364bc', 'dashed'],
@@ -182,6 +210,10 @@ export const gexIndicator: IndicatorDefinition = {
           ? ['敞口按覆盖合约估算。']
           : []),
     ].join(' · ');
-    return { drawings, dashboards };
+    return {
+      drawings,
+      dashboards,
+      ...(gexProfile ? { gexProfile } : {}),
+    };
   },
 };

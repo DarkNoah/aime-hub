@@ -2,7 +2,7 @@ import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Badge, ScrollArea } from '@app/plugin-ui';
 import { GripVertical, MoveDiagonal2, RotateCcw } from 'lucide-react';
 import type { IndicatorDashboard } from './types';
-import { GexProfile } from './main/gex/profile';
+import { GexSummaryPanel } from './main/gex/profile';
 import {
   parsePanelPositions,
   panelPosition,
@@ -12,15 +12,21 @@ import {
 } from './dashboard-position';
 import { useSymbolSetting } from './use-symbol-setting';
 
-const positions = ['top-center', 'top-right', 'right-center'] as const;
+const positions = [
+  'top-left',
+  'top-center',
+  'top-right',
+  'right-center',
+] as const;
 const placement = {
+  'top-left': 'top-2 left-2',
   'top-center':
     'top-2 left-2 @min-[700px]/indicator-panels:left-1/2 @min-[700px]/indicator-panels:-translate-x-1/2',
   'top-right': 'top-2 right-16',
   'right-center': 'top-1/2 right-16 -translate-y-1/2',
 };
 const panelWidth = 'w-44 max-w-[calc(50%-2.5rem)]';
-const profileWidth = 'w-[21rem] max-w-[calc(100%-4.5rem)]';
+const gexPanelWidth = 'w-64 max-w-[calc(100%-4.5rem)]';
 const keyOf = (p: IndicatorDashboard) => p.id + ':' + p.position;
 
 export function IndicatorDashboards({
@@ -36,7 +42,6 @@ export function IndicatorDashboards({
     panelPositionKey,
     parsePanelPositions,
   );
-  const [gexTab, setGexTab] = useState('profile');
   const [moving, setMoving] = useState<{
     key: string;
     position: PanelPosition;
@@ -212,9 +217,9 @@ export function IndicatorDashboards({
         key={key}
         aria-label={panel.title}
         className={
-          'pointer-events-auto relative flex max-h-full min-w-0 flex-col rounded-md border px-2.5 py-2 text-[11px] text-foreground ' +
-          (panel.gexProfile || sized
-            ? 'w-full bg-card'
+          'pointer-events-auto relative flex max-h-full min-w-0 flex-col rounded-md border px-2.5 py-2 text-[11px] text-foreground shadow-xs ' +
+          (panel.gexSummary || sized
+            ? 'w-full bg-card/95 backdrop-blur-xs'
             : 'w-44 max-w-full bg-card/95') +
           (sized ? ' h-full' : '') +
           (panel.resizable ? ' pb-4' : '')
@@ -246,15 +251,12 @@ export function IndicatorDashboards({
             </button>
           )}
         </div>
-        {panel.gexProfile ? (
-          <GexProfile
-            profile={panel.gexProfile}
-            tab={gexTab}
+        {panel.gexSummary ? (
+          <GexSummaryPanel
+            summary={panel.gexSummary}
+            note={panel.note}
             sized={sized}
-            onTabChange={setGexTab}
-          >
-            {summary}
-          </GexProfile>
+          />
         ) : (
           summary
         )}
@@ -289,13 +291,13 @@ export function IndicatorDashboards({
         const docked = dashboards.filter(
           (p) => p.position === position && !placed[keyOf(p)],
         );
-        const wide = docked.some((p) => p.gexProfile);
+        const wide = docked.some((p) => p.gexSummary);
         return docked.length ? (
           <div
             key={position}
             className={
               'absolute ' +
-              (wide ? profileWidth : panelWidth) +
+              (wide ? gexPanelWidth : panelWidth) +
               ' ' +
               placement[position]
             }
@@ -308,7 +310,12 @@ export function IndicatorDashboards({
                   : 'max-h-64 [&>div]:!block',
               }}
             >
-              <div className="flex flex-col items-end gap-2 pr-2">
+              <div
+                className={
+                  'flex flex-col gap-2 ' +
+                  (position === 'top-left' ? 'items-start' : 'items-end pr-2')
+                }
+              >
                 {docked.map(content)}
               </div>
             </ScrollArea>
@@ -326,7 +333,7 @@ export function IndicatorDashboards({
             key={key}
             className={
               'absolute max-h-full ' +
-              (panel.gexProfile ? profileWidth : panelWidth)
+              (panel.gexSummary ? gexPanelWidth : panelWidth)
             }
             style={{
               left: x,
