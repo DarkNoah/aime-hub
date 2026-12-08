@@ -54,6 +54,7 @@ export function IndicatorControls({
               indicator.type === group.type &&
               (indicator.id !== 'footprint' || footprintAvailable) &&
               (indicator.id !== 'gex' || gexAvailable) &&
+              (indicator.id !== 'atmIv' || gexAvailable) &&
               (indicator.id !== 'rollingBasis' || basisAvailable),
           );
           const visible = indicators.filter(

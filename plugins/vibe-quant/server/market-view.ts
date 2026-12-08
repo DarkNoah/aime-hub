@@ -31,9 +31,11 @@ import {
   gexScopes,
   isBinanceAnalytics,
   supportsGex,
+  type AtmIvSeries,
   type GexResult,
 } from '../gex.js';
 import { readGex } from './gex/snapshot.js';
+import { atmIvQuery, readAtmIvSeries } from './gex/series.js';
 import { ReadCache } from './read-cache.js';
 
 export function marketViewRoutes(
@@ -55,6 +57,7 @@ export function marketViewRoutes(
 ) {
   const api = new Hono<PluginHttpEnv>();
   const gexCache = new WeakMap<MarketStore, ReadCache<GexResult>>();
+  const atmIvCache = new WeakMap<MarketStore, ReadCache<AtmIvSeries>>();
   api.get('/gex', async (c) => {
     const query = z
       .object({
@@ -94,6 +97,54 @@ export function marketViewRoutes(
           AbortSignal.timeout(30_000),
           config.engine,
         ),
+      ),
+    );
+  });
+  api.post('/atm-iv', async (c) => {
+    const symbol = symbolSchema.safeParse(c.req.query('symbol'));
+    const query = atmIvQuery.safeParse(await c.req.json().catch(() => null));
+    if (!symbol.success || !query.success)
+      return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    const { config, state, store } = get();
+    const engine = marketEngine(config, symbol.data);
+    if (!supportsGex(symbol.data, marketEngines(config)))
+      return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
+    if (!(await state.viewInstrument(engine, symbol.data)))
+      return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
+    if (engine === 'binance') {
+      c.req.raw.signal.throwIfAborted();
+      return c.json(
+        await readAtmIvSeries(
+          store,
+          symbol.data,
+          query.data,
+          AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(30_000)]),
+          config.engine,
+        ),
+      );
+    }
+    let cache = atmIvCache.get(store);
+    if (!cache) {
+      cache = new ReadCache(12_000, 64);
+      atmIvCache.set(store, cache);
+    }
+    const asOf =
+      query.data.asOf !== undefined
+        ? Math.floor(Math.min(query.data.asOf, Date.now() / 1000) / 60) * 60
+        : Math.floor(Date.now() / 60_000) * 60;
+    const normalized = { ...query.data, asOf };
+    c.req.raw.signal.throwIfAborted();
+    return c.json(
+      await cache.read(
+        JSON.stringify([config.engine, symbol.data, normalized]),
+        () =>
+          readAtmIvSeries(
+            store,
+            symbol.data,
+            normalized,
+            AbortSignal.timeout(30_000),
+            config.engine,
+          ),
       ),
     );
   });

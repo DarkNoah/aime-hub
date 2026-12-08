@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { calculateGex, type OptionMark } from '../server/gex/calculation.js';
+import {
+  calculateAtmIv,
+  calculateGex,
+  type OptionMark,
+} from '../server/gex/calculation.js';
 import { readGex } from '../server/gex/snapshot.js';
+import { readAtmIvSeries } from '../server/gex/series.js';
+import { atmIvIndicator } from '../web/indicators/main/atm-iv.js';
 import { gexIndicator } from '../web/indicators/main/gex.js';
 import {
   drawGexProfile,
@@ -265,6 +271,150 @@ test('ATM IV distance-weights the two strikes bracketing forward and falls back 
   });
   const moSnapshot = calculateGex(moMarks, [expiry], asOf, 6360, 6345);
   assert.ok(Math.abs(moSnapshot.atmIv! - 23) < 0.001);
+  // Fast calculateAtmIv helper matches calculateGex().atmIv identically.
+  assert.equal(
+    calculateAtmIv(moMarks, expiry, asOf, 6360, 'mo'),
+    moSnapshot.atmIv,
+  );
+  assert.equal(
+    calculateAtmIv(marks, expiry, asOf, 6150, 'binance'),
+    interpolated.atmIv,
+  );
+  assert.equal(
+    calculateAtmIv(marks, expiry, asOf, 5900, 'binance'),
+    below.atmIv,
+  );
+  assert.equal(
+    calculateAtmIv(marks, expiry, asOf, 6500, 'binance'),
+    above.atmIv,
+  );
+});
+
+test('ATM IV series reads per-bar domestic option marks, respects quotes override, scope and renders dual-Y background plot', async () => {
+  const next = '2027-01-15';
+  const t1 = asOf - 120;
+  const t2 = asOf - 60;
+  const allOptions = [
+    ...chain,
+    ...chain.map((o) => ({
+      ...o,
+      expiry: next,
+      symbol: o.symbol.replace('2612', '2701'),
+    })),
+  ];
+  const store = {
+    table: (name: string) => name,
+    rows: async (sql: string) => {
+      if (sql.includes('argMax(close, time) AS spot')) {
+        return [
+          { barTime: t1, minute: t1, spot: 6400 },
+          { barTime: t2, minute: t2, spot: 6400 },
+        ];
+      }
+      if (sql.includes('quant_instruments')) {
+        return allOptions.map((o) => ({
+          metadata: JSON.stringify({
+            kind: 'option',
+            symbol: o.symbol,
+            expiryDay: o.expiry,
+            optionRight: o.right,
+            strike: o.strike,
+            volumeMultiple: o.multiplier,
+          }),
+        }));
+      }
+      if (sql.includes('FROM quotes')) {
+        return allOptions
+          .filter((o) => o.right === 'P')
+          .flatMap((o) => [
+            { symbol: o.symbol, minute: t1, mid: o.price! },
+            { symbol: o.symbol, minute: t2, mid: o.price! },
+          ]);
+      }
+      return allOptions
+        .filter((o) => o.right === 'C')
+        .flatMap((o) => [
+          { symbol: o.symbol, minute: t1, close: o.price! },
+          { symbol: o.symbol, minute: t2, close: o.price! },
+        ]);
+    },
+  } as unknown as Parameters<typeof readAtmIvSeries>[0];
+
+  const nearSeries = await readAtmIvSeries(
+    store,
+    symbol,
+    { starts: [t1, t2], duration: 60, scope: 'near', asOf },
+    new AbortController().signal,
+  );
+  assert.equal(nearSeries.points.length, 2);
+  assert.deepEqual(
+    nearSeries.points.map((p) => p.time),
+    [t1, t2],
+  );
+  assert.ok(nearSeries.points.every((p) => p.expiry === expiry));
+  assert.ok(Math.abs(nearSeries.points[1].iv - 22) < 0.001);
+
+  const nextSeries = await readAtmIvSeries(
+    store,
+    symbol,
+    { starts: [t1, t2], duration: 60, scope: 'next', asOf },
+    new AbortController().signal,
+  );
+  assert.equal(nextSeries.points.length, 2);
+  assert.ok(nextSeries.points.every((p) => p.expiry === next));
+
+  const atmParams = defaultParameters(atmIvIndicator);
+  const barsForPlot: Bar[] = [
+    { ...bar, time: t1 },
+    { ...bar, time: t2 },
+    { ...bar, time: asOf },
+  ];
+  const ctx = {
+    atmIv: new Map(nearSeries.points.map((p) => [p.time, p])),
+  };
+  const [areaPlot] = atmIvIndicator.render(barsForPlot, atmParams, ctx);
+  assert.equal(areaPlot.type, 'area');
+  assert.equal(areaPlot.percentAxis, 'left');
+  assert.equal(areaPlot.percentAxisPrecision, 2);
+  assert.equal(areaPlot.background, true);
+  assert.equal(areaPlot.data.length, 3);
+  assert.ok(areaPlot.data[0].value! > 20);
+  assert.equal(areaPlot.data[2].value, undefined);
+
+  const [linePlot] = atmIvIndicator.render(
+    barsForPlot,
+    { ...atmParams, showFill: false },
+    ctx,
+  );
+  assert.equal(linePlot.type, 'line');
+  assert.equal(linePlot.percentAxis, 'left');
+  assert.equal(linePlot.background, true);
+
+  // Route validation & execution
+  const instrument = historicalInstrument(symbol);
+  const routes = marketViewRoutes(
+    () =>
+      ({
+        config: { engine: 'tqsdk' },
+        store,
+        state: {
+          viewInstrument: async (_e: string, s: string) =>
+            s === symbol ? instrument : null,
+        },
+      }) as unknown as ReturnType<Parameters<typeof marketViewRoutes>[0]>,
+  );
+  const bad = await routes.request('/atm-iv?symbol=SHFE.rb2612', {
+    method: 'POST',
+    body: JSON.stringify({ starts: [t1], duration: 60, scope: 'near' }),
+  });
+  assert.equal(bad.status, 400);
+  const ok = await routes.request('/atm-iv?symbol=' + symbol, {
+    method: 'POST',
+    body: JSON.stringify({ starts: [t1, t2], duration: 60, scope: 'near', asOf }),
+  });
+  assert.equal(ok.status, 200);
+  const payload = (await ok.json()) as { points: { time: number; iv: number }[] };
+  assert.equal(payload.points.length, 2);
 });
 
 test('missing OI or prices stay unavailable, balanced books have no flip, sparse wings have no skew', () => {

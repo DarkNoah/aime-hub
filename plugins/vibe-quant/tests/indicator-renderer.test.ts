@@ -271,3 +271,90 @@ test('volume profile refreshes asynchronous context without resetting the chart 
   h.renderer.dispose();
   assert.deepEqual(h.counts(), { additions: 1, removals: 1 });
 });
+
+test('ATM IV renders as a background area on the left percent axis and hides left axis when disabled', () => {
+  const created: {
+    options: Record<string, unknown>;
+    applied: Record<string, unknown>[];
+    orders: number[];
+    data: unknown[];
+  }[] = [];
+  const leftScaleStates: boolean[] = [];
+  let removed = 0;
+  const chart = {
+    timeScale: () => ({
+      getVisibleLogicalRange: () => ({ from: 0, to: 10 }),
+      setVisibleLogicalRange() {},
+    }),
+    applyOptions: (opts: { leftPriceScale?: { visible?: boolean } }) => {
+      if (opts.leftPriceScale?.visible !== undefined)
+        leftScaleStates.push(opts.leftPriceScale.visible);
+    },
+    panes: () => [
+      {
+        setPreserveEmptyPane() {},
+        addSeries: (_ctor: unknown, options: Record<string, unknown>) => {
+          const rec = {
+            options,
+            applied: [] as Record<string, unknown>[],
+            orders: [] as number[],
+            data: [] as unknown[],
+          };
+          created.push(rec);
+          return {
+            applyOptions: (o: Record<string, unknown>) => rec.applied.push(o),
+            setSeriesOrder: (order: number) => rec.orders.push(order),
+            setData: (d: unknown[]) => {
+              rec.data = d;
+            },
+          };
+        },
+      },
+    ],
+    addPane: () => {
+      throw new Error('ATM IV must render on the main pane');
+    },
+    removeSeries: () => {
+      removed++;
+    },
+  } as unknown as IChartApi;
+  const series = {
+    seriesType: () => 'Candlestick',
+    attachPrimitive() {},
+    detachPrimitive() {},
+    setData() {},
+  } as unknown as ISeriesApi<'Candlestick'>;
+  const preferences = parsePreferences(null);
+  for (const [id, pref] of Object.entries(preferences))
+    pref.visible = id === 'atmIv';
+  const renderer = new IndicatorRenderer(
+    chart,
+    { type: 'price', precision: 2, minMove: 0.01 },
+    60,
+    series,
+  );
+  const ctx = {
+    atmIv: new Map([
+      [bars[0].time, { time: bars[0].time, iv: 21.5, expiry: '2026-12-18' }],
+      [bars[1].time, { time: bars[1].time, iv: 22.1, expiry: '2026-12-18' }],
+    ]),
+  };
+  renderer.update(bars.slice(0, 3), preferences, ctx);
+  assert.equal(created.length, 1);
+  assert.equal(created[0].options.priceScaleId, 'left');
+  const fmt = (
+    created[0].options.priceFormat as { formatter: (v: number) => string }
+  ).formatter;
+  assert.equal(fmt(21.5), '21.50%');
+  assert.deepEqual(created[0].orders, [0]);
+  assert.deepEqual(leftScaleStates, [true]);
+
+  renderer.update(
+    bars.slice(0, 3),
+    { ...preferences, atmIv: { ...preferences.atmIv, visible: false } },
+    ctx,
+  );
+  assert.equal(removed, 1);
+  assert.deepEqual(leftScaleStates, [true, false]);
+  renderer.dispose();
+});

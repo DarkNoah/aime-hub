@@ -1,7 +1,8 @@
 import { useImperativeHandle, useMemo, useState, type Ref } from 'react';
 import { Badge } from '@app/plugin-ui';
 import { footprintStep, type FootprintData } from '../footprint';
-import type { GexSnapshot } from '../gex';
+import type { AtmIvPoint, GexSnapshot } from '../gex';
+import { indexOptionFamily } from '../option-families';
 import type { Bar } from '../shared';
 import { formatGexAmount } from './indicators/main/gex/draw';
 import { pricePrecision, readoutQuantity, readoutTime } from './readout-format';
@@ -23,6 +24,7 @@ export function ChartReadout({
   priceTick,
   footprint,
   gexSnapshot,
+  atmIv,
   replay = false,
   ref,
 }: {
@@ -30,6 +32,11 @@ export function ChartReadout({
   priceTick: number;
   footprint?: { data?: FootprintData; message: string };
   gexSnapshot?: GexSnapshot;
+  atmIv?: {
+    points: ReadonlyMap<number, AtmIvPoint>;
+    message: string;
+    color: string;
+  };
   replay?: boolean;
   ref: Ref<ChartReadoutHandle>;
 }) {
@@ -104,6 +111,18 @@ export function ChartReadout({
           ? 'Put Wall'
           : null
       : null;
+  const atmIvPoint = atmIv && bar ? atmIv.points.get(bar.time) : undefined;
+  const atmIvTenor = useMemo(() => {
+    if (!atmIvPoint || !bar) return '';
+    const family = indexOptionFamily(bar.symbol);
+    if (!family || bar.symbol.startsWith('BINANCE.'))
+      return atmIvPoint.expiry.slice(0, 10);
+    return (
+      family.option +
+      atmIvPoint.expiry.slice(2, 4) +
+      atmIvPoint.expiry.slice(5, 7)
+    );
+  }, [atmIvPoint, bar]);
   const precision = pricePrecision(priceTick);
   const format = useMemo(
     () =>
@@ -193,6 +212,32 @@ export function ChartReadout({
             </dd>
           </div>
         </dl>
+        {atmIv && (
+          <div
+            aria-label="平值隐含波动率"
+            className="flex flex-wrap items-center gap-x-1.5"
+          >
+            <span
+              aria-hidden
+              className="inline-block size-2 shrink-0 rounded-full"
+              style={{ backgroundColor: atmIv.color }}
+            />
+            <span className="text-muted-foreground">平值隐波</span>
+            <span className="font-medium">
+              {atmIvPoint ? atmIvPoint.iv.toFixed(2) + '%' : '—'}
+            </span>
+            {atmIvTenor && (
+              <span className="text-[10px] text-muted-foreground">
+                {atmIvTenor}
+              </span>
+            )}
+            {atmIv.message && !atmIvPoint && (
+              <span className="text-muted-foreground" role="status">
+                {atmIv.message}
+              </span>
+            )}
+          </div>
+        )}
         {footprint && (
           <div
             aria-label="足迹分笔"

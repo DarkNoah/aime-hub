@@ -161,6 +161,7 @@ export class MarketChartImageTool extends PluginTool {
                     'footprint',
                     'rollingBasis',
                     'gex',
+                    'atmIv',
                   ].includes(id),
               )
                 ? market.bars(engine, code, duration, {

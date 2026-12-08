@@ -131,6 +131,87 @@ function atmIv(legs: Leg[]) {
   );
 }
 
+/** Fast single-expiry ATM IV matching calculateGex().atmIv without computing full Greeks/Flip. */
+export function calculateAtmIv(
+  options: OptionMark[],
+  expiry: string,
+  asOf: number,
+  spot: number,
+  market: 'mo' | 'binance' = 'mo',
+): number | null {
+  const exchangeGreeks = market === 'binance';
+  const expirySeconds = exchangeGreeks
+    ? Date.parse(expiry) / 1000
+    : expiryClose(expiry);
+  const years = (expirySeconds - asOf) / (365 * 86400);
+  if (!(years > 0)) return null;
+  const chain = options.filter((o) => o.expiry === expiry);
+  const forward = parityForward(chain, spot) ?? (exchangeGreeks ? spot : null);
+  if (!forward) return null;
+  const sqrtYears = Math.sqrt(years);
+  const byStrike = new Map<number, OptionMark[]>();
+  for (const mark of chain) {
+    const list = byStrike.get(mark.strike);
+    if (list) list.push(mark);
+    else byStrike.set(mark.strike, [mark]);
+  }
+  const strikeIv = (strike: number) => {
+    let sum = 0,
+      count = 0;
+    for (const mark of byStrike.get(strike)!) {
+      if (exchangeGreeks) {
+        if (
+          mark.gamma == null ||
+          !Number.isFinite(mark.gamma) ||
+          mark.gamma < 0
+        )
+          continue;
+        if (mark.iv != null && Number.isFinite(mark.iv) && mark.iv > 0) {
+          sum += mark.iv;
+          count++;
+        }
+      } else {
+        const width = impliedWidth(forward, mark, years);
+        if (width === null) continue;
+        const iv = width / sqrtYears;
+        if (Number.isFinite(iv)) {
+          sum += iv;
+          count++;
+        }
+      }
+    }
+    return count ? sum / count : null;
+  };
+  const strikes = [...byStrike.keys()];
+  const above = strikes.filter((k) => k >= forward).sort((a, b) => a - b);
+  const below = strikes.filter((k) => k < forward).sort((a, b) => b - a);
+  let hi: { strike: number; iv: number } | null = null;
+  for (const strike of above) {
+    const iv = strikeIv(strike);
+    if (iv !== null) {
+      hi = { strike, iv };
+      break;
+    }
+  }
+  if (hi && Math.abs(hi.strike - forward) < 1e-8) return hi.iv * 100;
+  let lo: { strike: number; iv: number } | null = null;
+  for (const strike of below) {
+    const iv = strikeIv(strike);
+    if (iv !== null) {
+      lo = { strike, iv };
+      break;
+    }
+  }
+  if (lo && hi)
+    return (
+      (lo.iv +
+        ((hi.iv - lo.iv) * (forward - lo.strike)) / (hi.strike - lo.strike)) *
+      100
+    );
+  const single = hi ?? lo;
+  return single ? single.iv * 100 : null;
+}
+
 function wingIv(legs: Leg[], right: 'C' | 'P') {
   const wing = legs
     .filter(

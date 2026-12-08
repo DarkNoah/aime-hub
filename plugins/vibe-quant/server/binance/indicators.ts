@@ -2,10 +2,17 @@ import { replayBarEnd } from '../../replay-types.js';
 import type { FootprintData, FootprintLevel } from '../../footprint.js';
 import {
   isBinanceAnalytics,
+  type AtmIvPoint,
+  type AtmIvScope,
+  type AtmIvSeries,
   type GexResult,
   type GexScope,
 } from '../../gex.js';
-import { calculateGex, type OptionMark } from '../gex/calculation.js';
+import {
+  calculateAtmIv,
+  calculateGex,
+  type OptionMark,
+} from '../gex/calculation.js';
 import { ClickHouseClient, ClickHouseError } from '../clickhouse-client.js';
 import { ReadCache } from '../read-cache.js';
 
@@ -45,6 +52,7 @@ export class BinanceIndicators {
   private chains = new Map<string, Map<number, OptionChain>>();
   private footprints = new ReadCache<FootprintData>(3000, 32);
   private gex = new ReadCache<GexResult>(5000, 96);
+  private atmIv = new ReadCache<AtmIvSeries>(5000, 64);
   constructor(
     private db: ClickHouseClient,
     private readOnly: boolean,
@@ -62,7 +70,10 @@ export class BinanceIndicators {
   }
   update(minutes: TradeMinute[], chains: OptionChain[]) {
     if (minutes.length) this.footprints.clear();
-    if (chains.length) this.gex.clear();
+    if (chains.length) {
+      this.gex.clear();
+      this.atmIv.clear();
+    }
     if (!this.readOnly) return;
     this.remember(this.minutes, minutes, 180);
     this.remember(this.chains, chains, 60);
@@ -304,6 +315,94 @@ export class BinanceIndicators {
           'binance',
         );
         return { snapshot: { ...snapshot, currency: 'USDT' } };
+      },
+    );
+  }
+  atmIvSeries(
+    symbol: string,
+    starts: readonly number[],
+    duration: number,
+    scope: AtmIvScope,
+    asOf: number,
+    ends?: readonly number[],
+  ) {
+    const cutoff = Math.floor(asOf);
+    const limits = starts.map((s, i) =>
+      Math.min(
+        replayBarEnd(s, duration),
+        ends?.[i] ?? Infinity,
+        starts[i + 1] ?? Infinity,
+        cutoff,
+      ),
+    );
+    return this.atmIv.read(
+      JSON.stringify([symbol, starts, limits, scope]),
+      async (): Promise<AtmIvSeries> => {
+        if (!starts.length) return { points: [] };
+        const first = starts[0],
+          last = Math.max(...limits);
+        if (last <= first) return { points: [] };
+        const stored = await this.rows<{
+          barTime: number;
+          time: number;
+          spot: number;
+          chain: string;
+        }>(
+          `WITH JSONExtract({starts:String},'Array(UInt32)') AS starts,
+                JSONExtract({ends:String},'Array(Float64)') AS ends,
+                arrayLastIndex(x -> x <= time, starts) AS idx
+           SELECT toFloat64(starts[idx]) AS barTime,
+                  toFloat64(argMax(time, time)) AS time,
+                  argMax(spot, time) AS spot,
+                  argMax(chain, time) AS chain
+           FROM ${this.db.table('binance_option_chains')} FINAL
+           WHERE engine='binance' AND symbol={symbol:String}
+             AND time >= {first:UInt32} AND time < {last:Float64}
+             AND idx > 0 AND time < ends[idx]
+           GROUP BY barTime`,
+          {
+            symbol,
+            starts: JSON.stringify(starts),
+            ends: JSON.stringify(limits),
+            first: String(first),
+            last: String(last),
+          },
+        );
+        const byBar = new Map<number, OptionChain>();
+        for (const row of stored) {
+          byBar.set(row.barTime, {
+            symbol,
+            time: row.time,
+            spot: row.spot,
+            chain: JSON.parse(row.chain),
+          });
+        }
+        for (const row of this.chains.get(symbol)?.values() ?? []) {
+          let i = starts.length - 1;
+          while (i >= 0 && starts[i] > row.time) i--;
+          if (i < 0 || row.time >= limits[i]) continue;
+          const prev = byBar.get(starts[i]);
+          if (!prev || row.time >= prev.time) byBar.set(starts[i], row);
+        }
+        const points: AtmIvPoint[] = [];
+        for (const barTime of starts) {
+          const frame = byBar.get(barTime);
+          if (!frame) continue;
+          const listed = [...new Set(frame.chain.map((m) => m.expiry))]
+            .filter((e) => Date.parse(e) > frame.time * 1000)
+            .sort();
+          const expiry = scope === 'next' ? listed[1] : listed[0];
+          if (!expiry) continue;
+          const iv = calculateAtmIv(
+            frame.chain,
+            expiry,
+            frame.time,
+            frame.spot,
+            'binance',
+          );
+          if (iv !== null) points.push({ time: barTime, iv, expiry });
+        }
+        return { points };
       },
     );
   }

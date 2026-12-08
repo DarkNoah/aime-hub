@@ -1,11 +1,12 @@
 import type { Bar } from '../../shared.js';
 import type { VolumeProfileData } from '../../volume-profile.js';
 import type { BasisMinute } from '../../rolling-basis.js';
-import type { GexResult } from '../../gex.js';
+import type { AtmIvPoint, GexResult } from '../../gex.js';
 
 export interface IndicatorContext {
   footprint?: import('../../footprint.js').FootprintData;
   gex?: GexResult;
+  atmIv?: ReadonlyMap<number, AtmIvPoint>;
   volumeProfile?: VolumeProfileData;
   basis?: ReadonlyMap<number, BasisMinute>;
 }
@@ -49,15 +50,20 @@ export interface IndicatorPoint {
 /** Scripts own both their calculation and display style; the host owns series. */
 export interface IndicatorPlot {
   id: string;
-  type: 'line' | 'histogram';
+  type: 'line' | 'area' | 'histogram';
   title: string;
   color: string;
+  topColor?: string;
+  bottomColor?: string;
   lineWidth?: 1 | 2 | 3 | 4;
   data: IndicatorPoint[];
   zeroLine?: boolean;
   dashed?: boolean;
   lineStyle?: 'solid' | 'dashed' | 'dotted';
   percentAxis?: 'left';
+  percentAxisPrecision?: number;
+  /** Place behind candlesticks in the pane (e.g. dual-Y-axis background overlay). */
+  background?: boolean;
   referenceLines?: { value: number; color: string }[];
   /** Decorations attached to this plot's pane and value scale. */
   overlay?: IndicatorPlotOverlay;

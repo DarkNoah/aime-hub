@@ -1,4 +1,5 @@
 import {
+  AreaSeries,
   HistogramSeries,
   LineSeries,
   LineStyle,
@@ -27,6 +28,7 @@ import type {
 
 type PlotSeries = (
   | { type: 'line'; api: ISeriesApi<'Line'>; zeroLine?: IPriceLine }
+  | { type: 'area'; api: ISeriesApi<'Area'> }
   | { type: 'histogram'; api: ISeriesApi<'Histogram'> }
 ) & {
   primitive?: IndicatorPlotPrimitive;
@@ -190,37 +192,47 @@ export class IndicatorRenderer {
       for (const plot of plots) {
         let series = instance.plots.get(plot.id);
         if (!series) {
+          const axisPrecision = plot.percentAxisPrecision ?? 3;
+          const axisOptions = plot.percentAxis
+            ? {
+                priceScaleId: plot.percentAxis,
+                priceFormat: {
+                  type: 'custom' as const,
+                  minMove: 10 ** -axisPrecision,
+                  formatter: (value: number) =>
+                    value.toFixed(axisPrecision) + '%',
+                },
+              }
+            : {};
           series =
             plot.type === 'line'
               ? {
                   type: 'line',
                   api: instance.pane.addSeries(LineSeries, {
                     priceFormat: format,
-                    ...(plot.percentAxis
-                      ? {
-                          priceScaleId: plot.percentAxis,
-                          priceFormat: {
-                            type: 'custom',
-                            minMove: 0.001,
-                            formatter: (value: number) =>
-                              value.toFixed(3) + '%',
-                          } as const,
-                        }
-                      : {}),
+                    ...axisOptions,
                     ...(definition.priceFormat === 'percent' && plot.zeroLine
                       ? { autoscaleInfoProvider: includeZero }
                       : {}),
                   }),
                 }
-              : {
-                  type: 'histogram',
-                  api: instance.pane.addSeries(HistogramSeries, {
-                    priceFormat: format,
-                    ...(definition.priceFormat === 'bp'
-                      ? { autoscaleInfoProvider: symmetricRange }
-                      : {}),
-                  }),
-                };
+              : plot.type === 'area'
+                ? {
+                    type: 'area',
+                    api: instance.pane.addSeries(AreaSeries, {
+                      priceFormat: format,
+                      ...axisOptions,
+                    }),
+                  }
+                : {
+                    type: 'histogram',
+                    api: instance.pane.addSeries(HistogramSeries, {
+                      priceFormat: format,
+                      ...(definition.priceFormat === 'bp'
+                        ? { autoscaleInfoProvider: symmetricRange }
+                        : {}),
+                    }),
+                  };
           instance.plots.set(plot.id, series);
         }
         this.updatePlot(series, plot);
@@ -284,21 +296,35 @@ export class IndicatorRenderer {
   }
 
   private updatePlot(series: PlotSeries, plot: IndicatorPlot) {
-    series.api.applyOptions({
-      title: plot.title,
-      color: plot.color,
-      priceLineVisible: false,
-      lastValueVisible: true,
-    });
+    const lineStyle =
+      plot.lineStyle === 'dotted'
+        ? LineStyle.Dotted
+        : plot.lineStyle === 'dashed' || plot.dashed
+          ? LineStyle.Dashed
+          : LineStyle.Solid;
+    if (series.type === 'area') {
+      series.api.applyOptions({
+        title: plot.title,
+        lineColor: plot.color,
+        topColor: plot.topColor ?? plot.color + '28',
+        bottomColor: plot.bottomColor ?? plot.color + '04',
+        lineWidth: plot.lineWidth ?? 2,
+        lineStyle,
+        priceLineVisible: false,
+        lastValueVisible: true,
+      });
+    } else {
+      series.api.applyOptions({
+        title: plot.title,
+        color: plot.color,
+        priceLineVisible: false,
+        lastValueVisible: true,
+      });
+    }
     if (series.type === 'line') {
       series.api.applyOptions({
         lineWidth: plot.lineWidth ?? 2,
-        lineStyle:
-          plot.lineStyle === 'dotted'
-            ? LineStyle.Dotted
-            : plot.lineStyle === 'dashed' || plot.dashed
-              ? LineStyle.Dashed
-              : LineStyle.Solid,
+        lineStyle,
       });
       if (plot.zeroLine && !series.zeroLine) {
         series.zeroLine = series.api.createPriceLine({
@@ -313,6 +339,7 @@ export class IndicatorRenderer {
         series.zeroLine = undefined;
       }
     }
+    if (plot.background) series.api.setSeriesOrder?.(0);
     series.api.setData(
       plot.data.map((point) => ({
         ...point,

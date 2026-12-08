@@ -14,6 +14,7 @@ import type { MarketStore } from '../clickhouse.js';
 import type { QuantConfig } from '../config.js';
 import { readRollingBasis } from '../rolling-basis.js';
 import { readGex } from '../gex/snapshot.js';
+import { readAtmIvSeries } from '../gex/series.js';
 import { gexUnavailable, isBinanceAnalytics, supportsGex } from '../../gex.js';
 import { replayBarEnd } from '../../replay-types.js';
 import type { TradeReader } from '../trades/service.js';
@@ -84,6 +85,37 @@ export async function readChartExtras(
           config.engine,
         )
       : { message: gexUnavailable };
+  }
+  if (indicators.includes('atmIv')) {
+    if (!supportsGex(symbol, marketEngines(config))) {
+      extras.warnings.push(gexUnavailable);
+    } else {
+      const step = duration >= 3600 ? 30 : 120;
+      const cutoff = Math.min(asOf, replayBarEnd(last, duration));
+      const points = [];
+      let message: string | undefined;
+      for (let i = 0; i < bars.length; i += step) {
+        signal.throwIfAborted();
+        const batch = await readAtmIvSeries(
+          store,
+          symbol,
+          {
+            starts: bars.slice(i, i + step).map((b) => b.time),
+            duration,
+            scope: 'near',
+            asOf: cutoff,
+          },
+          signal,
+          config.engine,
+        );
+        points.push(...batch.points);
+        if (batch.message) message = batch.message;
+      }
+      extras.atmIv = points;
+      if (message) extras.warnings.push(message);
+      else if (!points.length)
+        extras.warnings.push('所选范围缺少可计算平值隐波的期权行情。');
+    }
   }
   if (engine !== 'binance' && indicators.includes(volumeProfileIndicator.id)) {
     const settings = defaultParameters(volumeProfileIndicator);

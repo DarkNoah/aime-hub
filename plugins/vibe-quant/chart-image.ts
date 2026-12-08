@@ -1,11 +1,12 @@
 import type { BasisMinute } from './rolling-basis.js';
-import type { GexResult } from './gex.js';
+import type { AtmIvPoint, GexResult } from './gex.js';
 import type { Bar, Engine } from './shared.js';
 import type { VolumeProfileData } from './volume-profile.js';
 
 export interface ChartImageExtras {
   footprint?: import('./footprint.js').FootprintData;
   gex?: GexResult;
+  atmIv?: AtmIvPoint[];
   volumeProfile?: VolumeProfileData;
   basis?: BasisMinute[];
   warnings: string[];

@@ -5,6 +5,22 @@ export const gexUnavailable =
   'GEX 支持上证 50、沪深 300、中证 1000 指数及对应期货和主连（需天勤期权数据），以及 Binance BTC、ETH。';
 export const gexScopes = ['near', 'next', 'both'] as const;
 export type GexScope = (typeof gexScopes)[number];
+export const atmIvScopes = ['near', 'next'] as const;
+export type AtmIvScope = (typeof atmIvScopes)[number];
+
+export interface AtmIvPoint {
+  /** Chart bar start time in epoch seconds (matches Bar.time). */
+  time: number;
+  /** Selected-tenor ATM IV in percent, distance-weighted across bracketing strikes. */
+  iv: number;
+  /** Option expiry day (YYYY-MM-DD) or ISO timestamp used at this bar. */
+  expiry: string;
+}
+
+export interface AtmIvSeries {
+  points: AtmIvPoint[];
+  message?: string;
+}
 export function isBinanceAnalytics(symbol: string) {
   return symbol === 'BINANCE.BTCUSDT' || symbol === 'BINANCE.ETHUSDT';
 }

@@ -1,6 +1,7 @@
 import { footprintIndicator } from './main/footprint.js';
 import { maIndicator } from './main/ma.js';
 import { orbIndicator } from './main/orb.js';
+import { atmIvIndicator } from './main/atm-iv.js';
 import { gexIndicator } from './main/gex.js';
 import { logisticSrIndicator } from './main/logistic-sr.js';
 import { smcIndicator } from './main/smc.js';
@@ -17,6 +18,7 @@ export const INDICATORS: readonly IndicatorDefinition[] = [
   maIndicator,
   orbIndicator,
   gexIndicator,
+  atmIvIndicator,
   smcIndicator,
   logisticSrIndicator,
   srChannelIndicator,

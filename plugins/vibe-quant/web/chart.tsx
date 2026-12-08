@@ -8,6 +8,7 @@ import { useFootprint } from './indicators/main/footprint/use-footprint';
 import { basisLines } from './indicators/sub/rolling-basis/settings';
 import { BasisReadout } from './indicators/sub/rolling-basis/readout';
 import { useGex, type GexSource } from './indicators/main/gex/use-gex';
+import { useAtmIv } from './indicators/main/atm-iv/use-atm-iv';
 import { replayBarEnd } from '../replay-types';
 import {
   useRollingBasis,
@@ -129,13 +130,21 @@ export function MarketChart({
       .join(','),
     historical || basisSource?.live === false,
   );
+  const atmIvEnabled = !!gexSource && !!indicators.atmIv?.visible;
   const effectiveIndicators = useMemo(() => {
-    if (basisEnabled || !indicators.rollingBasis?.visible) return indicators;
+    const hideBasis = !basisEnabled && !!indicators.rollingBasis?.visible;
+    const hideAtmIv = !atmIvEnabled && !!indicators.atmIv?.visible;
+    if (!hideBasis && !hideAtmIv) return indicators;
     return {
       ...indicators,
-      rollingBasis: { ...indicators.rollingBasis, visible: false },
+      ...(hideBasis
+        ? { rollingBasis: { ...indicators.rollingBasis, visible: false } }
+        : {}),
+      ...(hideAtmIv
+        ? { atmIv: { ...indicators.atmIv, visible: false } }
+        : {}),
     };
-  }, [indicators, basisEnabled]);
+  }, [indicators, basisEnabled, atmIvEnabled]);
   const container = useRef<HTMLDivElement>(null);
   const readout = useRef<ChartReadoutHandle | null>(null);
   const basisReadout = useRef<ChartReadoutHandle | null>(null);
@@ -209,6 +218,15 @@ export function MarketChart({
     String(indicators.gex?.parameters.scope ?? 'near'),
     historical || gexSource?.live === false,
   );
+  const atmIv = useAtmIv(
+    atmIvEnabled ? gexSource : undefined,
+    duration,
+    bars,
+    viewport,
+    String(indicators.atmIv?.parameters.scope ?? 'near'),
+    historical || gexSource?.live === false,
+    identity,
+  );
   const gexSnapshot = gex && 'snapshot' in gex ? gex.snapshot : undefined;
   const gexProfileVisible =
     !!indicators.gex?.visible &&
@@ -216,7 +234,9 @@ export function MarketChart({
     !!gexSnapshot?.strikes.length;
   const trackTradeViewport = useRef(false);
   trackTradeViewport.current =
-    footprintEnabled || (!!indicators.volumeProfile?.visible && !intraday);
+    footprintEnabled ||
+    atmIvEnabled ||
+    (!!indicators.volumeProfile?.visible && !intraday);
   const profile = useVolumeProfile(
     volumeProfileSource,
     indicators.volumeProfile,
@@ -589,6 +609,7 @@ export function MarketChart({
       ...profile.context,
       footprint: footprint.data,
       gex,
+      atmIv: atmIv.points,
       basis: basis.points,
     });
     // Fit only after all series drop the previous session's timestamps.
@@ -613,6 +634,7 @@ export function MarketChart({
     bars,
     effectiveIndicators,
     gex,
+    atmIv.points,
     basis.points,
     profile.context,
     footprint.data,
@@ -749,6 +771,14 @@ export function MarketChart({
         <ChartReadout
           footprint={footprintEnabled ? footprint : undefined}
           gexSnapshot={gexProfileVisible ? gexSnapshot : undefined}
+          atmIv={
+            atmIvEnabled
+              ? {
+                  ...atmIv,
+                  color: String(indicators.atmIv?.parameters.color || '#8b5cf6'),
+                }
+              : undefined
+          }
           key={identity}
           ref={readout}
           bars={bars}
