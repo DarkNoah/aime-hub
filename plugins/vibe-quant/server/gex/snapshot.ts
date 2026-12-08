@@ -98,7 +98,8 @@ export async function readGex(
     store.rows<{ metadata: string }>(
       `SELECT metadata FROM ${store.table('quant_instruments')} FINAL
        WHERE engine='tqsdk' AND startsWith(symbol,{prefix:String})
-       AND JSONExtractString(metadata,'expiryDay') BETWEEN {day:String} AND {until:String}`,
+       AND JSONExtractString(metadata,'expiryDay') BETWEEN {day:String} AND {until:String}
+       ORDER BY symbol`,
       {
         prefix: 'CFFEX.' + option,
         day: localDay(end),
@@ -128,12 +129,19 @@ export async function readGex(
   const [bars, quotes] = await Promise.all([
     store.minuteSnapshot('tqsdk', symbols, minute),
     store.rows<
-      Pick<Quote, 'symbol' | 'last' | 'bid' | 'ask' | 'openInterest' | 'time'>
+      Partial<Pick<Quote, 'bid' | 'ask'>> & {
+        symbol: string;
+        mid?: number | null;
+        openInterest: number | null;
+      }
     >(
-      `SELECT symbol, last, bid, ask, openInterest, time FROM ${store.table('quotes')} FINAL
+      `SELECT symbol,
+         argMaxIf(tuple((bid + ask) / 2), time, bid > 0 AND ask >= bid).1 AS mid,
+         argMaxIf(tuple(openInterest), time, openInterest >= 0).1 AS openInterest
+       FROM ${store.table('quotes')} FINAL
        WHERE engine='tqsdk' AND symbol IN (SELECT arrayJoin(JSONExtract({symbols:String},'Array(String)')))
-       AND time >= {from:Float64} AND time < {end:Float64}
-       ORDER BY symbol, time DESC LIMIT 1 BY symbol`,
+         AND time >= {from:Float64} AND time < {end:Float64}
+       GROUP BY symbol`,
       {
         symbols: JSON.stringify(symbols),
         from: String(minute),
@@ -148,9 +156,11 @@ export async function readGex(
     const bar = byBar.get(o.symbol),
       q = byQuote.get(o.symbol);
     const mid =
-      q?.bid != null && q.ask != null && q.bid > 0 && q.ask >= q.bid
-        ? (q.bid + q.ask) / 2
-        : null;
+      q?.mid != null && Number.isFinite(q.mid) && q.mid > 0
+        ? q.mid
+        : q?.bid != null && q.ask != null && q.bid > 0 && q.ask >= q.bid
+          ? (q.bid + q.ask) / 2
+          : null;
     // A carried candle with zero trade volume cannot price an option.
     const price = mid ?? (bar && bar.volume > 0 ? bar.close : null);
     return {

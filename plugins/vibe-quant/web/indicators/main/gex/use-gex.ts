@@ -34,6 +34,7 @@ export function useGex(
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       let retry = false;
+      let frozen = false;
       try {
         const asOf = Math.floor(Math.min(end!, Date.now() / 1000) / 60) * 60;
         const query = new URLSearchParams({
@@ -44,7 +45,15 @@ export function useGex(
         const data = await pluginRequest<GexResult>(pluginId, '/gex?' + query, {
           signal: controller.signal,
         });
-        if (!controller.signal.aborted) setLoaded({ key, data });
+        if (!controller.signal.aborted) {
+          setLoaded({ key, data });
+          if (
+            'snapshot' in data &&
+            !data.snapshot.currency &&
+            Date.now() / 1000 - data.snapshot.asOf > 300
+          )
+            frozen = true;
+        }
       } catch {
         if (controller.signal.aborted) return;
         retry = true;
@@ -56,7 +65,7 @@ export function useGex(
       )
         timer = setTimeout(
           () => void refresh(),
-          document.hidden ? 60000 : 15000,
+          frozen ? 300_000 : document.hidden ? 60000 : 15000,
         );
     }
     timer = setTimeout(() => void refresh(), 120);

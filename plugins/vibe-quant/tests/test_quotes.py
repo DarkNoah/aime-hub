@@ -89,6 +89,55 @@ class QuotesTest(unittest.TestCase):
         self.assertEqual([(quote['high'], quote['low']) for quote in quotes],
                          [(8050, 7920), (None, 7920), (8050, None), (None, None)])
 
+    def test_tq_off_session_startup_skips_archive_and_cleared_option_quotes(self):
+        future = Row(datetime='2026-12-08 14:59:59', underlying_symbol='', ins_class='FUTURE',
+                     trading_time=SimpleNamespace(day=[], night=[]), last_price=6400,
+                     pre_close=6380, open=6390, volume=100, open_interest=1000,
+                     bid_price1=float('nan'), ask_price1=float('nan'))
+        archive_opt = Row(datetime='2026-12-08 14:59:59', underlying_symbol='', ins_class='OPTION',
+                          trading_time=SimpleNamespace(day=[], night=[]), last_price=110,
+                          pre_close=108, open=109, volume=50, open_interest=500,
+                          bid_price1=109.8, ask_price1=110.2)
+        cleared_opt = Row(datetime='2026-12-08 14:59:59', underlying_symbol='', ins_class='OPTION',
+                          trading_time=SimpleNamespace(day=[], night=[]), last_price=110,
+                          pre_close=108, open=109, volume=50, open_interest=500,
+                          bid_price1=float('nan'), ask_price1=float('nan'))
+        items = {
+            'CFFEX.IM2612': future,
+            'CFFEX.MO2612-C-6400': cleared_opt,
+            'CFFEX.MO2612-P-6400': archive_opt,
+        }
+        calls = iter([None])
+        events = []
+
+        def emit(kind, **payload):
+            if kind == 'data':
+                events.extend(payload['quotes'])
+
+        api = SimpleNamespace(
+            get_quote_list=lambda symbols: [items[s] for s in symbols],
+            get_kline_serial=lambda *args, **kwargs: object(),
+            is_serial_ready=lambda frame: False,
+            get_trading_calendar=lambda *args: SimpleNamespace(to_dict=lambda mode: []),
+            wait_update=lambda **kw: next(calls),
+            is_changing=lambda value: True,
+            close=Mock(),
+        )
+        api.create_task = lambda coro: (asyncio.run(coro) or SimpleNamespace(done=lambda: True))
+        with patch.dict(sys.modules, {'tqsdk': SimpleNamespace(TqApi=lambda **kw: api, TqAuth=lambda *args: None)}), \
+             patch.object(tq_provider, 'load_catalog'), patch.object(tq_provider, 'DURATIONS', ()), \
+             patch.object(tq_provider, 'in_session', return_value=False), \
+             patch.object(tq_provider, 'emit', emit):
+            with self.assertRaises(StopIteration):
+                tq_provider.run(dict(
+                    tqUser='fixture', tqPassword='fixture',
+                    symbols=['CFFEX.IM2612', 'CFFEX.MO2612-C-6400'],
+                    products={'CFFEX.MO2612-P-6400': 0},
+                    historyBars=100, beforeOpenMinutes=5, afterCloseMinutes=10,
+                    clickhouseReadOnly=True,
+                ))
+        self.assertEqual([q['symbol'] for q in events], ['CFFEX.IM2612'])
+
 
 if __name__ == '__main__':
     unittest.main()

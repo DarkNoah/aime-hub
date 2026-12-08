@@ -194,6 +194,15 @@ def run(config):
                         'last': 'last_price', 'preClose': 'pre_close', 'openInterest': 'open_interest',
                         'high': 'highest', 'low': 'lowest',
                         'bid': 'bid_price1', 'ask': 'ask_price1'}, item.underlying_symbol)
+                    if symbol not in active:
+                        # Avoid overwriting archived intraday option quotes on
+                        # off-session restarts (e.g. midnight worker rollover)
+                        # when exchange settlement clears bid/ask or updates OI.
+                        if symbol not in live.full or (
+                            item.ins_class == 'OPTION' and (value is None or value['bid'] is None or value['ask'] is None)
+                        ):
+                            initialized.add((symbol, 'quote'))
+                            continue
                     if source_time is not None and item.ins_class != 'INDEX' and symbol in live.full:
                         books.append(tq_book(symbol, item, source_time, received_at))
                         initialized.add((symbol, 'quote'))

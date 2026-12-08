@@ -205,7 +205,8 @@ export async function readAtmIvSeries(
   const catalog = await store.rows<{ metadata: string }>(
     `SELECT metadata FROM ${store.table('quant_instruments')} FINAL
      WHERE engine='tqsdk' AND startsWith(symbol,{prefix:String})
-       AND JSONExtractString(metadata,'expiryDay') BETWEEN {day:String} AND {until:String}`,
+       AND JSONExtractString(metadata,'expiryDay') BETWEEN {day:String} AND {until:String}
+     ORDER BY symbol`,
     {
       prefix: 'CFFEX.' + family.option,
       day: localDay(minEnd),

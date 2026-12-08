@@ -228,10 +228,12 @@ export function MarketChart({
     identity,
   );
   const gexSnapshot = gex && 'snapshot' in gex ? gex.snapshot : undefined;
-  const gexProfileVisible =
+  const gexProfileReserved =
+    !!gexSource &&
     !!indicators.gex?.visible &&
-    indicators.gex?.parameters.showProfile !== false &&
-    !!gexSnapshot?.strikes.length;
+    indicators.gex?.parameters.showProfile !== false;
+  const gexProfileVisible =
+    gexProfileReserved && !!gexSnapshot?.strikes.length;
   const trackTradeViewport = useRef(false);
   trackTradeViewport.current =
     footprintEnabled ||
@@ -479,10 +481,10 @@ export function MarketChart({
   useEffect(() => {
     const baseOffset = hasStrategyHints ? 18 : 5;
     chart.current?.timeScale().applyOptions({
-      rightOffset: gexProfileVisible ? Math.max(baseOffset, 22) : baseOffset,
+      rightOffset: gexProfileReserved ? Math.max(baseOffset, 22) : baseOffset,
     });
   }, [
-    gexProfileVisible,
+    gexProfileReserved,
     hasStrategyHints,
     identity,
     priceTick,

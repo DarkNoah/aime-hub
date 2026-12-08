@@ -417,6 +417,63 @@ test('ATM IV series reads per-bar domestic option marks, respects quotes overrid
   assert.equal(payload.points.length, 2);
 });
 
+test('GEX is deterministic across input order on equidistant strikes and reads argMaxIf valid mid quotes', async () => {
+  // Spot = 6300 is equidistant from 6200 & 6400 (dist 100) and from 6000 & 6600 (dist 300).
+  // Give 6000 and 6600 slightly different implied forwards so tie-breaking matters.
+  const skewed = chain.map((o) =>
+    o.strike === 6000 && o.right === 'C'
+      ? { ...o, price: o.price! + 5 }
+      : o.strike === 6600 && o.right === 'C'
+        ? { ...o, price: o.price! - 5 }
+        : o,
+  );
+  const a = calculateGex(skewed, [expiry], asOf, 6300, 6285);
+  const b = calculateGex(skewed.slice().reverse(), [expiry], asOf, 6300, 6285);
+  assert.deepEqual(a, b);
+
+  const queries: string[] = [];
+  const source = {
+    table: (name: string) => name,
+    bars: async () => [bar],
+    minuteSnapshot: async (_e: string, symbols: string[]) =>
+      symbols[0] === 'SSE.000852'
+        ? [{ ...bar, symbol: 'SSE.000852', close: 6400 }]
+        : [],
+    rows: async (sql: string) => {
+      queries.push(sql);
+      if (sql.includes('quant_instruments')) {
+        assert.match(sql, /ORDER BY symbol/);
+        return chain.map((o) => ({
+          metadata: JSON.stringify({
+            kind: 'option',
+            symbol: o.symbol,
+            expiryDay: o.expiry,
+            optionRight: o.right,
+            strike: o.strike,
+            volumeMultiple: o.multiplier,
+          }),
+        }));
+      }
+      assert.match(sql, /argMaxIf\(tuple\(\(bid \+ ask\) \/ 2\)/);
+      return chain.map((o) => ({
+        symbol: o.symbol,
+        mid: o.price!,
+        openInterest: o.oi,
+      }));
+    },
+  } as unknown as Parameters<typeof readGex>[0];
+  const result = await readGex(
+    source,
+    symbol,
+    asOf,
+    'near',
+    new AbortController().signal,
+  );
+  assert.ok('snapshot' in result);
+  assert.equal(result.snapshot.covered, 10);
+  assert.ok(Math.abs(result.snapshot.atmIv! - 22) < 0.001);
+});
+
 test('missing OI or prices stay unavailable, balanced books have no flip, sparse wings have no skew', () => {
   const missing = calculateGex(
     chain.map((o) => ({ ...o, oi: null })),

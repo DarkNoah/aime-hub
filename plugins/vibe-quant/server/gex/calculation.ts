@@ -81,10 +81,10 @@ function parityForward(options: OptionMark[], spot: number) {
   const forwards = [...pairs]
     .flatMap(([k, pair]) =>
       pair.C !== undefined && pair.P !== undefined && k + pair.C - pair.P > 0
-        ? [{ distance: Math.abs(k - spot), value: k + pair.C - pair.P }]
+        ? [{ strike: k, distance: Math.abs(k - spot), value: k + pair.C - pair.P }]
         : [],
     )
-    .sort((a, b) => a.distance - b.distance)
+    .sort((a, b) => a.distance - b.distance || a.strike - b.strike)
     .slice(0, 3)
     .map((p) => p.value)
     .sort((a, b) => a - b);
@@ -369,6 +369,7 @@ export function calculateGex(
       (a, b) =>
         Math.abs(a.mark.strike - a.forward) -
           Math.abs(b.mark.strike - b.forward) ||
+        a.mark.strike - b.mark.strike ||
         a.mark.right.localeCompare(b.mark.right),
     )[0];
   const nearAtmIv = atmIv(tenor);
