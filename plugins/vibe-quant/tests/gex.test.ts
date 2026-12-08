@@ -165,6 +165,108 @@ test('positive 25Δ skew when exchange call IV exceeds put IV', () => {
   assert.ok(Math.abs(s.skew! - 5) < 1e-8);
 });
 
+test('ATM IV distance-weights the two strikes bracketing forward and falls back when unbracketed', () => {
+  const makeBinance = (
+    strike: number,
+    callIv: number,
+    putIv: number,
+    exp = expiry,
+  ): OptionMark[] => [
+    {
+      symbol: `BTC-${exp}-${strike}-C`,
+      strike,
+      right: 'C',
+      expiry: exp,
+      multiplier: 1,
+      price: null,
+      oi: 10,
+      gamma: 0.001,
+      iv: callIv,
+      delta: 0.5,
+    },
+    {
+      symbol: `BTC-${exp}-${strike}-P`,
+      strike,
+      right: 'P',
+      expiry: exp,
+      multiplier: 1,
+      price: null,
+      oi: 10,
+      gamma: 0.001,
+      iv: putIv,
+      delta: -0.5,
+    },
+  ];
+  const nextExpiry = '2027-01-15';
+  const marks = [
+    ...makeBinance(6000, 0.25, 0.23), // strike IV = 24%
+    ...makeBinance(6200, 0.19, 0.21), // strike IV = 20%
+    ...makeBinance(6400, 0.18, 0.18), // strike IV = 18%
+    ...makeBinance(6000, 0.35, 0.35, nextExpiry),
+    ...makeBinance(6200, 0.35, 0.35, nextExpiry),
+  ];
+  // Forward = 6150: 75% weight on 6200 (dist 50), 25% weight on 6000 (dist 150).
+  const interpolated = calculateGex(
+    marks,
+    [expiry, nextExpiry],
+    asOf,
+    6150,
+    6150,
+    'binance',
+  );
+  assert.ok(Math.abs(interpolated.atmIv! - 21) < 1e-8);
+  // Exact strike match, below-range fallback, and above-range fallback.
+  const exact = calculateGex(marks, [expiry], asOf, 6000, 6000, 'binance');
+  assert.ok(Math.abs(exact.atmIv! - 24) < 1e-8);
+  const below = calculateGex(marks, [expiry], asOf, 5900, 5900, 'binance');
+  assert.ok(Math.abs(below.atmIv! - 24) < 1e-8);
+  const above = calculateGex(marks, [expiry], asOf, 6500, 6500, 'binance');
+  assert.ok(Math.abs(above.atmIv! - 18) < 1e-8);
+
+  // Domestic index options: invert IV from prices with parity forward F = 6350
+  // between 6200 (26% IV) and 6400 (22% IV) -> 0.25 * 26% + 0.75 * 22% = 23%.
+  const years = expirySeconds() / (365 * 86400);
+  const b76Call = (f: number, k: number, iv: number) => {
+    const w = iv * Math.sqrt(years);
+    const d1 = Math.log(f / k) / w + w / 2;
+    const erf = (x: number) => {
+      const s = Math.sign(x),
+        t = 1 / (1 + 0.3275911 * Math.abs(x));
+      const y =
+        1 -
+        ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t -
+          0.284496736) *
+          t +
+          0.254829592) *
+          t *
+          Math.exp(-x * x);
+      return s * y;
+    };
+    const norm = (x: number) => 0.5 * (1 + erf(x / Math.SQRT2));
+    return f * norm(d1) - k * norm(d1 - w);
+  };
+  const moMarks: OptionMark[] = (
+    [
+      [6200, 0.26],
+      [6400, 0.22],
+      [6600, 0.19],
+    ] as const
+  ).flatMap(([strike, iv]) => {
+    const call = b76Call(6350, strike, iv);
+    return (['C', 'P'] as const).map((right) => ({
+      symbol: `CFFEX.MO2612-${right}-${strike}`,
+      strike,
+      right,
+      expiry,
+      multiplier: 100,
+      price: right === 'C' ? call : call - 6350 + strike,
+      oi: 10,
+    }));
+  });
+  const moSnapshot = calculateGex(moMarks, [expiry], asOf, 6360, 6345);
+  assert.ok(Math.abs(moSnapshot.atmIv! - 23) < 0.001);
+});
+
 test('missing OI or prices stay unavailable, balanced books have no flip, sparse wings have no skew', () => {
   const missing = calculateGex(
     chain.map((o) => ({ ...o, oi: null })),

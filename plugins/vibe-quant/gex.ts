@@ -31,6 +31,7 @@ export interface GexSnapshot {
   callWall: number | null;
   putWall: number | null;
   flip: number | null;
+  /** Near-tenor ATM IV in percent, distance-weighted across the two strikes bracketing forward. */
   atmIv: number | null;
   /** +25Δ call IV minus −25Δ put IV, in volatility percentage points. */
   skew: number | null;

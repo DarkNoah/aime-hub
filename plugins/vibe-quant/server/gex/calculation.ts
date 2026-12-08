@@ -106,6 +106,31 @@ interface Leg {
   exposure: number | null;
 }
 
+function atmIv(legs: Leg[]) {
+  const byStrike = new Map<number, { sum: number; count: number }>();
+  for (const leg of legs) {
+    if (!Number.isFinite(leg.iv)) continue;
+    const row = byStrike.get(leg.mark.strike) ?? { sum: 0, count: 0 };
+    row.sum += leg.iv;
+    row.count++;
+    byStrike.set(leg.mark.strike, row);
+  }
+  if (!byStrike.size) return null;
+  const forward = legs[0].forward;
+  const strikes = [...byStrike]
+    .map(([strike, { sum, count }]) => ({ strike, iv: sum / count }))
+    .sort((a, b) => a.strike - b.strike);
+  const i = strikes.findIndex((s) => s.strike >= forward);
+  if (i < 0) return strikes[strikes.length - 1].iv;
+  const hi = strikes[i],
+    lo = strikes[i - 1];
+  if (!lo || Math.abs(hi.strike - forward) < 1e-8) return hi.iv;
+  return (
+    lo.iv +
+    ((hi.iv - lo.iv) * (forward - lo.strike)) / (hi.strike - lo.strike)
+  );
+}
+
 function wingIv(legs: Leg[], right: 'C' | 'P') {
   const wing = legs
     .filter(
@@ -265,11 +290,7 @@ export function calculateGex(
           Math.abs(b.mark.strike - b.forward) ||
         a.mark.right.localeCompare(b.mark.right),
     )[0];
-  const pair = atm
-    ? tenor.filter(
-        (l) => l.mark.strike === atm.mark.strike && Number.isFinite(l.iv),
-      )
-    : [];
+  const nearAtmIv = atmIv(tenor);
   const callIv25 = wingIv(tenor, 'C'),
     putIv25 = wingIv(tenor, 'P');
   const covered = legs.filter((l) => l.exposure !== null);
@@ -296,9 +317,7 @@ export function calculateGex(
             Math.max(...strikes),
           )
         : null,
-    atmIv: pair.length
-      ? (pair.reduce((s, l) => s + l.iv, 0) / pair.length) * 100
-      : null,
+    atmIv: nearAtmIv !== null ? nearAtmIv * 100 : null,
     skew:
       callIv25 !== null && putIv25 !== null ? (callIv25 - putIv25) * 100 : null,
     atmGamma: atm?.gamma ?? null,
