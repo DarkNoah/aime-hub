@@ -151,7 +151,6 @@ export function PaperWebhookDialog({
   const openEventId = market + '-open-001';
   const body = JSON.stringify(
     {
-      secret: settings?.secret,
       eventId: action === 'open' ? openEventId : market + '-close-001',
       action,
       ...(action === 'open' ? open : { openEventId }),
@@ -202,6 +201,13 @@ export function PaperWebhookDialog({
                     groupClassName="flex-1"
                   />
                   <CopyButton label="复制认证密钥" value={settings.secret} />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <code>{'Authorization: Bearer <认证密钥>'}</code>
+                  <CopyButton
+                    label="复制认证请求头"
+                    value={`Authorization: Bearer ${settings.secret}`}
+                  />
                 </div>
               </div>
               <div className="flex items-center justify-between gap-3 border-y py-3">
@@ -255,9 +261,7 @@ export function PaperWebhookDialog({
                   </pre>
                 </div>
                 <p className="text-xs leading-5 text-muted-foreground">
-                  每笔新事件使用唯一 eventId，重试时沿用原值。密钥也可通过
-                  Authorization 请求头以 Bearer 方式发送，此时省略 body 中的
-                  secret。
+                  每笔新事件使用唯一 eventId，重试时沿用原值。
                 </p>
                 {action === 'close' && (
                   <p className="text-xs leading-5 text-muted-foreground">

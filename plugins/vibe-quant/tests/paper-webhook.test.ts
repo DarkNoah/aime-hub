@@ -212,6 +212,14 @@ test(
     };
     assert.equal((await send(crypto, key, open)).status, 401);
     assert.equal(
+      (await request('/webhooks/' + account, { ...open, secret: key })).status,
+      401,
+    );
+    assert.equal(
+      (await send(account, key, { ...open, secret: key })).status,
+      400,
+    );
+    assert.equal(
       (await request('/webhooks/' + account, open, ownerHeaders)).status,
       401,
     );
@@ -221,7 +229,7 @@ test(
     await configure(account, { notifications: true });
     const [opened, duplicate] = await Promise.all([
       send(account, key, open),
-      request('/webhooks/' + account, { ...open, secret: key }),
+      send(account, key, open),
     ]);
     assert.equal(opened.status, 200);
     assert.deepEqual(opened, duplicate);

@@ -223,22 +223,12 @@ export function paperWebhookReceiver(
   select: SelectPaperOption,
 ) {
   return async (group: string, request: Request) => {
-    const body = await request.json().catch(() => null);
-    if (!body || typeof body !== 'object' || Array.isArray(body))
-      return Response.json({ code: 'VALIDATION_ERROR' }, { status: 400 });
-    const { secret, ...input } = body;
-    const header = request.headers.get('authorization');
-    const token =
-      header === null ? secret : /^Bearer ([\w-]{16})$/i.exec(header)?.[1];
+    const token = /^Bearer ([\w-]{16})$/i.exec(
+      request.headers.get('authorization') ?? '',
+    )?.[1];
     const unauthorized = () =>
       Response.json({ code: 'UNAUTHORIZED' }, { status: 401 });
-    if (
-      !z.uuid().safeParse(group).success ||
-      typeof token !== 'string' ||
-      token.length !== 16 ||
-      !/^[\w-]{16}$/.test(token)
-    )
-      return unauthorized();
+    if (!token || !z.uuid().safeParse(group).success) return unauthorized();
     const [account] = await context.database.query<
       { owner: string; secret: string }[]
     >(
@@ -258,7 +248,9 @@ export function paperWebhookReceiver(
     )
       return unauthorized();
     await context.assertEnabled(account.owner);
-    const parsed = eventSchema.safeParse(input);
+    const parsed = eventSchema.safeParse(
+      await request.json().catch(() => null),
+    );
     if (!parsed.success)
       return Response.json(
         {
