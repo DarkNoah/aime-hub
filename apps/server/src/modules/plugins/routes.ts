@@ -15,6 +15,13 @@ export function pluginRoutes(
 ) {
   const app = new Hono<PluginHttpEnv>();
   app.use('*', bodyLimit({ maxSize: 128 * 1024 }));
+  for (const { manifest } of plugins.definitions) {
+    const receive = plugins.webhook(manifest.id);
+    if (receive)
+      app.post(`/${manifest.id}/webhooks/:endpoint`, (c) =>
+        receive(c.req.param('endpoint'), c.req.raw),
+      );
+  }
   app.use('*', async (c, next) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     if (!session) return c.json({ code: 'UNAUTHORIZED' }, 401);

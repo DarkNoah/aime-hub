@@ -36,6 +36,7 @@ import {
   PaperAccounts1796428800000,
   PaperTrading1796256000000,
   PaperRecordPages1796515203000,
+  PaperWebhooks1796774400000,
   BinanceDemoOrders1796515202000,
   PaperCryptoQuantities1796515201000,
 } from '../server/paper-trading/migration.js';
@@ -579,6 +580,7 @@ test(
         await new BinanceDemoOrders1796515202000().up(runner);
         await new PaperAccountSelection1796515200000().up(runner);
         await new PaperRecordPages1796515203000().up(runner);
+        await new PaperWebhooks1796774400000().up(runner);
       } finally {
         await runner.release();
       }

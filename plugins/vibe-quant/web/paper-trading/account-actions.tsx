@@ -14,8 +14,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@app/plugin-ui';
-import { Ellipsis, Eraser, Settings2, Trash2 } from 'lucide-react';
+import { Ellipsis, Eraser, Settings2, Trash2, Webhook } from 'lucide-react';
 import { toast } from 'sonner';
+import { PaperWebhookDialog } from './webhook-dialog';
 import type { PaperAccount } from '../../paper-trading';
 
 export interface RemainingAccounts {
@@ -41,6 +42,7 @@ export function AccountActions({
   onDeleted: (remaining?: RemainingAccounts) => void;
 }) {
   const [action, setAction] = useState<'clear' | 'delete'>();
+  const [webhook, setWebhook] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const crypto = account.settings.accountType === 'crypto';
   const clearing = action === 'clear';
@@ -98,6 +100,9 @@ export function AccountActions({
           <DropdownMenuItem onSelect={onEdit}>
             <Settings2 /> {crypto ? 'Binance Demo 设置' : '编辑手续费和滑点'}
           </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setWebhook(true)}>
+            <Webhook /> 交易 Webhook
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => setAction('clear')}>
             <Eraser /> 清空记录
@@ -110,6 +115,13 @@ export function AccountActions({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {webhook && (
+        <PaperWebhookDialog
+          account={account}
+          pluginId={pluginId}
+          onClose={() => setWebhook(false)}
+        />
+      )}
       <Dialog
         open={!!action}
         onOpenChange={(open) => {

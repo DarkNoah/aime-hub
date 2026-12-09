@@ -82,6 +82,9 @@ export interface PluginContext {
 export interface PluginServer {
   /** Mounted at /api/plugins/{id}; session, origin and enabled guards belong to the host. */
   api?: Hono<PluginHttpEnv>;
+  /** POST /api/plugins/{id}/webhooks/{endpoint}. Authenticate the request and
+   * check assertEnabled(owner) before acting on behalf of its owner. */
+  webhook?: (endpoint: string, request: Request) => Promise<Response>;
   /** IDs must start with plugin:{id}:. Model null inherits host model settings. */
   agents?: BaseAgent[];
   /** PluginTool subclasses; IDs start with plugin_{id with hyphens replaced by underscores}_. */

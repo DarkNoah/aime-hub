@@ -79,6 +79,7 @@ plugins/vibe-quant/**/__pycache__/
 !scripts/notification-sound-browser.test.mjs
 !plugins/vibe-quant/tests/market-positions.test.ts
 !plugins/vibe-quant/tests/paper-trading.test.ts
+!plugins/vibe-quant/tests/paper-webhook.test.ts
 !plugins/vibe-quant/tests/position-valuation.test.ts
 !scripts/quant-market-positions-browser.test.mjs
 

@@ -42,6 +42,11 @@ import { BacktestWorker } from './strategies/runner.js';
 import { PaperStrategyStore } from './paper-strategies/store.js';
 import { PaperStrategyWorker } from './paper-strategies/worker.js';
 import { optionMode } from '../option-selection.js';
+import {
+  paperWebhookReceiver,
+  type SelectPaperOption,
+} from './paper-trading/webhook.js';
+import { webhookResultWorker } from './paper-trading/webhook-notifications.js';
 import { paperTradingRoutes } from './paper-trading/routes.js';
 import { marketViewRoutes } from './market-view.js';
 import { createQuantMastra } from '../mastra/index.js';
@@ -134,7 +139,7 @@ export default function createServer(context: PluginContext): PluginServer {
   const api = new Hono<PluginHttpEnv>();
   api.route(
     '/paper-trading',
-    paperTradingRoutes(context.database, paperMarket, paper),
+    paperTradingRoutes(context.database, paperMarket, paper, context.secrets),
   );
   api.route(
     '/factors',
@@ -188,6 +193,27 @@ export default function createServer(context: PluginContext): PluginServer {
     context.runtime.paths.pluginRoot,
     (signal) => ensurePython(context.runtime, signal),
   );
+  const selectOption: SelectPaperOption = async (
+    owner,
+    source,
+    direction,
+    quantity,
+    time,
+    signal,
+  ) => {
+    const picked = await readOptionPreview(
+      products,
+      store,
+      calculatePreview,
+      owner,
+      source,
+      optionMode,
+      signal,
+      { time, quantity },
+    );
+    return (direction === 'long' ? picked.call : picked.put) ?? null;
+  };
+  const webhookNotifications = webhookResultWorker(context);
   api.route(
     '/product-sync',
     productSyncRoutes(
@@ -247,6 +273,7 @@ export default function createServer(context: PluginContext): PluginServer {
   });
   const stop = async () => {
     await demo.stop();
+    await webhookNotifications.stop();
     await Promise.all(
       paperWorkers.splice(0).map((worker) => worker.shutdown()),
     );
@@ -268,6 +295,7 @@ export default function createServer(context: PluginContext): PluginServer {
   };
   return {
     api,
+    webhook: paperWebhookReceiver(context, paperMarket, selectOption),
     ...createQuantMastra(context, () => ({
       market: store,
       paperMarket: paperMarket(),
@@ -349,6 +377,7 @@ export default function createServer(context: PluginContext): PluginServer {
       }
       // Previously submitted Demo orders still need reconciliation when the market is disabled.
       demo.start();
+      webhookNotifications.start();
       subscriptions = sessions.get(config.engine)!;
       for (const [engine, paperFeed] of paperFeeds) {
         if (!context.triggerThread) break;
@@ -379,17 +408,14 @@ export default function createServer(context: PluginContext): PluginServer {
                   return null;
                 source = main.underlying;
               }
-              const picked = await readOptionPreview(
-                products,
-                store,
-                calculatePreview,
+              return selectOption(
                 owner,
                 source,
-                optionMode,
+                direction,
+                quantity,
+                time,
                 signal,
-                { time, quantity },
               );
-              return (direction === 'long' ? picked.call : picked.put) ?? null;
             },
           },
           context.triggerThread,

@@ -637,6 +637,9 @@ importers:
       lucide-react:
         specifier: ^1.49.0
         version: 1.49.0(@types/react@19.3.0)(react@19.3.0)
+      nanoid:
+        specifier: ^6.0.1
+        version: 6.0.1
       node-tdx-market:
         specifier: 0.2.1
         version: 0.2.1

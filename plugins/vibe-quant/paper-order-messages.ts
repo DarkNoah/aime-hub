@@ -1,4 +1,8 @@
 export const paperOrderMessages: Record<string, string> = {
+  WEBHOOK_OPEN_EVENT_REQUIRED: '有多笔匹配的持仓，请用 openEventId 指定要平仓的开仓事件',
+  WEBHOOK_RECORD_CLEARED: '该事件已经处理，对应成交记录已清空',
+  WEBHOOK_OPTION_UNAVAILABLE: '当前没有符合智能选约规则的已同步期权',
+  PAPER_ORDER_CONFLICT: '该编号已用于其他委托',
   DEMO_MARK_PRICE_UNAVAILABLE: '等待 Binance Demo 更新永续标记价格',
   'DEMO_EXCHANGE_-4164': '标记价格已变化，请按最新最低开仓数量重新确认',
   DEMO_RECORD_CLEARED: '该历史委托的本地记录已清空',

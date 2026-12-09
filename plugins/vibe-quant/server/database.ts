@@ -9,6 +9,7 @@ import {
   BinanceDemoOrders1796515202000,
   PaperCryptoQuantities1796515201000,
   PaperRecordPages1796515203000,
+  PaperWebhooks1796774400000,
   PaperAccountSelection1796515200000,
   PaperTrading1796256000000,
 } from './paper-trading/migration.js';
@@ -95,5 +96,6 @@ export default {
     PaperCryptoQuantities1796515201000,
     BinanceDemoOrders1796515202000,
     PaperRecordPages1796515203000,
+    PaperWebhooks1796774400000,
   ],
 } satisfies PluginDatabase;

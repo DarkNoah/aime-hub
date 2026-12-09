@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { DataSource, EntityManager } from 'typeorm';
 import { z } from 'zod';
-import { paperLedger, paperFutureProduct } from '../../paper-trading.js';
+import { paperLedger } from '../../paper-trading.js';
 import { paperOrderMessages } from '../../paper-order-messages.js';
 import { monitorPaperEnabled } from '../../signal-types.js';
 import { marketEngine } from '../market-engines.js';
+import { mainFutureSymbol } from '../paper-trading/main-future.js';
 import { symbolSchema } from '../symbols.js';
 import { demoOrders } from '../paper-trading/migration.js';
 import {
@@ -46,22 +47,6 @@ function orderId(run: string, execution: Execution) {
   ].join('-');
 }
 
-async function openSymbol(market: PaperMarket, symbol: string) {
-  if (!symbol.startsWith('KQ.m@')) return symbol;
-  const [quote] = await market.store.quotes(
-    marketEngine(market.config, symbol),
-    [symbol],
-  );
-  const contract = quote?.underlying;
-  if (
-    !contract ||
-    contract.startsWith('KQ.') ||
-    paperFutureProduct(contract) !== paperFutureProduct(symbol)
-  )
-    throw new TradeError('PAPER_UNTRADEABLE');
-  return contract;
-}
-
 async function submit(
   tx: EntityManager,
   market: PaperMarket,
@@ -89,7 +74,7 @@ async function submit(
   if (now - execution.observed > 90 || execution.observed > now + 2)
     throw new TradeError('PAPER_SIGNAL_EXPIRED');
   if (execution.offset === 'open') {
-    const symbol = await openSymbol(market, execution.symbol);
+    const symbol = await mainFutureSymbol(market, execution.symbol);
     return recordPaperOrder(
       tx,
       market,

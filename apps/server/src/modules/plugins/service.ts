@@ -527,6 +527,10 @@ export class PluginService {
     return this.servers.get(id)?.api;
   }
 
+  webhook(id: string) {
+    return this.servers.get(id)?.webhook;
+  }
+
   async agents(userId?: string): Promise<BaseAgent[]> {
     const states = userId ? await this.listForUser(userId) : await this.list();
     return states

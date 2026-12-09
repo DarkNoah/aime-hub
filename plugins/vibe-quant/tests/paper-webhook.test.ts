@@ -1,0 +1,414 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { Hono } from 'hono';
+import { DataSource } from 'typeorm';
+import type { PluginContext } from '@app/plugin-sdk/server';
+import type { PluginService } from '../../../apps/server/src/modules/plugins/service.js';
+import { PluginError } from '../../../apps/server/src/modules/plugins/service.js';
+import { pluginRoutes } from '../../../apps/server/src/modules/plugins/routes.js';
+import { SecretBox } from '../../../apps/server/src/lib/secret-box.js';
+import { defaultPaperSettings } from '../paper-trading.js';
+import type { Instrument, Quote } from '../shared.js';
+import database from '../server/database.js';
+import { paperTradingRoutes } from '../server/paper-trading/routes.js';
+import { paperWebhookReceiver } from '../server/paper-trading/webhook.js';
+import { publishWebhookResults } from '../server/paper-trading/webhook-notifications.js';
+import {
+  groups,
+  fills,
+  type PaperMarket,
+} from '../server/paper-trading/orders.js';
+import { webhookEvents } from '../server/paper-trading/migration.js';
+import { demoExchangeFixture } from './demo-exchange-fixture.js';
+
+const url = process.env.QUANT_PAPER_TEST_DATABASE_URL;
+test(
+  'account webhook through the host, market execution, replay and result notifications',
+  { skip: !url },
+  async (t) => {
+    const admin = await new DataSource({ type: 'postgres', url }).initialize();
+    const schema = 'hook_' + randomUUID().replaceAll('-', '');
+    await admin.query('CREATE SCHEMA ' + schema);
+    const db = await new DataSource({
+      type: 'postgres',
+      url,
+      extra: { options: '-c search_path=' + schema },
+    }).initialize();
+    t.after(async () => {
+      await db.destroy();
+      await admin.query('DROP SCHEMA ' + schema + ' CASCADE');
+      await admin.destroy();
+    });
+    await db.query('CREATE TABLE users (id text PRIMARY KEY,banned boolean)');
+    await db.query("INSERT INTO users(id) VALUES ('alice'),('bob')");
+    const runner = db.createQueryRunner();
+    try {
+      for (const Migration of database.migrations.filter((m) =>
+        /^(Paper|BinanceDemo)/.test(m.name),
+      ))
+        await new Migration().up(runner);
+    } finally {
+      await runner.release();
+    }
+    const fixture = demoExchangeFixture(db);
+    const stock = 'SSE.600000',
+      main = 'KQ.m@CFFEX.IM',
+      future = 'CFFEX.IM2612',
+      option = 'CFFEX.MO2612-P-7000';
+    let underlying = future;
+    const market: PaperMarket = {
+      config: { engine: 'tqsdk', binanceEnabled: true },
+      demo: fixture.broker,
+      state: {
+        async instrument(_engine, symbol) {
+          const kind =
+            symbol === stock
+              ? 'stock'
+              : symbol === option
+                ? 'option'
+                : 'future';
+          return {
+            symbol,
+            name: symbol,
+            kind,
+            volumeMultiple: 1,
+            priceTick: 1,
+            expired: false,
+          } as Instrument;
+        },
+      },
+      store: {
+        table: (name) => name,
+        async rows() {
+          return [];
+        },
+        async orderBooks() {
+          return [];
+        },
+        async quotes(_engine, symbols) {
+          return symbols.map(
+            (symbol) =>
+              ({
+                symbol,
+                last: 10,
+                time: Date.now() / 1000,
+                underlying: symbol === main ? underlying : '',
+              }) as Quote,
+          );
+        },
+      },
+    };
+    const deliveries: { eventId: string; userId: string; title: string }[] = [];
+    let enabled = true;
+    const context = {
+      id: 'vibe-quant',
+      database: db,
+      secrets: new SecretBox('test', 'paper-webhook'),
+      notifications: {
+        publish: async (input) => {
+          deliveries.push(input);
+        },
+      },
+      assertEnabled: async (owner) => {
+        assert.equal(owner, 'alice');
+        if (!enabled) throw new PluginError('PLUGIN_DISABLED', 409);
+      },
+    } as PluginContext;
+    let selections = 0;
+    const receive = paperWebhookReceiver(
+      context,
+      () => market,
+      async (owner, source, side) => {
+        assert.equal(owner, 'alice');
+        assert.equal(source, future);
+        assert.equal(side, 'short');
+        selections++;
+        return option;
+      },
+    );
+    const api = new Hono().route(
+      '/paper-trading',
+      paperTradingRoutes(db, () => market, undefined, context.secrets),
+    );
+    const app = pluginRoutes(
+      {
+        api: {
+          getSession: async ({ headers }: { headers: Headers }) => {
+            const id = headers.get('user');
+            return id ? { user: { id } } : null;
+          },
+        },
+      } as Parameters<typeof pluginRoutes>[0],
+      {
+        definitions: [{ manifest: { id: 'vibe-quant' } }],
+        api: () => api,
+        webhook: () => receive,
+        assertAccessible: async () => {},
+      } as unknown as PluginService,
+      ['http://local'],
+    );
+    const request = async (
+      path: string,
+      body: unknown,
+      headers: Record<string, string> = {},
+    ) => {
+      const res = await app.request('/vibe-quant' + path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: await res.json() };
+    };
+    const ownerHeaders = { user: 'alice', origin: 'http://local' };
+    const make = async (name: string, crypto = false) => {
+      const created = await request(
+        '/paper-trading/groups',
+        crypto
+          ? {
+              name,
+              settings: { accountType: 'crypto', leverage: 2 },
+              credentials: fixture.credentials,
+            }
+          : { name, settings: defaultPaperSettings },
+        ownerHeaders,
+      );
+      assert.equal(created.status, 201);
+      return created.body.id as string;
+    };
+    const account = await make('domestic'),
+      crypto = await make('crypto', true);
+    const configure = (
+      id: string,
+      settings: object = {},
+      headers: Record<string, string> = ownerHeaders,
+    ) => request('/paper-trading/groups/' + id + '/webhook', settings, headers);
+    const [settings, again] = await Promise.all([
+      configure(account),
+      configure(account),
+    ]);
+    assert.equal(settings.status, 200);
+    assert.deepEqual(again.body, settings.body);
+    const key = settings.body.secret;
+    assert.match(key, /^[\w-]{16}$/);
+    assert.equal(settings.body.notifications, false);
+    const otherKey = (await configure(crypto)).body.secret;
+    assert.notEqual(key, otherKey);
+    assert.equal((await configure(account, {}, {})).status, 401);
+    assert.equal((await configure(account, {}, { user: 'alice' })).status, 403);
+    assert.equal(
+      (await configure(account, {}, { ...ownerHeaders, user: 'bob' })).status,
+      404,
+    );
+    const send = (id: string, token: string, body: object) =>
+      request('/webhooks/' + id, body, { authorization: 'Bearer ' + token });
+    const open = {
+      eventId: 'a',
+      action: 'open',
+      symbol: main,
+      side: 'short',
+      contract: 'option',
+      quantity: 3,
+    };
+    assert.equal((await send(crypto, key, open)).status, 401);
+    assert.equal(
+      (await request('/webhooks/' + account, open, ownerHeaders)).status,
+      401,
+    );
+    enabled = false;
+    assert.equal((await send(account, key, open)).body.code, 'PLUGIN_DISABLED');
+    enabled = true;
+    await configure(account, { notifications: true });
+    const [opened, duplicate] = await Promise.all([
+      send(account, key, open),
+      request('/webhooks/' + account, { ...open, secret: key }),
+    ]);
+    assert.equal(opened.status, 200);
+    assert.deepEqual(opened, duplicate);
+    assert.equal(selections, 1);
+    assert.equal(opened.body.symbol, option);
+    assert.equal(
+      (await send(account, key, { ...open, quantity: 2 })).body.code,
+      'PAPER_ORDER_CONFLICT',
+    );
+    const another = { ...open, eventId: 'b' };
+    await send(account, key, another);
+    const close = {
+      eventId: 'c',
+      action: 'close',
+      openEventId: 'a',
+      quantity: 2,
+    };
+    const bySymbol = {
+      eventId: 'd',
+      action: 'close',
+      symbol: main,
+      contract: 'option',
+      side: 'short',
+    };
+    assert.equal(
+      (await send(account, key, bySymbol)).body.code,
+      'WEBHOOK_OPEN_EVENT_REQUIRED',
+    );
+    underlying = 'CFFEX.IM2701';
+    const closed = await send(account, key, close);
+    assert.equal(closed.body.quantity, 2);
+    assert.deepEqual(closed, await send(account, key, close));
+    assert.equal(
+      (
+        await send(account, key, {
+          ...close,
+          eventId: 'rest',
+          quantity: undefined,
+        })
+      ).body.quantity,
+      1,
+    );
+    assert.equal((await send(account, key, bySymbol)).body.symbol, option);
+    assert.equal(selections, 2);
+    const fut = { ...open, symbol: main, eventId: 'main', contract: 'future' };
+    assert.equal((await send(account, key, fut)).body.symbol, underlying);
+    underlying = future;
+    assert.equal(
+      (
+        await send(account, key, {
+          eventId: 'exit-main',
+          action: 'close',
+          openEventId: 'main',
+        })
+      ).body.symbol,
+      'CFFEX.IM2701',
+    );
+    await publishWebhookResults(context);
+    const count = deliveries.length;
+    assert.equal(count, 7);
+    assert.ok(deliveries.every((d) => d.userId === 'alice'));
+    await publishWebhookResults(context);
+    assert.equal(deliveries.length, count);
+    await configure(account, { notifications: false });
+    const buy = {
+      eventId: 'shares',
+      action: 'open',
+      symbol: stock,
+      side: 'long',
+      quantity: 100,
+    };
+    assert.equal(
+      (await send(account, key, { ...buy, quantity: 1 })).body.code,
+      'PAPER_INVALID_ORDER',
+    );
+    assert.equal(
+      (await send(account, key, { ...buy, side: 'short' })).body.code,
+      'PAPER_INVALID_ORDER',
+    );
+    assert.equal((await send(account, key, buy)).status, 200);
+    assert.equal(
+      (
+        await send(account, key, {
+          eventId: 'sell',
+          action: 'close',
+          openEventId: 'shares',
+        })
+      ).body.code,
+      'PAPER_STOCK_T1',
+    );
+    await publishWebhookResults(context);
+    assert.equal(deliveries.length, count);
+    const spot = {
+      ...buy,
+      eventId: 'spot',
+      symbol: 'BINANCE.BTCUSDT',
+      quantity: 0.01,
+    };
+    assert.equal(
+      (await send(account, key, spot)).body.code,
+      'PAPER_ACCOUNT_TYPE_MISMATCH',
+    );
+    assert.equal(
+      (await send(crypto, otherKey, { ...spot, side: 'short' })).body.code,
+      'PAPER_INVALID_ORDER',
+    );
+    assert.equal(
+      (await send(crypto, otherKey, { ...spot, leverage: 2 })).body.code,
+      'PAPER_INVALID_ORDER',
+    );
+    assert.equal(
+      (await send(crypto, otherKey, { ...spot, quantity: 0.0011 })).body.code,
+      'PAPER_INVALID_ORDER',
+    );
+    assert.equal((await send(crypto, otherKey, spot)).body.status, 'filled');
+    assert.equal(
+      (
+        await send(crypto, otherKey, {
+          eventId: 'exit-spot',
+          action: 'close',
+          openEventId: 'spot',
+        })
+      ).status,
+      200,
+    );
+    fixture.behavior.loseReply = true;
+    const perp = {
+      ...spot,
+      eventId: 'perp',
+      symbol: 'BINANCE.BTCUSDT-PERP',
+      side: 'short',
+      leverage: 3,
+    };
+    await configure(crypto, { notifications: true });
+    assert.equal((await send(crypto, otherKey, perp)).status, 202);
+    await publishWebhookResults(context);
+    assert.equal(deliveries.length, count);
+    await db.query(
+      "UPDATE plugin_vibe_quant_demo_orders SET due=now() WHERE state='sent'",
+    );
+    await fixture.broker.process();
+    assert.equal((await send(crypto, otherKey, perp)).body.status, 'filled');
+    await publishWebhookResults(context);
+    assert.equal(deliveries.length, count + 1);
+    assert.equal(fixture.placed.size, 3);
+    const exit = await send(crypto, otherKey, {
+      eventId: 'exit-perp',
+      action: 'close',
+      openEventId: 'perp',
+    });
+    assert.equal(exit.body.status, 'filled');
+    fixture.behavior.reject = true;
+    const rejected = { ...spot, eventId: 'broker-rejection' };
+    const rejection = await send(crypto, otherKey, rejected);
+    assert.equal(rejection.status, 409);
+    assert.deepEqual(await send(crypto, otherKey, rejected), rejection);
+    await publishWebhookResults(context);
+    assert.equal(
+      deliveries.filter((d) => d.title.includes('开仓失败')).length,
+      1,
+    );
+    assert.ok(
+      fixture.requests.some(
+        (r) =>
+          r.path === '/fapi/v1/leverage' && r.params.get('leverage') === '3',
+      ),
+    );
+    assert.ok(
+      fixture.requests.some(
+        (r) =>
+          r.path === '/fapi/v1/order' && r.params.get('reduceOnly') === 'true',
+      ),
+    );
+    const [persisted] = await db.query(
+      `SELECT webhook_secret, (SELECT request FROM ${webhookEvents} WHERE group_id=$1 AND event_id='a') AS request FROM ${groups} WHERE id=$1`,
+      [account],
+    );
+    assert.notEqual(persisted.webhook_secret, key);
+    assert.equal('secret' in persisted.request, false);
+    await db.query(`DELETE FROM ${fills} WHERE group_id=$1`, [account]);
+    assert.equal(
+      (await send(account, key, open)).body.code,
+      'WEBHOOK_RECORD_CLEARED',
+    );
+    await db.query("UPDATE users SET banned=true WHERE id='alice'");
+    assert.equal((await send(account, key, open)).status, 401);
+    await db.query(`DELETE FROM ${groups} WHERE id=$1`, [account]);
+    assert.equal((await send(account, key, open)).status, 401);
+  },
+);

@@ -18,6 +18,7 @@
     "lightweight-charts": "^5.2.0",
     "linkedom": "^0.18.13",
     "lucide-react": "^1.49.0",
+    "nanoid": "^6.0.1",
     "node-tdx-market": "0.2.1",
     "playwright-core": "1.64.0",
     "quickjs-emscripten": "0.31.0",

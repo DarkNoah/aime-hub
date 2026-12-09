@@ -1,6 +1,29 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
 export const selections = 'plugin_vibe_quant_paper_account_selections';
+export const webhookEvents = 'plugin_vibe_quant_paper_webhook_events';
+
+export class PaperWebhooks1796774400000 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`ALTER TABLE plugin_vibe_quant_paper_groups
+      ADD COLUMN webhook_secret text,
+      ADD COLUMN webhook_notifications boolean NOT NULL DEFAULT false`);
+    await db.query(`CREATE TABLE ${webhookEvents} (
+      group_id uuid NOT NULL REFERENCES plugin_vibe_quant_paper_groups ON DELETE CASCADE,
+      event_id text NOT NULL, request jsonb NOT NULL, order_id uuid NOT NULL,
+      symbol text NOT NULL, notify boolean NOT NULL, PRIMARY KEY(group_id,event_id)
+    )`);
+    await db.query(`CREATE INDEX ON ${webhookEvents}(group_id,order_id)`);
+    await db.query(
+      `CREATE INDEX ON ${webhookEvents}(group_id,order_id) WHERE notify`,
+    );
+  }
+  async down(db: QueryRunner) {
+    await db.query(`DROP TABLE ${webhookEvents}`);
+    await db.query(`ALTER TABLE plugin_vibe_quant_paper_groups
+      DROP COLUMN webhook_secret, DROP COLUMN webhook_notifications`);
+  }
+}
 
 export class PaperAccountSelection1796515200000 implements MigrationInterface {
   async up(runner: QueryRunner) {

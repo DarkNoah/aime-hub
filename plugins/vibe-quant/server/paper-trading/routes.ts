@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { DataSource } from 'typeorm';
-import type { PluginHttpEnv } from '@app/plugin-sdk/server';
+import type { PluginContext, PluginHttpEnv } from '@app/plugin-sdk/server';
 import {
   defaultPaperSettings,
   paperMaxLeverage,
@@ -25,7 +25,8 @@ import { ReadCache } from '../read-cache.js';
 import type { PaperStrategyStore } from '../paper-strategies/store.js';
 import { messages, registrations } from '../paper-strategies/migration.js';
 import { paperInstruments, withOptionUnderlyings } from './instruments.js';
-import { demoOrders } from './migration.js';
+import { paperWebhookSettings } from './webhook.js';
+import { demoOrders, webhookEvents } from './migration.js';
 import { paperAccounts, selectPaperAccount } from './accounts.js';
 import { closePaperPositions } from './close.js';
 import { paperRecordReader } from './records.js';
@@ -97,6 +98,7 @@ export function paperTradingRoutes(
   database: DataSource,
   get: () => PaperMarket,
   strategies?: PaperStrategyStore,
+  secrets?: PluginContext['secrets'],
 ) {
   const api = new Hono<PluginHttpEnv>();
   const readRecords = paperRecordReader(database);
@@ -153,6 +155,22 @@ export function paperTradingRoutes(
   api.get('/groups', async (c) => {
     const owner = c.get('userId');
     return c.json({ owner, ...(await paperAccounts(database, owner)) });
+  });
+  api.post('/groups/:id/webhook', async (c) => {
+    const group = z.uuid().safeParse(c.req.param('id'));
+    const settings = z
+      .strictObject({ notifications: z.boolean().optional() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!group.success || !settings.success)
+      return c.json({ code: 'VALIDATION_ERROR' }, 400);
+    return c.json(
+      await paperWebhookSettings(
+        { database, secrets },
+        c.get('userId'),
+        group.data,
+        settings.data.notifications,
+      ),
+    );
   });
   api.put('/groups/:id/selection', async (c) => {
     const group = z.uuid().safeParse(c.req.param('id'));
@@ -254,6 +272,10 @@ export function paperTradingRoutes(
       await tx.query(
         `DELETE FROM ${messages} m USING ${registrations} s
          WHERE m.strategy_id=s.id AND s.group_id=$1 AND m.fill_sequence IS NOT NULL`,
+        [id.data],
+      );
+      await tx.query(
+        `UPDATE ${webhookEvents} SET notify=false WHERE group_id=$1 AND notify`,
         [id.data],
       );
       await tx.query(`DELETE FROM ${fills} WHERE group_id=$1`, [id.data]);
