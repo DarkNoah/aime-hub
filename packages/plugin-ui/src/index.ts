@@ -71,6 +71,12 @@ export {
   TableCell,
 } from '../../../apps/web/src/components/ui/table';
 export { Skeleton } from '../../../apps/web/src/components/ui/skeleton';
+export {
+  SortableList,
+  type SortableDragListeners,
+  type SortableItemControls,
+  type SortableListProps,
+} from '../../../apps/web/src/components/sortable-list';
 export { useDesktopPush } from '../../../apps/web/src/features/notifications/use-desktop-push';
 export { MarkdownContent } from '../../../apps/web/src/components/markdown-content';
 export {

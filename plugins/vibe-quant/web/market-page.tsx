@@ -10,16 +10,8 @@ import {
   DialogTitle,
   Input,
   ScrollArea,
-  Switch,
 } from '@app/plugin-ui';
-import {
-  ChartCandlestick,
-  Plus,
-  Search,
-  Star,
-  Trash2,
-  WalletCards,
-} from 'lucide-react';
+import { ChartCandlestick, Search, WalletCards } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   KIND_LABELS,
@@ -32,9 +24,17 @@ import {
   type WatchItem,
 } from '../shared';
 import { MarketChartPanel } from './components/market-chart-panel';
+import { MarketWatchlist } from './components/market-watchlist';
 import { basisProduct, defaultBasisReferences } from '../rolling-basis';
 import { isBinanceAnalytics, supportsGex } from '../gex';
-import { ProductSyncPicker } from './components/product-sync-picker';
+import {
+  groupWatchlist,
+  useWatchlistCollapsed,
+  useWatchlistOrder,
+  watchlistCategory,
+  type WatchlistCategory,
+  type WatchlistFilter,
+} from './watchlist-order';
 import { PaperTradingSection } from './paper-trading/section';
 import type { PaperFill } from '../paper-trading';
 import { selectPaperChartFills } from './trade-markers';
@@ -80,10 +80,6 @@ const quantity = (value?: number | null) =>
         notation: 'compact',
         maximumFractionDigits: 2,
       }).format(value);
-const change = (quote?: Quote) =>
-  quote?.last != null && quote.preClose
-    ? (quote.last / quote.preClose - 1) * 100
-    : null;
 const errorText = (error: unknown) =>
   error instanceof Error && error.message === 'SUBSCRIPTION_LIMIT'
     ? '已达到合并订阅上限，请调整插件参数或暂停其他订阅'
@@ -117,8 +113,26 @@ export function MarketPage({
   const invalidTarget =
     !chartTarget && new URLSearchParams(searchString).has('symbol');
   const [list, setList] = useState<WatchItem[]>([]);
+  const watchlistOrder = useWatchlistOrder(pluginId);
+  const watchlistCollapsed = useWatchlistCollapsed(pluginId);
+  const [watchlistFilter, setWatchlistFilter] =
+    useState<WatchlistFilter>('all');
+  const [fallbackSymbol, setFallbackSymbol] = useState('');
+  const watchlistGroups = useMemo(
+    () => groupWatchlist(list, watchlistOrder.order),
+    [list, watchlistOrder.order],
+  );
+  const orderedList = useMemo(
+    () => watchlistGroups.flatMap((group) => group.items),
+    [watchlistGroups],
+  );
+  const effectiveFallback =
+    fallbackSymbol &&
+    orderedList.some((entry) => entry.symbol === fallbackSymbol)
+      ? fallbackSymbol
+      : (orderedList[0]?.symbol ?? '');
   const selected =
-    chartTarget?.symbol ?? (invalidTarget ? '' : (list[0]?.symbol ?? ''));
+    chartTarget?.symbol ?? (invalidTarget ? '' : effectiveFallback);
   const watched = list.find((entry) => entry.symbol === selected);
   useEffect(() => {
     if (navigateToSearch) return;
@@ -334,6 +348,11 @@ export function MarketPage({
             ? current.map((entry) => (entry.symbol === symbol ? item : entry))
             : [...current, item],
         );
+        const category = watchlistCategory(item);
+        watchlistCollapsed.expand(category);
+        if (watchlistFilter !== 'all' && watchlistFilter !== category) {
+          setWatchlistFilter(category);
+        }
         selectSymbol(symbol);
         setSearchOpen(false);
         toast.success(
@@ -461,145 +480,40 @@ export function MarketPage({
         </div>
       )}
       <div className="grid min-h-0 min-w-0 overflow-hidden rounded-xl border bg-card lg:grid-cols-[240px_minmax(0,1fr)] xl:h-[max(32rem,calc(100dvh-22rem))] xl:grid-cols-[220px_minmax(0,1fr)_340px] xl:grid-rows-[minmax(0,1fr)] 2xl:grid-cols-[260px_minmax(0,1fr)_360px]">
-        <aside
-          aria-labelledby="market-watchlist-title"
-          className="flex min-h-0 min-w-0 flex-col border-b lg:border-r lg:border-b-0"
-        >
-          <div className="shrink-0 border-b p-4">
-            <Button
-              variant="outline"
-              className="w-full justify-start text-muted-foreground"
-              onClick={() => setSearchOpen(true)}
-            >
-              <Search className="mr-2 size-4" />
-              搜索代码或名称
-              <Plus className="ml-auto size-4" />
-            </Button>
-          </div>
-          <div className="flex shrink-0 items-center justify-between px-4 pt-4 pb-2">
-            <h2
-              id="market-watchlist-title"
-              className="flex items-center gap-2 text-sm font-medium"
-            >
-              <Star className="size-4 text-primary" />
-              我的自选
-              <Badge variant="secondary">{list.length}</Badge>
-            </h2>
-          </div>
-          {engines.includes('tqsdk') && (
-            <div className="shrink-0 px-4 pb-2">
-              <ProductSyncPicker
-                key={pluginId}
-                pluginId={pluginId}
-                onCoverage={setSyncCoverage}
-              />
-            </div>
-          )}
-          <ScrollArea className="h-[220px] lg:h-[586px] xl:h-0 xl:min-h-0 xl:flex-1">
-            {loading ? (
-              <p className="p-4 text-sm text-muted-foreground" role="status">
-                正在读取自选…
-              </p>
-            ) : list.length ? (
-              list.map((entry) => {
-                const q = quotes.find((value) => value.symbol === entry.symbol);
-                const d = change(q);
-                const underlying = q?.underlying || entry.underlying;
-                const isSelected = selected === entry.symbol;
-                const changeColor =
-                  d == null || d === 0
-                    ? 'text-muted-foreground'
-                    : d > 0
-                      ? 'text-red-600 dark:text-red-400'
-                      : 'text-emerald-700 dark:text-emerald-400';
-                return (
-                  <div
-                    key={entry.symbol}
-                    className={`border-b ${isSelected ? 'bg-accent' : ''}`}
-                  >
-                    <button
-                      aria-pressed={isSelected}
-                      onClick={() => selectSymbol(entry.symbol)}
-                      className={`w-full px-4 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring ${isSelected ? '' : 'hover:bg-muted/60'}`}
-                    >
-                      <span className="flex items-center justify-between gap-3">
-                        <span className="min-w-0">
-                          <span className="block truncate text-sm font-medium">
-                            {entry.name}
-                          </span>
-                          <span className="mt-1 block truncate font-mono text-[11px] text-muted-foreground">
-                            {entry.symbol}
-                          </span>
-                          <span className="mt-1 block text-[11px] text-muted-foreground">
-                            {KIND_LABELS[entry.kind]}
-                            {entry.expired
-                              ? ' · 已到期'
-                              : !entry.enabled && ' · 实时已暂停'}
-                          </span>
-                        </span>
-                        <span
-                          className={`shrink-0 text-right tabular-nums ${changeColor}`}
-                        >
-                          <span className="block text-sm">
-                            {price(q?.last, entry.priceTick)}
-                          </span>
-                          <span className="mt-1 block text-xs">
-                            {d == null
-                              ? '等待行情'
-                              : `${d > 0 ? '+' : ''}${d.toFixed(2)}%`}
-                          </span>
-                        </span>
-                      </span>
-                      {underlying && (
-                        <span className="mt-2 block break-all text-[11px] text-muted-foreground">
-                          当前标的：
-                          <span className="font-mono">{underlying}</span>
-                        </span>
-                      )}
-                    </button>
-                    {isSelected && (
-                      <div className="flex items-center justify-between gap-3 px-4 pb-3">
-                        <label className="flex items-center gap-2 text-xs">
-                          <Switch
-                            checked={entry.enabled}
-                            disabled={
-                              !!busy || entry.expired || entry.historyOnly
-                            }
-                            onCheckedChange={(enabled) =>
-                              void mutate(entry.symbol, 'toggle', enabled)
-                            }
-                            aria-label={`${entry.name} 自动同步`}
-                          />
-                          自动同步
-                        </label>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`移除 ${entry.name} 自选`}
-                          disabled={!!busy}
-                          onClick={() => void mutate(entry.symbol, 'delete')}
-                        >
-                          <Trash2 className="size-4" />
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            ) : (
-              <div className="space-y-3 px-5 py-10 text-center">
-                <p className="text-sm font-medium">暂无自选标的</p>
-                <p className="text-xs leading-5 text-muted-foreground">
-                  搜索 000852、IM2610、MO 或 IM主连，选择要查看的标的。
-                </p>
-                <Button size="sm" onClick={() => setSearchOpen(true)}>
-                  <Plus className="mr-1 size-4" />
-                  添加自选
-                </Button>
-              </div>
-            )}
-          </ScrollArea>
-        </aside>
+        <MarketWatchlist
+          pluginId={pluginId}
+          engines={engines}
+          groups={watchlistGroups}
+          totalCount={list.length}
+          quotes={quotes}
+          selected={selected}
+          loading={loading}
+          busy={busy}
+          activeCategory={watchlistFilter}
+          collapsed={watchlistCollapsed.collapsed}
+          onCategoryChange={setWatchlistFilter}
+          onToggleCollapse={watchlistCollapsed.toggle}
+          onSelect={selectSymbol}
+          onReorder={(
+            category: WatchlistCategory,
+            visibleSymbols: string[],
+            fromSymbol: string,
+            toSymbol: string,
+          ) => {
+            if (!chartTarget && selected) setFallbackSymbol(selected);
+            watchlistOrder.move(category, visibleSymbols, fromSymbol, toSymbol);
+            toast.success('自选排序已更新', { id: 'watchlist-order' });
+          }}
+          onToggleEnabled={(symbol, enabled) =>
+            void mutate(symbol, 'toggle', enabled)
+          }
+          onDelete={(symbol) => void mutate(symbol, 'delete')}
+          onOpenSearch={(nextKind) => {
+            if (nextKind) setKind(nextKind);
+            setSearchOpen(true);
+          }}
+          onSyncCoverage={setSyncCoverage}
+        />
         <section className="flex min-h-0 min-w-0 flex-col">
           {item ? (
             <>
