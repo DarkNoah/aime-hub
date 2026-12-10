@@ -17,6 +17,7 @@ import { SystemSettingsService } from '../apps/server/src/modules/system-setting
 import { createApiClient } from '../apps/web/src/lib/rpc.js';
 
 const origin = 'http://localhost:5173';
+const logo = `/api/resources/avatars/${'f'.repeat(64)}.webp`;
 
 function memorySettings() {
   const rows = new Map<string, { id: string; value: unknown }>();
@@ -125,7 +126,7 @@ test('legacy settings and independent concurrent switches preserve existing valu
   ]);
 });
 
-test('application names preserve legacy settings, survive recreation and serialize with other updates', async () => {
+test('branding preserves legacy settings, survives recreation and supports restoring the default logo', async () => {
   const { service, database, rows } = memorySettings();
   rows.set('system:settings', {
     id: 'system:settings',
@@ -134,16 +135,22 @@ test('application names preserve legacy settings, survive recreation and seriali
   assert.equal((await service.get()).appName, defaultSystemSettings.appName);
   await Promise.all([
     service.update({ appName: '  团队工作台  ' }),
+    service.update({ appLogo: logo }),
     service.update({ requestLoggingEnabled: true }),
   ]);
   assert.deepEqual(await new SystemSettingsService(database).get(), {
     ...defaultSystemSettings,
     appName: '团队工作台',
+    appLogo: logo,
     registrationEnabled: false,
   });
+  await service.update({ appLogo: null });
+  const restored = await new SystemSettingsService(database).get();
+  assert.equal(restored.appLogo, null);
+  assert.equal(restored.appName, '团队工作台');
 });
 
-test('branding reads expose only the name to authenticated users while changes remain admin-only', async (t) => {
+test('branding reads expose only the name and logo to authenticated users while changes remain admin-only', async (t) => {
   let role: string | undefined;
   const auth = {
     api: {
@@ -167,16 +174,22 @@ test('branding reads expose only the name to authenticated users while changes r
   });
   assert.equal((await app.request('/api/settings/branding')).status, 401);
   role = 'admin';
-  await client.systemSettings.update({ body: { appName: '  团队中心  ' } });
+  await client.systemSettings.update({
+    body: { appName: '  团队中心  ', appLogo: logo },
+  });
   for (const allowedRole of ['user', 'admin-assistant', 'admin']) {
     role = allowedRole;
     assert.deepEqual(await client.systemSettings.branding(), {
       appName: '团队中心',
+      appLogo: logo,
     });
     const response = await app.request('/api/settings/branding');
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store');
-    assert.deepEqual(await response.json(), { appName: '团队中心' });
+    assert.deepEqual(await response.json(), {
+      appName: '团队中心',
+      appLogo: logo,
+    });
   }
 });
 
@@ -239,6 +252,7 @@ test('system settings HTTP and RPC require an administrator, valid booleans and 
     for (const call of [
       () => client.systemSettings.get(),
       () => client.systemSettings.update({ body: { appName: 'Forbidden' } }),
+      () => client.systemSettings.update({ body: { appLogo: logo } }),
       () =>
         client.systemSettings.update({
           body: { messageCompressionTokens: 60_000 },
@@ -302,6 +316,8 @@ test('system settings HTTP and RPC require an administrator, valid booleans and 
     { appName: 'a'.repeat(81) },
     { appName: null },
     { appName: 123 },
+    { appLogo: 'https://example.org/logo.png' },
+    { appLogo: '/api/resources/avatars/missing.webp' },
     { messageCompressionTokens: 0 },
     { messageCompressionTokens: -1 },
     { messageCompressionTokens: 1.5 },

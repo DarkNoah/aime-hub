@@ -7,8 +7,8 @@ export function systemSettingsRouter(service?: SystemSettingsService) {
   const desktop = service ? new E2BDesktopService(service) : undefined;
   return p.router({
     branding: p.branding.handler(async () => {
-      const { appName } = await required(service).get();
-      return { appName };
+      const { appName, appLogo } = await required(service).get();
+      return { appName, appLogo };
     }),
     desktop: p.desktop.router({
       test: p.desktop.test.handler(() => required(desktop).test()),

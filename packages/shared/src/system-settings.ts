@@ -24,6 +24,10 @@ export const desktopTimeoutSchema = z.number().int().positive();
 export const systemSettingsSchema = z
   .object({
     appName: z.string().trim().min(1).max(80),
+    appLogo: z
+      .string()
+      .regex(/^\/api\/resources\/avatars\/[a-f0-9]{64}\.webp$/)
+      .nullable(),
     registrationEnabled: z.boolean(),
     requestLoggingEnabled: z.boolean(),
     messageCompressionTokens: z.number().int().positive(),
@@ -38,7 +42,11 @@ export const systemSettingsSchema = z
 
 export type SystemSettings = z.infer<typeof systemSettingsSchema>;
 
-export const appBrandingSchema = systemSettingsSchema.pick({ appName: true });
+export const appBrandingSchema = systemSettingsSchema.pick({
+  appName: true,
+  appLogo: true,
+});
+export type AppBranding = z.infer<typeof appBrandingSchema>;
 
 export const systemSettingsUpdateSchema = systemSettingsSchema
   .omit({ e2bDesktopHasApiKey: true, e2bDesktopManaged: true })
@@ -50,6 +58,7 @@ export type SystemSettingsUpdate = z.infer<typeof systemSettingsUpdateSchema>;
 
 export const defaultSystemSettings: SystemSettings = {
   appName: 'aime hub',
+  appLogo: null,
   registrationEnabled: true,
   requestLoggingEnabled: true,
   messageCompressionTokens: 30_000,

@@ -8,6 +8,7 @@ import type {
   SystemSettingsUpdate,
 } from '@aime/shared/system-settings';
 import { api, apiErrorCode } from '@/lib/rpc';
+import { uploadAvatar } from '@/lib/upload-avatar';
 import { PageHeader } from '@/components/page-header';
 import { LoadingState } from '@/components/loading-state';
 import { Badge } from '@/components/ui/badge';
@@ -22,13 +23,13 @@ import {
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { E2BDesktopSettings } from './components/e2b-desktop-settings';
-import { AppNameSettings } from './components/app-name-settings';
+import { AppBrandingSettings } from './components/app-branding-settings';
 import { MessageCompressionSettings } from './components/message-compression-settings';
 import { useAppBranding } from '@/features/settings/app-branding-context';
 
 export function AdminSettingsPage() {
   const { t } = useTranslation();
-  const { updateAppName } = useAppBranding();
+  const { updateBranding } = useAppBranding();
   const [settings, setSettings] = useState<SystemSettings>();
   const [loadError, setLoadError] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -41,7 +42,7 @@ export function AdminSettingsPage() {
       (value) => {
         if (!controller.signal.aborted) {
           setSettings(value);
-          updateAppName(value.appName);
+          updateBranding(value);
           setLoadError(false);
         }
       },
@@ -50,20 +51,32 @@ export function AdminSettingsPage() {
       },
     );
     return () => controller.abort();
-  }, [revision, updateAppName]);
+  }, [revision, updateBranding]);
 
-  async function updateSettings(body: SystemSettingsUpdate) {
+  async function updateSettings(body: SystemSettingsUpdate, logoFile?: File) {
     if (!settings || changing.current) return false;
     changing.current = true;
     setSaving(true);
     try {
-      const updated = await api.systemSettings.update({ body });
+      const patch = logoFile
+        ? { ...body, appLogo: new URL(await uploadAvatar(logoFile)).pathname }
+        : body;
+      const updated = await api.systemSettings.update({ body: patch });
       setSettings(updated);
-      updateAppName(updated.appName);
+      updateBranding(updated);
       toast.success(t('settings.saved'));
       return true;
     } catch (cause) {
       const code = apiErrorCode(cause);
+      if (
+        code === 'AVATAR_INVALID' ||
+        code === 'AVATAR_TOO_LARGE' ||
+        (code === 'VALIDATION_ERROR' &&
+          (logoFile || body.appLogo !== undefined))
+      ) {
+        toast.error(t('settings.appLogoInvalid'));
+        return false;
+      }
       toast.error(
         t(
           code === 'UNAUTHORIZED'
@@ -95,8 +108,9 @@ export function AdminSettingsPage() {
         description={t('admin.settingsDescription')}
       />
       {settings && (
-        <AppNameSettings
+        <AppBrandingSettings
           appName={settings.appName}
+          appLogo={settings.appLogo}
           saving={saving || loadError}
           onSave={updateSettings}
         />

@@ -1,6 +1,23 @@
 import { cn } from '@/lib/utils';
 
-export function BrandMark({ className }: { className?: string }) {
+export function BrandMark({
+  src,
+  className,
+}: {
+  src?: string | null;
+  className?: string;
+}) {
+  if (src)
+    return (
+      <img
+        src={src}
+        alt=""
+        className={cn(
+          'size-6 shrink-0 rounded-[inherit] object-cover',
+          className,
+        )}
+      />
+    );
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"

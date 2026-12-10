@@ -3043,9 +3043,17 @@ export const en = {
   'admin.settingsHint':
     'Configure default models and thinking mode on the model providers page.',
   'settings.appName': 'Application name',
-  'settings.appNameHint':
-    'Set the name at the top of the sidebar. Changes apply immediately after saving.',
-  'settings.appNameEdit': 'Edit name',
+  'settings.appBranding': 'Application name and logo',
+  'settings.appBrandingHint':
+    'Choose the name and logo shown in the workspace sidebar. The chat welcome screen also uses this logo.',
+  'settings.editBranding': 'Edit',
+  'settings.appLogo': 'Application logo',
+  'settings.uploadLogo': 'Choose image',
+  'settings.resetLogo': 'Restore default logo',
+  'settings.appLogoHint':
+    'JPG, PNG or WebP, up to 10 MB. Images are cropped to a square from the center.',
+  'settings.appLogoInvalid':
+    'Choose a valid JPG, PNG or WebP image up to 10 MB.',
   'settings.appNameLimit':
     'Use 1–80 characters. Leading and trailing spaces are removed.',
   'settings.appNameInvalid': 'Enter an application name with 1–80 characters.',

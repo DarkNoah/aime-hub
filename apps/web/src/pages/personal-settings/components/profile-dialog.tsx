@@ -25,7 +25,7 @@ import { UserAvatar } from '@/components/user-avatar';
 import { authClient } from '@/features/auth/client';
 import { authErrorKey } from '@/features/auth/errors';
 import type { ErrorKey } from '@/i18n/config';
-import { uploadAvatar } from '../api';
+import { uploadAvatar } from '@/lib/upload-avatar';
 
 export function ProfileDialog({
   user,

@@ -1,9 +1,12 @@
 import { createContext, useContext } from 'react';
+import type { AppBranding } from '@aime/shared/system-settings';
 
-export const AppBrandingContext = createContext<{
-  appName: string;
-  updateAppName: (appName: string) => void;
-} | null>(null);
+export const AppBrandingContext = createContext<
+  | (AppBranding & {
+      updateBranding: (branding: AppBranding) => void;
+    })
+  | null
+>(null);
 
 export function useAppBranding() {
   const value = useContext(AppBrandingContext);

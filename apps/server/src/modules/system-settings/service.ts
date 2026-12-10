@@ -20,6 +20,7 @@ const storedSettingsSchema = systemSettingsSchema
     appName: systemSettingsSchema.shape.appName.default(
       defaultSystemSettings.appName,
     ),
+    appLogo: systemSettingsSchema.shape.appLogo.default(null),
     requestLoggingEnabled:
       systemSettingsSchema.shape.requestLoggingEnabled.default(
         defaultSystemSettings.requestLoggingEnabled,

@@ -2774,8 +2774,17 @@ export const zhCN = {
   'admin.settingsTitle': '默认模型',
   'admin.settingsHint': '在模型供应商页面中配置默认模型与思考模式。',
   'settings.appName': '应用名称',
-  'settings.appNameHint': '设置左侧栏顶部显示的名称，保存后立即生效。',
-  'settings.appNameEdit': '修改名称',
+  'settings.appBranding': '应用名称与 Logo',
+  'settings.appBrandingHint':
+    '自定义工作区侧栏的名称和图标。聊天欢迎页也会使用这个图标。',
+  'settings.editBranding': '编辑',
+  'settings.appLogo': '应用 Logo',
+  'settings.uploadLogo': '选择图片',
+  'settings.resetLogo': '恢复默认 Logo',
+  'settings.appLogoHint':
+    '支持 JPG、PNG 和 WebP，最大 10 MB。图片将居中裁剪为正方形。',
+  'settings.appLogoInvalid':
+    '请选择有效的 JPG、PNG 或 WebP 图片，大小不超过 10 MB。',
   'settings.appNameLimit': '支持 1–80 个字符，首尾空格会自动去除。',
   'settings.appNameInvalid': '请输入 1–80 个字符的应用名称。',
   'settings.messageCompression': '消息压缩',

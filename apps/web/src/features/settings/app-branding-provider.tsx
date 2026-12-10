@@ -6,16 +6,26 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { defaultSystemSettings } from '@aime/shared/system-settings';
+import {
+  defaultSystemSettings,
+  type AppBranding,
+} from '@aime/shared/system-settings';
 import { api } from '@/lib/rpc';
 import { AppBrandingContext } from './app-branding-context';
 
 export function AppBrandingProvider({ children }: { children: ReactNode }) {
-  const [appName, setAppName] = useState(defaultSystemSettings.appName);
+  const [branding, setBranding] = useState<AppBranding>({
+    appName: defaultSystemSettings.appName,
+    appLogo: defaultSystemSettings.appLogo,
+  });
   const revision = useRef(0);
-  const updateAppName = useCallback((value: string) => {
+  const updateBranding = useCallback(({ appName, appLogo }: AppBranding) => {
     revision.current += 1;
-    setAppName(value);
+    setBranding((previous) =>
+      previous.appName === appName && previous.appLogo === appLogo
+        ? previous
+        : { appName, appLogo },
+    );
   }, []);
 
   useEffect(() => {
@@ -25,9 +35,9 @@ export function AppBrandingProvider({ children }: { children: ReactNode }) {
       .branding(undefined, { signal: controller.signal })
       .then(
         (value) => {
-          // A slow initial read must not overwrite a name just saved by the administrator.
+          // A slow initial read must not overwrite changes just saved by the administrator.
           if (!controller.signal.aborted && startedAt === revision.current)
-            setAppName(value.appName);
+            setBranding(value);
         },
         () => {},
       );
@@ -35,8 +45,8 @@ export function AppBrandingProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ appName, updateAppName }),
-    [appName, updateAppName],
+    () => ({ ...branding, updateBranding }),
+    [branding, updateBranding],
   );
   return (
     <AppBrandingContext.Provider value={value}>

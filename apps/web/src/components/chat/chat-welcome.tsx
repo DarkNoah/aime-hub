@@ -2,6 +2,8 @@ import { FileText, Search, TerminalSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ConversationEmptyState } from '@/components/ai-elements/conversation';
 import { BrandMark } from '@/components/brand-mark';
+import { useContext } from 'react';
+import { AppBrandingContext } from '@/features/settings/app-branding-context';
 
 const capabilities = [
   {
@@ -19,10 +21,14 @@ const capabilities = [
 
 export function ChatWelcome() {
   const { t } = useTranslation();
+  const appLogo = useContext(AppBrandingContext)?.appLogo;
   return (
     <ConversationEmptyState className="m-auto w-full max-w-2xl gap-0 px-5 py-8 @lg/chat:px-8">
       <span className="mb-6 flex size-12 items-center justify-center rounded-2xl bg-secondary text-primary">
-        <BrandMark className="size-7" />
+        <BrandMark
+          src={appLogo}
+          className={appLogo ? 'size-full bg-background' : 'size-7'}
+        />
       </span>
       <h2 className="text-2xl leading-snug font-semibold @lg/chat:text-3xl">
         {t('chat.welcome')}

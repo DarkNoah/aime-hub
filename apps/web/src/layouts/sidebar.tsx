@@ -47,7 +47,7 @@ import { useAppBranding } from '@/features/settings/app-branding-context';
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useTranslation();
-  const { appName } = useAppBranding();
+  const { appName, appLogo } = useAppBranding();
   const { data, refetch } = useAuthSession();
   const navigate = useNavigate();
   const { plugins } = usePlugins();
@@ -122,7 +122,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="px-5 pt-6 pb-6">
-        <Brand appName={appName} />
+        <Brand appName={appName} appLogo={appLogo} />
       </div>
       <ScrollArea
         className="min-h-0 flex-1"
