@@ -42,7 +42,9 @@ import {
   type ResolvedImageModel,
 } from '../../mastra/tools/image_gen.js';
 import { isValidationError } from '@mastra/core/tools';
-import type { RequestContext } from '@mastra/core/request-context';
+import { RequestContext } from '@mastra/core/request-context';
+import type { Workspace } from '@mastra/core/workspace';
+import { describeToolTest, executeToolTest } from './tool-test.js';
 import type { EnvironmentVariableService } from '../environment-variables/service.js';
 import { readerProxy } from '../../mastra/web/reader-proxy.js';
 import { requestWebResource } from '../../mastra/web/request.js';
@@ -90,6 +92,9 @@ export class ToolService {
       EnvironmentVariableService,
       'getEnv'
     >,
+    private readonly createTestWorkspace?: (
+      userId: string,
+    ) => Promise<Workspace>,
   ) {}
 
   async get(id: ToolId): Promise<ToolConfig> {
@@ -195,6 +200,48 @@ export class ToolService {
   private requireTool(id: string) {
     if (!registeredToolIds.includes(id))
       throw new ProviderError('NOT_FOUND', 404);
+  }
+
+  private async resolveTestTool(
+    id: string,
+    userId: string,
+    signal?: AbortSignal,
+  ) {
+    if (!this.plugins?.ownsTool(id)) this.requireTool(id);
+    const requestContext = new RequestContext();
+    requestContext.set('userId', userId);
+    const [tool] = await this.getTools(
+      {},
+      { context: { requestContext, abortSignal: signal } },
+      {
+        ids: [id],
+        includeRuntimeTools: false,
+      },
+    );
+    if (!tool || tool.id !== id)
+      throw new ProviderError('TOOL_UNAVAILABLE', 409);
+    return { tool, requestContext };
+  }
+
+  async testDefinition(id: string, userId: string, signal?: AbortSignal) {
+    const { tool } = await this.resolveTestTool(id, userId, signal);
+    return describeToolTest(tool);
+  }
+
+  async runTest(
+    id: string,
+    input: Record<string, unknown>,
+    userId: string,
+    signal?: AbortSignal,
+  ) {
+    const { tool, requestContext } = await this.resolveTestTool(
+      id,
+      userId,
+      signal,
+    );
+    return executeToolTest(tool, input, requestContext, signal, () =>
+      this.createTestWorkspace?.(userId),
+    );
   }
 
   async generateImage(prompt: string, signal?: AbortSignal): Promise<Buffer> {

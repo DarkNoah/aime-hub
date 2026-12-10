@@ -21,7 +21,8 @@ const result = await readFileContent(
 `model` 表示当前消费内容的模型及其输入能力。OCR 和语音转写通过依赖注入，
 复用应用已有的供应商设置；`read_file` 和 `extract` 使用同一套 OCR / ASR 解析逻辑。
 两者优先使用「读取文件」工具指定的 OCR 模型，再用系统默认模型。两处都留空时使用本地 PP-OCRv6 tiny，可在任一设置中选择 PP-OCRv6 small。
-本地模型由 `@paddleocr/paddleocr-js` 在服务端 Worker 中通过 WASM 推理，初始化时从官方站点下载权重。PDF 按所选页渲染并识别文字行，输出按原页码组织的 Markdown。
+本地模型使用 `paddleocr` 和 `onnxruntime-node` 在独立的服务端子进程中执行 CPU 推理。`read_file` 和 `extract` 共用一个串行队列和已加载的模型。中止或超时会终止正在处理该任务的子进程，子进程异常退出后，下一项任务会启动新进程。
+首次使用某一规格时下载 PaddlePaddle 官方 ONNX 模型包，校验 SHA-256 并缓存到 `$XDG_CACHE_HOME/paddleocr`（默认 `~/.cache/paddleocr`）。可用 `PADDLEOCR_MODEL_DIR` 指定持久化目录，也可提前放入对应的 `PP-OCRv6_{tiny,small}_{det,rec}_onnx_infer.tar` 以离线使用。PDF 按所选页渲染并识别文字行，输出按原页码组织的 Markdown。
 `transcribe(data, signal)` 接收原始音视频字节，工具层注入的实现负责音频规范化并调用已有 ASR 服务。
 
 | 文件                                             | 结果                                                                   | 动态参数                                                                                      |

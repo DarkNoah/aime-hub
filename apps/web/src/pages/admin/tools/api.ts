@@ -30,3 +30,15 @@ export function toolErrorKey(error: unknown, toolId?: ToolId): TranslationKey {
       return 'errors.generic';
   }
 }
+
+export function toolTestErrorKey(error: unknown): TranslationKey {
+  switch (apiErrorCode(error)) {
+    case 'NOT_FOUND':
+    case 'TOOL_UNAVAILABLE':
+      return 'tools.testUnavailable';
+    case 'TOOL_TEST_REQUIRES_CHAT':
+      return 'tools.testRequiresChat';
+    default:
+      return toolErrorKey(error);
+  }
+}

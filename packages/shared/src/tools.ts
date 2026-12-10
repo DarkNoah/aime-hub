@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { JSONSchema7 } from 'ai';
 
 // Runtime registrations own the catalog; only tools with extra settings need a schema here.
 export const toolIdSchema = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,99}$/);
@@ -95,3 +96,16 @@ export const defaultSpeechConfig = speechConfigSchema.parse({});
 export const defaultTranscriptionsConfig = transcriptionsConfigSchema.parse({});
 export const defaultReadFileConfig = readFileConfigSchema.parse({});
 export const defaultExtractConfig = extractConfigSchema.parse({});
+
+export type ToolInputSchema = JSONSchema7;
+
+export type ToolTestDefinition = {
+  inputSchema: ToolInputSchema;
+  requiresChat: boolean;
+};
+
+export type ToolTestResult = {
+  ok: boolean;
+  durationMs: number;
+  output: unknown;
+};

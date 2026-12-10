@@ -1,13 +1,11 @@
 import { createRequire } from 'node:module';
+import { availableParallelism } from 'node:os';
 import { dirname, join, sep } from 'node:path';
-import { parentPort } from 'node:worker_threads';
-import { PaddleOCR } from '@paddleocr/paddleocr-js';
-import cv from '@techstark/opencv-js';
+import { InferenceSession, Tensor } from 'onnxruntime-node';
+import { PaddleOcrService } from 'paddleocr';
 import sharp from 'sharp';
+import { loadOcrModels } from './paddleocr-models.mjs';
 
-// The browser SDK checks location before initializing. Passing an OpenCV Mat
-// uses its documented image input without DOM decoding in this Node worker.
-globalThis.location ??= new URL('http://localhost/');
 const require = createRequire(import.meta.url);
 const maxImageSide = 2200;
 let currentModel;
@@ -17,25 +15,37 @@ async function pipeline(modelId) {
   if (ocr && currentModel === modelId) return ocr;
   const previous = ocr;
   ocr = undefined;
-  await previous?.dispose();
-  ocr = await PaddleOCR.create({
-    textDetectionModelName: `${modelId}_det`,
-    textRecognitionModelName: `${modelId}_rec`,
-    ortOptions: { backend: 'wasm', numThreads: 1 },
-    fetch: (url) => fetch(url, { signal: AbortSignal.timeout(60_000) }),
+  await previous?.destroy();
+  ocr = await PaddleOcrService.createInstance({
+    modelPreset: modelId,
+    ...(await loadOcrModels(modelId)),
+    ort: {
+      Tensor,
+      InferenceSession: {
+        create: (bytes) =>
+          InferenceSession.create(bytes, {
+            executionProviders: ['cpu'],
+            intraOpNumThreads: Math.min(4, availableParallelism()),
+          }),
+      },
+    },
   });
   currentModel = modelId;
   return ocr;
 }
 
 async function recognize(engine, rgba) {
-  const mat = cv.matFromImageData(rgba);
-  try {
-    const [result] = await engine.predict(mat);
-    return result.items.map(({ text }) => text).join('\n');
-  } finally {
-    mat.delete();
-  }
+  const data = new Uint8Array(
+    rgba.data.buffer,
+    rgba.data.byteOffset,
+    rgba.data.byteLength,
+  );
+  const lines = await engine.recognize({
+    width: rgba.width,
+    height: rgba.height,
+    data,
+  });
+  return lines.map(({ text }) => text).join('\n');
 }
 
 async function readImage(engine, bytes) {
@@ -57,7 +67,8 @@ async function readPdf(engine, bytes, ranges) {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const directory = dirname(require.resolve('pdfjs-dist/package.json'));
   const task = getDocument({
-    data: bytes,
+    // Node IPC preserves Buffers, while PDF.js requires a plain Uint8Array.
+    data: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
     cMapUrl: join(directory, 'cmaps') + sep,
     cMapPacked: true,
     standardFontDataUrl: join(directory, 'standard_fonts') + sep,
@@ -105,15 +116,16 @@ async function readPdf(engine, bytes, ranges) {
   }
 }
 
-parentPort.on('message', async ({ modelId, data, pdf, ranges }) => {
+process.once('disconnect', () => process.exit(0));
+process.on('message', async ({ modelId, data, pdf, ranges }) => {
   try {
     const engine = await pipeline(modelId);
     const markdown = pdf
       ? await readPdf(engine, data, ranges)
       : await readImage(engine, data);
-    parentPort.postMessage({ markdown });
+    process.send({ markdown });
   } catch (error) {
-    parentPort.postMessage({
+    process.send({
       error: error instanceof Error ? error.message : String(error),
     });
   }

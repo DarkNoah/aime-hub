@@ -12,12 +12,35 @@ import {
   enabledToolConfigSchema,
   toolIdSchema,
   type ToolConfig,
+  type ToolTestDefinition,
+  type ToolTestResult,
 } from '../tools.js';
 
 export const toolsContract = {
   list: procedure
     .route({ method: 'GET', path: '/admin/tools', inputStructure: 'detailed' })
     .output(type<ToolConfig[]>()),
+  testDefinition: procedure
+    .route({
+      method: 'GET',
+      path: '/admin/tools/{toolId}/test',
+      inputStructure: 'detailed',
+    })
+    .input(z.object({ params: z.object({ toolId: toolIdSchema }) }))
+    .output(type<ToolTestDefinition>()),
+  runTest: procedure
+    .route({
+      method: 'POST',
+      path: '/admin/tools/{toolId}/test',
+      inputStructure: 'detailed',
+    })
+    .input(
+      z.object({
+        params: z.object({ toolId: toolIdSchema }),
+        body: z.object({ input: z.record(z.string(), z.unknown()) }),
+      }),
+    )
+    .output(type<ToolTestResult>()),
   update: procedure
     .route({
       method: 'PUT',

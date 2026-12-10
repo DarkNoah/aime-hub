@@ -268,7 +268,7 @@ Examples: import { writeFile } from 'node:fs/promises'; await writeFile('output.
   });
 }
 
-function requiresBackgroundDispatch(
+export function requiresBackgroundDispatch(
   tool: Tool<unknown, unknown>,
   input: unknown,
 ) {

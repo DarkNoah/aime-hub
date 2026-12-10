@@ -16,10 +16,12 @@ export default defineConfig({
   external: ['typeorm', 'pg', 'reflect-metadata', 'dotenv', 'zod'],
   sourcemap: true,
   async onSuccess() {
-    await copyFile(
-      new URL('./src/mastra/providers/paddleocr-worker.mjs', import.meta.url),
-      new URL('./dist/paddleocr-worker.mjs', import.meta.url),
-    );
+    for (const file of ['paddleocr-worker.mjs', 'paddleocr-models.mjs']) {
+      await copyFile(
+        new URL(`./src/mastra/providers/${file}`, import.meta.url),
+        new URL(`./dist/${file}`, import.meta.url),
+      );
+    }
     const pluginDestination = new URL(
       './dist/bundled-skills/',
       import.meta.url,

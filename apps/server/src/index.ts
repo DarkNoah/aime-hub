@@ -47,7 +47,11 @@ import { migrateAgentSkillReferences } from './modules/agents/skill-reference-mi
 import { LocalAgentService } from './modules/agents/local-service.js';
 import { syncBuiltinSkills } from './modules/skills/builtin.js';
 import { EnvironmentVariableService } from './modules/environment-variables/service.js';
-import { projectAgentMounts } from './modules/threads/workspace.js';
+import {
+  createPersonalSharedDirectory,
+  getWorkspace,
+  projectAgentMounts,
+} from './modules/threads/workspace.js';
 import { ToolService } from './modules/tools/service.js';
 import { AgentService } from './modules/agents/service.js';
 import { McpService } from './modules/mcp/service.js';
@@ -277,6 +281,16 @@ const tools: ToolService = new ToolService(
   audio,
   () => issues,
   environmentVariables,
+  async (userId) =>
+    getWorkspace(
+      workspaceRoot,
+      userId,
+      await createPersonalSharedDirectory(workspaceRoot, userId),
+      undefined,
+      [],
+      undefined,
+      environmentVariables,
+    ),
 );
 const localAgents = new LocalAgentService(workspaceRoot, projects);
 const agents = new AgentService(

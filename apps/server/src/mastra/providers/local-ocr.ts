@@ -1,6 +1,6 @@
+import { fork, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
-import { Worker } from 'node:worker_threads';
 import { modelReference, type AvailableProvider } from '@aime/shared/providers';
 import { withAbortSignal } from '../../lib/abort.js';
 import { pageSelection } from '../../modules/files/content/selection.js';
@@ -13,7 +13,7 @@ type LocalOcrModelId = (typeof modelIds)[number];
 export const defaultLocalOcrReference = modelReference(providerId, modelIds[0]);
 export const localOcrProvider: AvailableProvider = {
   id: providerId,
-  name: 'PaddleOCR (Local WASM)',
+  name: 'PaddleOCR (Server CPU)',
   type: 'paddleocr',
   enabled: true,
   models: modelIds.map((id) => ({
@@ -39,18 +39,25 @@ export function isLocalOcrReference(reference: string) {
 
 type Job = {
   modelId: LocalOcrModelId;
-  data: Uint8Array<ArrayBuffer>;
+  data: Uint8Array;
   pdf: boolean;
   ranges?: number[][];
 };
 type Reply = { markdown: string } | { error: string };
 
-let worker: Worker | undefined;
+let worker: ChildProcess | undefined;
 let previousJob = Promise.resolve();
 
 function startWorker() {
-  const instance = new Worker(
+  // Isolate the native ONNX addon so aborting a session cannot terminate the server.
+  const instance = fork(
     new URL('./paddleocr-worker.mjs', import.meta.url),
+    [],
+    {
+      execArgv: [],
+      serialization: 'advanced',
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+    },
   );
   worker = instance;
   instance.on('error', () => {
@@ -64,11 +71,12 @@ function startWorker() {
 
 async function runJob(job: Job, signal: AbortSignal) {
   signal.throwIfAborted();
-  const instance = worker ?? startWorker();
+  const instance = worker?.connected ? worker : startWorker();
   instance.ref();
+  instance.channel?.ref();
   const stop = () => {
     if (worker === instance) worker = undefined;
-    void instance.terminate();
+    instance.kill('SIGKILL');
   };
   signal.addEventListener('abort', stop, { once: true });
   let receive: ((reply: Reply) => void) | undefined;
@@ -89,14 +97,21 @@ async function runJob(job: Job, signal: AbortSignal) {
           instance.once('message', receive);
           instance.once('error', fail);
           instance.once('exit', exit);
-          instance.postMessage(job, [job.data.buffer]);
+          instance.once('disconnect', exit);
+          instance.send(job, (error) => {
+            if (error) reject(error);
+          });
         }),
     );
   } finally {
     signal.removeEventListener('abort', stop);
     if (receive) instance.off('message', receive);
     if (fail) instance.off('error', fail);
-    if (exit) instance.off('exit', exit);
+    if (exit) {
+      instance.off('exit', exit);
+      instance.off('disconnect', exit);
+    }
+    instance.channel?.unref();
     instance.unref();
   }
 }
@@ -123,7 +138,7 @@ export function localOcrModel(reference: string): OcrModel | undefined {
         return runJob(
           {
             modelId,
-            data: new Uint8Array(input.data),
+            data: input.data,
             pdf: extname(input.fileName).toLowerCase() === '.pdf',
             ranges: selection
               ?.split(',')

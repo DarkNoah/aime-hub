@@ -1413,7 +1413,7 @@ export const en = {
   'tools.ocrModel': 'OCR model',
   'tools.selectOcrModel': 'Use default OCR model',
   'tools.ocrModelHint':
-    'Uses the system OCR default when no model is selected. A blank system default uses local PP-OCRv6 tiny (WASM).',
+    'Uses the system OCR default when no model is selected. A blank system default runs PP-OCRv6 tiny on the server CPU.',
   'tools.ocrProviderHint':
     'PDF, Word and presentations become Markdown; spreadsheets show worksheet samples. Images include OCR text and image data when the current model supports images. Audio/video use the transcription tool model or default ASR model.',
   'tools.invalidOcrModel':
@@ -1569,6 +1569,28 @@ export const en = {
     'Manage built-in tools inherited by agents, including availability and runtime settings. Individual agents can turn off tools.',
   'tools.toggle': 'Enable or disable {{name}}',
   'agents.toolsManaged': 'Inherits global tools',
+  'tools.runTest': 'Run test',
+  'tools.testHint':
+    'Runs the tool as your account. File paths use your personal shared folder. Each test starts a separate session.',
+  'tools.testRequiresChat':
+    'Run this tool in a chat to use conversation interactions or background tasks.',
+  'tools.testUnavailable':
+    'This tool is disabled or unavailable to your account.',
+  'tools.testRunning': 'Running…',
+  'tools.testResult': 'Result',
+  'tools.testSuccess': 'Success',
+  'tools.testFailed': 'Test failed',
+  'tools.testCancelled': 'Test cancelled',
+  'tools.inputParameters': 'Input parameters',
+  'tools.noParameters': 'This tool takes no parameters.',
+  'tools.arrayItem': 'Item {{count}}',
+  'tools.removeItem': 'Remove item {{count}}',
+  'tools.addItem': 'Add item',
+  'tools.includeParameter': 'Set parameter',
+  'tools.omitParameter': 'Omit parameter',
+  'tools.chooseValue': 'Select a value',
+  'tools.omitted': 'Unspecified',
+  'tools.invalidJson': 'Enter valid JSON.',
   'tools.listTitle': 'Available tools',
   'tools.webSearch': 'Web search',
   'tools.searchDescription':

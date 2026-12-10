@@ -1,16 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
-import {
-  Globe,
-  ImagePlus,
-  FileScan,
-  FileJson,
-  AudioLines,
-  Wrench,
-  Settings2,
-  RefreshCw,
-} from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ToolConfig } from '@aime/shared/tools';
 import type { ProviderSummary } from '@aime/shared/providers';
@@ -18,25 +9,15 @@ import type { TranslationKey } from '@/i18n/config';
 import { api } from '@/lib/rpc';
 import { PageHeader } from '@/components/page-header';
 import { LoadingState } from '@/components/loading-state';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemGroup,
-  ItemMedia,
-  ItemTitle,
-} from '@/components/ui/item';
+import { ToolCard } from './components/tool-card';
+import { ToolTestDialog } from './components/tool-test-dialog';
 import { WebToolDialog } from './components/web-tool-dialog';
 import { ModelToolDialog } from './components/model-tool-dialog';
 import { toolErrorKey } from './api';
-import { toolDefinitions } from './definitions';
 
 export function AdminToolsPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [data, setData] = useState<{
     tools: ToolConfig[];
     providers: ProviderSummary[];
@@ -45,6 +26,7 @@ export function AdminToolsPage() {
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<ToolConfig>();
+  const [testing, setTesting] = useState<ToolConfig>();
   const [pending, setPending] = useState<Set<string>>(new Set());
   const changing = useRef(new Set<string>());
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -126,7 +108,7 @@ export function AdminToolsPage() {
         <Button
           variant="ghost"
           size="icon"
-          disabled={loading || !!selected || pending.size > 0}
+          disabled={loading || !!selected || !!testing || pending.size > 0}
           onClick={refresh}
           aria-label={t('tools.refresh')}
         >
@@ -151,147 +133,34 @@ export function AdminToolsPage() {
       {loading && !data ? (
         <LoadingState />
       ) : data ? (
-        <ItemGroup className="rounded-xl border bg-card">
-          {data.tools.map((tool) => {
-            const definition =
-              tool.kind === 'builtin' ? undefined : toolDefinitions[tool.kind];
-            const titleKey = `agents.tool.${tool.id}` as Extract<
-              TranslationKey,
-              `agents.tool.${string}`
-            >;
-            const title = definition
-              ? t(definition.title)
-              : i18n.exists(titleKey)
-                ? String(t(titleKey))
-                : tool.id;
-            const provider =
-              tool.kind === 'web_search' || tool.kind === 'web_fetch'
-                ? data.providers.find(
-                    (item) => item.id === tool.config.providerId,
-                  )
-                : undefined;
-            return (
-              <Item key={tool.id} role="listitem" className="gap-4 p-5">
-                <ItemMedia variant="icon">
-                  {tool.kind === 'image_gen' ? (
-                    <ImagePlus />
-                  ) : tool.kind === 'extract' ? (
-                    <FileJson />
-                  ) : tool.kind === 'read_file' ? (
-                    <FileScan />
-                  ) : tool.kind === 'speech' ||
-                    tool.kind === 'transcriptions' ? (
-                    <AudioLines />
-                  ) : tool.kind === 'builtin' ? (
-                    <Wrench />
-                  ) : (
-                    <Globe />
-                  )}
-                </ItemMedia>
-                <ItemContent className="min-w-0">
-                  <ItemTitle>
-                    {title}
-                    <Badge
-                      variant={tool.config.enabled ? 'secondary' : 'outline'}
-                    >
-                      {t(
-                        tool.config.enabled
-                          ? 'tools.enabled'
-                          : 'tools.disabled',
-                      )}
-                    </Badge>
-                  </ItemTitle>
-                  <ItemDescription className="line-clamp-2">
-                    {definition ? t(definition.description) : tool.description}
-                  </ItemDescription>
-                  <code className="mt-1 block text-xs text-muted-foreground">
-                    {tool.id}
-                  </code>
-                  {tool.kind === 'image_gen' ||
-                  tool.kind === 'extract' ||
-                  tool.kind === 'read_file' ||
-                  tool.kind === 'speech' ||
-                  tool.kind === 'transcriptions' ? (
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {tool.config.model ??
-                        t(
-                          tool.kind === 'extract'
-                            ? 'tools.defaultExtractModel'
-                            : tool.kind === 'read_file'
-                              ? 'tools.selectOcrModel'
-                              : tool.kind === 'transcriptions'
-                                ? 'tools.defaultTranscriptionsModel'
-                                : tool.kind === 'speech'
-                                  ? 'tools.defaultSpeechModel'
-                                  : 'tools.defaultImageModel',
-                        )}
-                      {tool.kind !== 'speech' && (
-                        <>
-                          {' '}
-                          ·{' '}
-                          {t('tools.imageSummary', {
-                            seconds: tool.config.timeoutMs / 1000,
-                          })}
-                        </>
-                      )}
-                    </p>
-                  ) : tool.kind === 'web_search' ||
-                    tool.kind === 'web_fetch' ? (
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {provider?.name ??
-                        t(
-                          tool.config.providerId
-                            ? toolDefinitions[tool.kind].missingProvider
-                            : toolDefinitions[tool.kind].localLabel,
-                        )}{' '}
-                      ·{' '}
-                      {t(
-                        tool.kind === 'web_search'
-                          ? 'tools.summary'
-                          : 'tools.fetchSummary',
-                        {
-                          count:
-                            tool.kind === 'web_search'
-                              ? tool.config.numResults
-                              : tool.config.maxChars,
-                          seconds: tool.config.timeoutMs / 1000,
-                        },
-                      )}
-                    </p>
-                  ) : null}
-                </ItemContent>
-                <ItemActions className="ml-auto">
-                  {definition && (
-                    <Button
-                      variant="outline"
-                      disabled={loading || pending.has(tool.id)}
-                      onClick={(event) => {
-                        trigger.current = event.currentTarget;
-                        setSelected(tool);
-                      }}
-                    >
-                      <Settings2 />
-                      {t(definition.configure)}
-                    </Button>
-                  )}
-                  <Switch
-                    checked={tool.config.enabled}
-                    disabled={
-                      loading ||
-                      pending.has(tool.id) ||
-                      selected?.id === tool.id
-                    }
-                    aria-label={t('tools.toggle', { name: title })}
-                    onCheckedChange={(enabled) =>
-                      void setEnabled(tool, enabled)
-                    }
-                  />
-                </ItemActions>
-              </Item>
-            );
-          })}
-        </ItemGroup>
+        <div role="list" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {data.tools.map((tool) => (
+            <ToolCard
+              key={tool.id}
+              tool={tool}
+              providers={data.providers}
+              busy={loading || pending.has(tool.id)}
+              onToggle={(enabled) => void setEnabled(tool, enabled)}
+              onConfigure={(button) => {
+                trigger.current = button;
+                setSelected(tool);
+              }}
+              onTest={(button) => {
+                trigger.current = button;
+                setTesting(tool);
+              }}
+            />
+          ))}
+        </div>
       ) : null}
+      {testing && (
+        <ToolTestDialog
+          key={testing.id}
+          tool={testing}
+          onClose={() => setTesting(undefined)}
+          restoreFocus={() => trigger.current?.focus()}
+        />
+      )}
       {selected?.kind === 'image_gen' ||
       selected?.kind === 'extract' ||
       selected?.kind === 'read_file' ||
