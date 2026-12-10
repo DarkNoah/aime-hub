@@ -215,7 +215,11 @@ export function ModelDefaultsSection({
                         id={`defaults-${field}`}
                         label={t(`defaults.${field}`)}
                         modelType={defaultModelTypes[field]}
-                        noneLabel={t('defaults.none')}
+                        noneLabel={t(
+                          field === 'ocrModel'
+                            ? 'defaults.ocrAutomatic'
+                            : 'defaults.none',
+                        )}
                         emptyHint={t(
                           field === 'imageModel'
                             ? 'defaults.noImages'

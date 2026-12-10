@@ -1,4 +1,8 @@
 import { createProviderInstance } from '../../mastra/providers/registry.js';
+import {
+  defaultLocalOcrReference,
+  localOcrModel,
+} from '../../mastra/providers/local-ocr.js';
 import type { ResolveIssues } from '../../mastra/tools/issue.js';
 import type { McpService } from '../mcp/service.js';
 import {
@@ -300,12 +304,12 @@ export class ToolService {
   }
 
   private async ocrModel(selected: string | null): Promise<ResolvedOcrModel> {
-    const reference = selected ?? (await this.providers.getDefaults()).ocrModel;
-    if (!reference)
-      throw new ReadFileError(
-        'OCR_NOT_CONFIGURED',
-        'Select an OCR model in read_file tool settings or set the default OCR model.',
-      );
+    const reference =
+      selected ??
+      (await this.providers.getDefaults()).ocrModel ??
+      defaultLocalOcrReference;
+    const local = localOcrModel(reference);
+    if (local) return { reference, model: local };
     try {
       const model = await this.providers.getModel(reference);
       if (!model.enabled || !modelSupportsType(model, 'ocr'))

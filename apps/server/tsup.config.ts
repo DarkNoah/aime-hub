@@ -1,5 +1,5 @@
 import { defineConfig } from 'tsup';
-import { rm } from 'node:fs/promises';
+import { copyFile, rm } from 'node:fs/promises';
 import { copyBuiltinSkillFiles } from './src/modules/skills/builtin.js';
 
 export default defineConfig({
@@ -16,6 +16,10 @@ export default defineConfig({
   external: ['typeorm', 'pg', 'reflect-metadata', 'dotenv', 'zod'],
   sourcemap: true,
   async onSuccess() {
+    await copyFile(
+      new URL('./src/mastra/providers/paddleocr-worker.mjs', import.meta.url),
+      new URL('./dist/paddleocr-worker.mjs', import.meta.url),
+    );
     const pluginDestination = new URL(
       './dist/bundled-skills/',
       import.meta.url,

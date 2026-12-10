@@ -195,6 +195,21 @@ export async function parseFileContent(
           throw error;
       }
       signal.throwIfAborted();
+      if (metadata.kind === 'pdf' && resolved?.model.local) {
+        try {
+          const text = await pdfText(data, pageRanges, signal, {
+            requireAllPages: true,
+          });
+          if (text) return { ...textResult(text), textSource: 'pdf-text' };
+        } catch (error) {
+          signal.throwIfAborted();
+          if (
+            error instanceof FileContentError &&
+            error.code === 'INVALID_PAGE_RANGES'
+          )
+            throw error;
+        }
+      }
       if (resolved) {
         try {
           const selectLocally =
@@ -230,7 +245,11 @@ export async function parseFileContent(
             error.code === 'INVALID_PAGE_RANGES'
           )
             throw error;
-          if (metadata.kind !== 'pdf' && !options.skipOcrErrors) {
+          if (
+            metadata.kind !== 'pdf' &&
+            !options.skipOcrErrors &&
+            !(resolved.model.local && images?.length)
+          ) {
             if (error instanceof FileContentError) throw error;
             throw new FileContentError(
               'OCR_FAILED',
@@ -263,9 +282,11 @@ export async function parseFileContent(
             ...textResult(''),
             images,
             warnings: [
-              parameters.image_zoom !== undefined
-                ? '未配置 OCR 模型，已提供选定区域放大后的图片供当前模型读取。'
-                : '未配置 OCR 模型，已提供原始图片供当前模型读取。',
+              ...warnings,
+              (resolved ? '' : '未配置 OCR 模型，') +
+                (parameters.image_zoom !== undefined
+                  ? '已提供选定区域放大后的图片供当前模型读取。'
+                  : '已提供原始图片供当前模型读取。'),
             ],
           };
         throw new FileContentError(

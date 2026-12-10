@@ -1413,11 +1413,11 @@ export const en = {
   'tools.ocrModel': 'OCR model',
   'tools.selectOcrModel': 'Use default OCR model',
   'tools.ocrModelHint':
-    'Uses the system OCR default when no model is selected. Text, Office and text PDFs work without OCR. Images and scans support MinerU and PaddleOCR.',
+    'Uses the system OCR default when no model is selected. A blank system default uses local PP-OCRv6 tiny (WASM).',
   'tools.ocrProviderHint':
     'PDF, Word and presentations become Markdown; spreadsheets show worksheet samples. Images include OCR text and image data when the current model supports images. Audio/video use the transcription tool model or default ASR model.',
   'tools.invalidOcrModel':
-    'Select an available MinerU or PaddleOCR model from an enabled provider.',
+    'Select a local model or an available OCR model from an enabled provider.',
   'chat.viewFile.loading': 'Parsing file…',
   'chat.viewFile.empty': 'No text was recognized.',
   'chat.viewFile.truncated': 'Content truncated',
@@ -3344,6 +3344,7 @@ export const en = {
   'modelSelector.emptyHint': 'There are no models to choose from.',
   'defaults.autoSave': 'Auto-save',
   'defaults.ocrModel': 'Document recognition (OCR)',
+  'defaults.ocrAutomatic': 'Automatic (local PP-OCRv6 tiny)',
   'defaults.webSearchProviderId': 'Web search',
   'defaults.webFetchProviderId': 'Web fetch',
   'defaults.group.conversation': 'Chat & reasoning',

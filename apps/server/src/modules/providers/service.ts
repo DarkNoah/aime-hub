@@ -32,6 +32,12 @@ import {
 import { ProviderError, requestProviderJson } from './network.js';
 import type { requestWebResource } from '../../mastra/web/request.js';
 import type { ProviderConfig } from '../../mastra/providers/base-provider.js';
+import {
+  defaultLocalOcrReference,
+  isLocalOcrReference,
+  localOcrModel,
+  localOcrProvider,
+} from '../../mastra/providers/local-ocr.js';
 
 const settingsId = 'models';
 const modelKeys = defaultModelKeys;
@@ -257,7 +263,8 @@ export class ProviderService {
               limitContext: model.limitContext,
               limitOutput: model.limitOutput,
             })),
-        })),
+        }))
+        .concat(localOcrProvider),
     };
   }
   private async getProviderRecord(id: string) {
@@ -380,9 +387,15 @@ export class ProviderService {
     return provider.transcriptionModel(modelId);
   }
   async getOcrModel(reference?: string) {
+    const ref =
+      reference ??
+      (await this.getDefaults()).ocrModel ??
+      defaultLocalOcrReference;
+    const local = localOcrModel(ref);
+    if (local) return local;
     const { provider, modelId } = await this.resolveDefaultModel(
       'ocrModel',
-      reference,
+      ref,
     );
     return provider.ocrModel(modelId);
   }
@@ -587,6 +600,7 @@ export class ProviderService {
       for (const key of modelKeys) {
         const ref = input[key];
         if (!ref) continue;
+        if (key === 'ocrModel' && isLocalOcrReference(ref)) continue;
         const slash = ref.indexOf('/');
         if (slash < 1) throw new ProviderError('INVALID_MODEL');
         const providerId = ref.slice(0, slash);

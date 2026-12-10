@@ -29,6 +29,7 @@ export type OcrResult = {
 export interface OcrModel {
   readonly provider: string;
   readonly modelId: string;
+  readonly local?: boolean;
   readonly supportsPageRanges?: boolean;
   doOCR(options: OcrOptions): Promise<OcrResult>;
 }

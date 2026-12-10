@@ -114,3 +114,15 @@ test('explicit Xinference OCR config is accepted; unsupported providers and inva
     assert.equal(invalid.saved(), undefined);
   }
 });
+
+test('read_file accepts both local OCR models without a provider record', async () => {
+  const f = fixture('newapi');
+  for (const tier of ['tiny', 'small']) {
+    const model = `local-paddleocr/PP-OCRv6_${tier}`;
+    await f.service.update('read_file', { ...defaultReadFileConfig, model });
+    assert.deepEqual(f.saved(), {
+      id: 'tool:read_file',
+      value: { ...defaultReadFileConfig, model },
+    });
+  }
+});

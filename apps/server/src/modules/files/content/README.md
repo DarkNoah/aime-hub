@@ -20,6 +20,8 @@ const result = await readFileContent(
 
 `model` 表示当前消费内容的模型及其输入能力。OCR 和语音转写通过依赖注入，
 复用应用已有的供应商设置；`read_file` 和 `extract` 使用同一套 OCR / ASR 解析逻辑。
+两者优先使用「读取文件」工具指定的 OCR 模型，再用系统默认模型。两处都留空时使用本地 PP-OCRv6 tiny，可在任一设置中选择 PP-OCRv6 small。
+本地模型由 `@paddleocr/paddleocr-js` 在服务端 Worker 中通过 WASM 推理，初始化时从官方站点下载权重。PDF 按所选页渲染并识别文字行，输出按原页码组织的 Markdown。
 `transcribe(data, signal)` 接收原始音视频字节，工具层注入的实现负责音频规范化并调用已有 ASR 服务。
 
 | 文件                                             | 结果                                                                   | 动态参数                                                                                      |
@@ -27,7 +29,7 @@ const result = await readFileContent(
 | UTF-8 文本、Markdown、HTML、CSV、JSON 等平面文件 | 原文本，保留 BOM、换行及空白                                           | 无                                                                                            |
 | WAV、MP3、M4A、OGG、AAC、FLAC 等音频             | STT 文本                                                               | 无                                                                                            |
 | 图片                                             | OCR 文本；当前模型支持图片时同时返回 `images`，含 base64、MIME、文件名 | `image_base64: false` 可关闭图片附带；`image_zoom: { x, y, w, h, scale? }` 裁剪放大                                                          |
-| PDF                                              | Markdown，优先配置的 OCR；未配置 OCR 时解析文字层                      | `pdf_pages: "1-3,5"` 或页码数组                                                               |
+| PDF                                              | Markdown，内置 OCR 优先使用完整的文字层；远程模型优先 OCR              | `pdf_pages: "1-3,5"` 或页码数组                                                               |
 | DOCX、ODT、RTF、EPUB 等                          | Markdown                                                               | 无                                                                                            |
 | XLSX、ODS                                        | 工作表样例 Markdown，附原始行列坐标、工作表大小和样例范围              | `excel_sheet`: 名称或从 1 开始的序号；`excel_range: "A1:D20"`；`excel_rows`: 正整数或 `"all"` |
 | PPTX、ODP                                        | 按幻灯片组织的 Markdown                                                | `ppt_slides: "1-3,5"` 或页码数组                                                              |
@@ -36,7 +38,7 @@ const result = await readFileContent(
 共用层没有字符数和行数裁剪。Excel 默认取每张表前 20 个非空行，`sheets[].sampled`
 明确标记样例；指定 `excel_rows: "all"` 读取所选范围全部数据。
 `extract` 和知识库默认指定全量，`read_file` 默认样例。
-PDF 即使传入 `encoding` 也始终优先 OCR；OCR 配置不可用、识别报错或返回空文字时，所有调用方（包括 `extract`）均回退到本地文字层，并保留安全提示。用户中止和整体超时不触发兜底。
+内置 OCR 先检查所选 PDF 页的文字层，任一页没有可读文字时执行本地识别。远程模型优先 OCR。`encoding` 不影响 PDF 解析。OCR 配置不可用、识别报错或返回空文字时，所有调用方（包括 `extract`）均回退到本地文字层，并保留安全提示。用户中止和整体超时不触发兜底。
 PDF 本地文字提取使用 PDF.js 及其随包提供的 CMap、标准字体资源，支持未嵌入字体的中文发票；输出带页码标题的文字，不保证恢复 OCR 的表格布局。
 若 OCR 接口不支持页码选择，先在内存中提取所选 PDF 页面再上传；本地文字兜底仍使用原始 PDF 和相同页码范围。
 PDF 页码统一放在 `parameters.pdf_pages`，`read_file` 不再提供顶层 `page_ranges`。
@@ -64,10 +66,10 @@ OCR 正文单独用 `<ocr-content>` / `</ocr-content>` 包裹，其他来源正�
 共用层保留输入、解压和解析安全限制：文件最多 200 MB，解压最多 64 MB / 5,000 条目，
 解析器报告不完整内容时失败而非返回静默截断的文本。
 中止信号会立即停止等待并传递到解析器、下载、OCR 和 ASR。
-扫描 PDF 需要配置 OCR；图片未配置 OCR 时仅在当前模型支持图片输入的情况下返回图片，
+扫描 PDF 需要可用的 OCR；图片未配置 OCR 时仅在当前模型支持图片输入的情况下返回图片，
 并附明确的 OCR 缺失提示。原始多模态图片支持 PNG/JPEG/GIF/WebP，其他支持的图片格式使用 OCR。
 `read_file` 设置内部选项 `skipOcrErrors: true`：OCR 未配置、不可用或识别报错时跳过，
 PDF 继续读取本地文字层，图片在当前模型支持时附带图片（指定区域时返回处理后的图片）；没有可读内容时返回元信息和明确提示。
 回退提示通过 `warnings` 返回，不包含供应商原始错误。用户中止和工具整体超时仍立即停止。
-图片的其他调用方默认保留严格的 OCR 错误处理；PDF 始终优先 OCR、失败后本地转文本。
+图片的其他调用方保留远程 OCR 的错误处理；本地 OCR 失败时，支持图片输入的模型可直接读取图片。
 旧版 DOC/XLS/PPT 需先转换为新版 Office 或 PDF。

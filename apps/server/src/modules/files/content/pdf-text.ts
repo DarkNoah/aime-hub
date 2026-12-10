@@ -11,6 +11,7 @@ export async function pdfText(
   data: Uint8Array,
   selection: string | undefined,
   signal: AbortSignal,
+  { requireAllPages = false } = {},
 ) {
   return withAbortSignal(signal, async () => {
     const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -71,6 +72,7 @@ export async function pdfText(
         }
         const text = fragments.join('').trim();
         if (text) pages.push(`## Page ${index}\n\n${text}`);
+        else if (requireAllPages) return '';
       }
       signal.throwIfAborted();
       return pages.join('\n\n');

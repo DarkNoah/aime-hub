@@ -89,6 +89,39 @@ test('PDF OCR errors and empty results fall back to selected local text even in 
   }
 });
 
+test('local OCR reads the PDF text layer when every selected page has text', async () => {
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawText('Page with embedded text');
+  pdf.addPage();
+  const data = await pdf.save();
+  let calls = 0;
+  const dependencies = {
+    resolveOcr: async () => ({
+      model: {
+        provider: 'local-paddleocr',
+        modelId: 'PP-OCRv6_tiny',
+        local: true,
+        doOCR: async () => {
+          calls++;
+          return { markdown: 'Recognized scan', taskId: 'scan' };
+        },
+      },
+    }),
+  };
+  const input = { fileName: 'report.pdf', data };
+  const text = await parseFileContent(
+    input,
+    { parameters: { pdf_pages: '1' } },
+    dependencies,
+  );
+  assert.equal(text.textSource, 'pdf-text');
+  assert.match(text.text, /Page with embedded text/);
+  assert.equal(calls, 0);
+  const mixed = await parseFileContent(input, {}, dependencies);
+  assert.equal(mixed.textSource, 'ocr');
+  assert.equal(calls, 1);
+});
+
 test('invalid PDF page selections and cancellation never fall through to full-document OCR', async () => {
   let calls = 0;
   const dependencies = {

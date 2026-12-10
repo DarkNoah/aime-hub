@@ -1297,11 +1297,10 @@ export const zhCN = {
   'tools.ocrModel': 'OCR 模型',
   'tools.selectOcrModel': '使用系统默认 OCR 模型',
   'tools.ocrModelHint':
-    '未单独选择时使用系统默认 OCR 模型。文本、Office 和文字型 PDF 无需 OCR；图片及扫描件支持 MinerU 和 PaddleOCR。',
+    '未单独选择时使用系统默认 OCR 模型。系统默认留空时使用本地 PP-OCRv6 tiny（WASM）。',
   'tools.ocrProviderHint':
     'PDF、Word 和演示文稿转为 Markdown，表格返回工作表样例。图片保留 OCR 文本，当前模型支持图片输入时同时附带图片。音视频使用语音转写工具所选模型或默认 ASR 模型。',
-  'tools.invalidOcrModel':
-    '请选择已启用供应商中的可用 MinerU 或 PaddleOCR 模型。',
+  'tools.invalidOcrModel': '请选择本地模型，或已启用供应商中的可用 OCR 模型。',
   'chat.viewFile.loading': '正在解析文件…',
   'chat.viewFile.empty': '未识别到文字。',
   'chat.viewFile.truncated': '内容已截断',
@@ -3058,6 +3057,7 @@ export const zhCN = {
   'modelSelector.emptyHint': '当前没有可供选择的模型。',
   'defaults.autoSave': '自动保存',
   'defaults.ocrModel': '文档识别模型（OCR）',
+  'defaults.ocrAutomatic': '自动（本地 PP-OCRv6 tiny）',
   'defaults.webSearchProviderId': '网页搜索',
   'defaults.webFetchProviderId': '网页获取',
   'defaults.group.conversation': '对话与推理',
