@@ -42,7 +42,7 @@ import { DrawingSelectionToolbar } from './drawings/selection-toolbar';
 import { NoteEditor } from './drawings/note-editor';
 import { EMPTY_DRAWING_STATE, type Drawing } from './drawings/model';
 import { ChartReadout, type ChartReadoutHandle } from './chart-readout';
-import { pricePrecision } from './readout-format';
+import { pricePrecision, readoutTime } from './readout-format';
 import { barLabelTime, barStartTime } from './chart-time';
 import {
   paperTradeMarkers,
@@ -252,17 +252,12 @@ export function MarketChart({
   );
   useEffect(() => {
     if (!container.current) return;
-    const formatter = new Intl.DateTimeFormat('zh-CN', {
-      timeZone: 'Asia/Shanghai',
-      year: duration >= 86400 ? 'numeric' : undefined,
-      month: intraday ? undefined : '2-digit',
-      day: intraday || duration === MONTH_DURATION ? undefined : '2-digit',
-      hour: duration < 86400 ? '2-digit' : undefined,
-      minute: duration < 86400 ? '2-digit' : undefined,
-      hour12: false,
-    });
-    const formatTime = (time: number) =>
-      formatter.format(new Date(time * 1000));
+    const formatTime = (time: number) => {
+      const label = readoutTime(time);
+      if (intraday) return label.slice(11);
+      if (duration < 86400) return label.slice(5);
+      return label.slice(0, duration === MONTH_DURATION ? 7 : 10);
+    };
     const api = createChart(container.current, {
       autoSize: true,
       layout: { attributionLogo: true },
