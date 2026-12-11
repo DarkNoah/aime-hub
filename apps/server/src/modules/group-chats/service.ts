@@ -65,6 +65,11 @@ export type GroupChatLifecycle = {
     previous: GroupChatAgent,
     next: GroupChatAgent,
   ): Promise<void>;
+  controlAgent?(
+    userId: string,
+    agent: GroupChatAgent,
+    action: 'retry' | 'stop',
+  ): Promise<void>;
   validateAgent?(
     userId: string,
     room: GroupChat,
@@ -1329,7 +1334,7 @@ export class GroupChatService {
             ? previous.idleWakeHours
             : parsed.idleWakeHours;
         const rows: GroupChatAgent[] = await manager.query(
-          `WITH updated AS (UPDATE group_chat_agents SET name=$3,settings=$4,enabled=$5,error=NULL,
+          `WITH updated AS (UPDATE group_chat_agents SET name=$3,settings=$4,enabled=$5,
             idle_since=CASE WHEN idle_wake_hours IS DISTINCT FROM $6::double precision AND status<>'running' THEN now() ELSE idle_since END,
             idle_wake_hours=$6,additional_prompt=$7 WHERE room_id=$1 AND id=$2 RETURNING ${agentColumns}) SELECT * FROM updated`,
           [
@@ -1365,6 +1370,56 @@ export class GroupChatService {
       );
     });
     return next;
+  }
+
+  async controlAgent(
+    userId: string,
+    roomId: string,
+    memberId: string,
+    action: 'retry' | 'stop',
+  ): Promise<GroupChatAgent> {
+    return this.lifecycleLocked(roomId, async () => {
+      const target = await this.database.transaction(async (manager) => {
+        if (!(await this.access(userId, roomId, manager, true)).canManage)
+          throw new ORPCError('FORBIDDEN');
+        const [agent]: (GroupChatAgent & {
+          failedEventVersion: string | null;
+        })[] = await manager.query(
+          `SELECT ${agentColumns}, failed_event_version AS "failedEventVersion"
+             FROM group_chat_agents WHERE room_id=$1 AND id=$2 AND NOT deleting`,
+          [roomId, memberId],
+        );
+        if (!agent) throw new ORPCError('NOT_FOUND');
+        if (
+          !agent.enabled ||
+          agent.status !== (action === 'retry' ? 'failed' : 'running')
+        )
+          throw new ORPCError('CONFLICT');
+        if (action === 'retry' && agent.failedEventVersion) {
+          // A rejected submission has no thread turn to resume. Keep its input ID and author.
+          const cleared = await manager.query(
+            `WITH rescheduled AS (UPDATE group_chat_events
+                SET status='pending', due_at=now(), lease_until=NULL, error=NULL, attempts=0
+                WHERE agent_id=$1 AND version=$2 AND status IN ('pending','failed') AND error IS NOT NULL
+                RETURNING agent_id),
+              updated AS (UPDATE group_chat_agents a SET status='idle',error=NULL,failed_event_version=NULL
+                FROM rescheduled WHERE a.id=rescheduled.agent_id AND a.enabled AND a.status='failed'
+                  AND a.failed_event_version=$2 RETURNING a.id)
+              SELECT id FROM updated`,
+            [memberId, agent.failedEventVersion],
+          );
+          if (!cleared.length) throw new ORPCError('CONFLICT');
+          return;
+        }
+        return agent;
+      });
+      if (target) {
+        if (!this.lifecycle?.controlAgent)
+          throw new ORPCError('NOT_IMPLEMENTED');
+        await this.lifecycle.controlAgent(userId, target, action);
+      }
+      return this.getAgent(userId, roomId, memberId);
+    });
   }
 
   async removeAgent(
@@ -1410,7 +1465,7 @@ export class GroupChatService {
     error: string | null = null,
   ): Promise<void> {
     await this.database.query(
-      `UPDATE group_chat_agents SET status=$2,error=$3,
+      `UPDATE group_chat_agents SET status=$2,error=$3,failed_event_version=NULL,
         idle_since=CASE WHEN $2='running' THEN NULL WHEN status='running' OR idle_since IS NULL THEN now() ELSE idle_since END WHERE id=$1`,
       [memberId, status, error],
     );
@@ -1544,7 +1599,7 @@ export class GroupChatService {
         [id, version],
       );
       const rows = await manager.query(
-        `WITH updated AS (UPDATE group_chat_events e SET lease_until=now()+interval '60 seconds'
+        `WITH updated AS (UPDATE group_chat_events e SET lease_until=now()+interval '60 seconds',error=NULL
           WHERE e.id=$1 AND e.version=$2 AND e.status='pending' AND e.due_at<=now() AND (e.lease_until IS NULL OR e.lease_until<now())
           AND EXISTS(SELECT 1 FROM group_chat_agents a WHERE a.id=e.agent_id AND a.enabled AND NOT a.deleting)
           AND (e.kind<>'idle' OR ${ready}) RETURNING e.id) SELECT * FROM updated`,
@@ -1590,7 +1645,14 @@ export class GroupChatService {
     delayMs = 60_000,
   ): Promise<void> {
     await this.database.query(
-      `UPDATE group_chat_events SET lease_until=now()+($4*interval '1 millisecond'),error=$3,attempts=attempts+CASE WHEN $3::text IS NULL THEN 0 ELSE 1 END,status=CASE WHEN $3::text IS NOT NULL AND attempts>=2 THEN 'failed' ELSE 'pending' END WHERE id=$1 AND version=$2 AND status='pending'`,
+      `WITH deferred AS (
+        UPDATE group_chat_events SET lease_until=now()+($4*interval '1 millisecond'),error=$3,
+          attempts=attempts+CASE WHEN $3::text IS NULL THEN 0 ELSE 1 END,
+          status=CASE WHEN $3::text IS NOT NULL AND attempts>=2 THEN 'failed' ELSE 'pending' END
+        WHERE id=$1 AND version=$2 AND status='pending' RETURNING agent_id
+      ) UPDATE group_chat_agents a SET status='failed',error=$3,failed_event_version=$2,
+          idle_since=COALESCE(a.idle_since,now())
+        FROM deferred WHERE a.id=deferred.agent_id AND $3::text IS NOT NULL`,
       [id, version, error ?? null, Math.max(1000, delayMs)],
     );
   }

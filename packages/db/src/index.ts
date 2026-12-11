@@ -9,6 +9,7 @@ import { ScopedChannels1780000046000 } from './migrations/1780000046000-scoped-c
 import { ChannelAdditionalPrompt1780000050000 } from './migrations/1780000050000-channel-additional-prompt.js';
 import { MultipleWebhooks1780000051000 } from './migrations/1780000051000-multiple-webhooks.js';
 import { GroupChatBotPrompt1780000045000 } from './migrations/1780000045000-group-chat-bot-prompt.js';
+import { GroupChatFailedEvent1780000053000 } from './migrations/1780000053000-group-chat-failed-event.js';
 import { AutomationBotEvents1780000040000 } from './migrations/1780000040000-automation-bot-events.js';
 import { IssueOptionalThread1780000039000 } from './migrations/1780000039000-issue-optional-thread.js';
 import { IssueEvents1780000038000 } from './migrations/1780000038000-issue-events.js';
@@ -116,6 +117,7 @@ export function createDataSource(
       WeixinChannelReplies1780000048000,
       WeixinChannelBatches1780000049000,
       GroupChatBotPrompt1780000045000,
+      GroupChatFailedEvent1780000053000,
       McpOAuth1780000044000,
       GroupChatMemberRoles1780000043000,
       PluginGroupChats1780000042000,

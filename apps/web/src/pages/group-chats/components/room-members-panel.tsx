@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Cable,
   MessageSquareText,
@@ -44,6 +44,7 @@ export function RoomMembersPanel({
   profiles,
   userId,
   onEdit,
+  renderAgentAction,
   onAddMember,
   onMemberRemoved,
   onMemberUpdated,
@@ -61,6 +62,7 @@ export function RoomMembersPanel({
   profiles: Map<string, MemberProfile>;
   userId: string;
   onEdit: (agent: GroupChatAgent | 'new') => void;
+  renderAgentAction: (agent: GroupChatAgent) => ReactNode;
   onAddMember: () => void;
   onMemberRemoved: (memberId: string) => void;
   onMemberUpdated: (member: GroupChatMember) => void;
@@ -266,7 +268,8 @@ export function RoomMembersPanel({
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <AgentStatus agent={agent} />
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {renderAgentAction(agent)}
                       <Button
                         variant="ghost"
                         size="icon-sm"

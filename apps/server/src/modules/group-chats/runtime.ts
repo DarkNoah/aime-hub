@@ -13,6 +13,8 @@ type RoomRuntimeThreads = Pick<
   | 'validateGroupChatSettings'
   | 'getThread'
   | 'runGroupChat'
+  | 'abort'
+  | 'retry'
   | 'setGroupChatObserver'
   | 'resolveWorkspaceFile'
   | 'withWorkspaceFiles'
@@ -76,9 +78,25 @@ export function createGroupChatRuntime(
         !next.enabled ||
         JSON.stringify(previous.settings) !== JSON.stringify(next.settings)
       ) {
-        await threads.disposeGroupChatThread(room.id, next.threadId);
-        await rooms.setAgentStatus(next.id, 'idle');
+        const keepFailure = next.enabled && next.status === 'failed';
+        await threads.disposeGroupChatThread(
+          room.id,
+          next.threadId,
+          false,
+          keepFailure,
+        );
+        if (!keepFailure) await rooms.setAgentStatus(next.id, 'idle');
       }
+    },
+    controlAgent: async (userId, agent, action) => {
+      if (action === 'retry')
+        await threads.retry(
+          userId,
+          agent.threadId,
+          agent.settings,
+          agent.roomId,
+        );
+      else await threads.abort(userId, agent.threadId, agent.roomId);
     },
     validateFiles: async (userId, agent, files) => {
       const assets: RoomMediaAsset[] = [];
@@ -212,7 +230,6 @@ export function createGroupChatRuntime(
         code: code ?? 'ROOM_AGENT_RUN_FAILED',
         message,
       });
-      await rooms.setAgentStatus(event.agentId, 'failed', failure);
       await rooms.deferEvent(event.id, event.version, failure, 60_000);
     } finally {
       inFlight.delete(event.agentId);

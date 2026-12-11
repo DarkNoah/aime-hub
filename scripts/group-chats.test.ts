@@ -26,6 +26,7 @@ import { AddGeneratedAssetCreator1780000010000 } from '../packages/db/src/migrat
 import { AddGeneratedAssetMetadata1780000011000 } from '../packages/db/src/migrations/1780000011000-add-generated-asset-metadata.js';
 import { GroupChatIdleWake1780000029000 } from '../packages/db/src/migrations/1780000029000-group-chat-idle-wake.js';
 import { GroupChatBotPrompt1780000045000 } from '../packages/db/src/migrations/1780000045000-group-chat-bot-prompt.js';
+import { GroupChatFailedEvent1780000053000 } from '../packages/db/src/migrations/1780000053000-group-chat-failed-event.js';
 import { GroupChatAgents1780000026000 } from '../packages/db/src/migrations/1780000026000-group-chat-agents.js';
 import { GroupChatMembers1780000027000 } from '../packages/db/src/migrations/1780000027000-group-chat-members.js';
 import { GroupChatMemberRoles1780000043000 } from '../packages/db/src/migrations/1780000043000-group-chat-member-roles.js';
@@ -195,6 +196,7 @@ test(
     await memberRolesMigration.up(runner);
     await new GroupChatIdleWake1780000029000().up(runner);
     await new GroupChatBotPrompt1780000045000().up(runner);
+    await new GroupChatFailedEvent1780000053000().up(runner);
     await new PluginGroupChats1780000042000().up(runner);
     await new GroupChatA2aMembers1780000030000().up(runner);
     await new GroupChatA2aMemberDeletion1780000031000().up(runner);
@@ -2070,6 +2072,36 @@ test(
           (await rooms.plans('alice', room.id)).find((p) => p.id === retry.id)
             ?.status,
           'failed',
+        );
+        assert.equal(
+          (await rooms.getAgent('alice', room.id, bot.id)).error,
+          'MODEL_UNAVAILABLE',
+        );
+        await rooms.addMember('alice', room.id, 'bob');
+        for (const action of ['retry', 'stop'] as const)
+          await assert.rejects(
+            rooms.controlAgent('bob', room.id, bot.id, action),
+            code('FORBIDDEN'),
+          );
+        await rooms.updateAgent('alice', room.id, bot.id, {
+          additionalPrompt: 'Resume the task.',
+        });
+        const requests = await Promise.allSettled([
+          rooms.controlAgent('alice', room.id, bot.id, 'retry'),
+          rooms.controlAgent('alice', room.id, bot.id, 'retry'),
+        ]);
+        assert.equal(
+          requests.filter((r) => r.status === 'fulfilled').length,
+          1,
+        );
+        const queued = (await rooms.dueEvents()).find(
+          (event) => event.id === retry.id,
+        );
+        assert.equal(queued?.version, retry.version);
+        assert.equal(queued?.actorId, retry.actorId);
+        assert.equal(
+          (await rooms.getAgent('alice', room.id, bot.id)).error,
+          null,
         );
         await rooms.remove('alice', room.id);
       },

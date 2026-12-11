@@ -71,8 +71,6 @@ function fixture(events = [event()], activeUser = true) {
   const claims: string[] = [];
   const acks: string[] = [];
   const defers: { id: string; error?: string; delay?: number }[] = [];
-  const statuses: string[] = [];
-  const statusErrors: (string | null | undefined)[] = [];
   const disposals: { roomId: string; threadId: string; remove: boolean }[] = [];
   let lifecycle!: GroupChatLifecycle;
   let status = 'idle';
@@ -84,10 +82,7 @@ function fixture(events = [event()], activeUser = true) {
       setLifecycle(value) {
         lifecycle = value;
       },
-      async setAgentStatus(_id, value, error) {
-        statuses.push(value);
-        statusErrors.push(error);
-      },
+      async setAgentStatus() {},
       async get() {
         return room;
       },
@@ -116,6 +111,12 @@ function fixture(events = [event()], activeUser = true) {
     },
     {
       async ensureGroupChatThread() {},
+      async retry() {
+        throw new Error('Unexpected retry');
+      },
+      async abort() {
+        throw new Error('Unexpected stop');
+      },
       async disposeGroupChatThread(roomId, threadId, remove = false) {
         disposals.push({ roomId, threadId, remove });
       },
@@ -146,8 +147,6 @@ function fixture(events = [event()], activeUser = true) {
     claims,
     acks,
     defers,
-    statuses,
-    statusErrors,
     disposals,
     get lifecycle() {
       return lifecycle;
@@ -310,7 +309,6 @@ test('same agent cannot dispatch two events in one tick; failed submissions rema
   const failure = fixture();
   failure.failRun();
   await failure.runtime.tick();
-  assert.deepEqual(failure.statuses, ['failed']);
   assert.equal(failure.defers[0].error, 'MODEL_UNAVAILABLE');
   assert.equal(failure.acks.length, 0);
   await f.runtime.shutdown();
@@ -344,7 +342,6 @@ test('submission diagnostics retain plain error messages without logging provide
     const f = fixture();
     f.failRun(error);
     await f.runtime.tick();
-    assert.deepEqual(f.statusErrors, [expected]);
     assert.equal(f.defers[0].error, expected);
     assert.equal(f.acks.length, 0);
     const entry = log.mock.calls.at(-1)!.arguments;

@@ -461,7 +461,12 @@ export class ThreadService {
   }
 
   /** Internal lifecycle operation; caller has checked room management permissions. */
-  disposeGroupChatThread(roomId: string, threadId: string, remove = false) {
+  disposeGroupChatThread(
+    roomId: string,
+    threadId: string,
+    remove = false,
+    keepFailure = false,
+  ) {
     return this.locked(threadId, async () => {
       const thread = await this.memory.getThreadById({ threadId });
       if (!thread) return;
@@ -484,7 +489,7 @@ export class ThreadService {
       if (remove) {
         await this.runner.browsers?.remove(threadId);
         await this.memory.deleteThread(threadId);
-      } else {
+      } else if (!(keepFailure && dataOf(thread).status === 'failed')) {
         await this.memory.updateThread({
           id: threadId,
           title: thread.title,
@@ -3019,11 +3024,18 @@ export class ThreadService {
     });
   }
 
-  abort(userId: string, id: string) {
+  abort(userId: string, id: string, roomId?: string) {
     return this.scopeLocked(userId, id, async () => {
       const runtime = await this.runtime(userId, id);
-      if (groupChatThreadBinding(runtime.thread.metadata))
+      if (groupChatThreadBinding(runtime.thread.metadata)?.roomId !== roomId)
         throw new ThreadError('FORBIDDEN', 403);
+      if (roomId) {
+        if (!unfinishedTurn(runtime.data.status))
+          throw new ThreadError('CONFLICT', 409);
+        if (this.recovery && !runtime.localRun)
+          throw new ThreadError('THREAD_BUSY', 409);
+        runtime.rejectedRoomRunId = runtime.data.activeId ?? undefined;
+      }
       runtime.session?.abort();
       runtime.localRun = false;
       runtime.data.restartInput = null;
@@ -3075,8 +3087,8 @@ export class ThreadService {
     });
   }
 
-  retry(userId: string, id: string, settings?: ChatSettings) {
-    return this.continueFromHistory(userId, id, 'retry', settings);
+  retry(userId: string, id: string, settings?: ChatSettings, roomId?: string) {
+    return this.continueFromHistory(userId, id, 'retry', settings, roomId);
   }
 
   continueRun(userId: string, id: string) {
@@ -3088,13 +3100,19 @@ export class ThreadService {
     id: string,
     action: 'retry' | 'continue',
     selectedSettings?: ChatSettings,
+    roomId?: string,
   ) {
     return this.scopeLocked(userId, id, async () => {
       if (this.closing) throw new ThreadError('SERVER_STOPPING', 503);
       const runtime = await this.runtime(userId, id);
-      if (groupChatThreadBinding(runtime.thread.metadata))
-        throw new ThreadError('FORBIDDEN', 403);
-      if (this.busy(runtime) || (action === 'retry' && !runtime.data.error))
+      const binding = groupChatThreadBinding(runtime.thread.metadata);
+      if (binding?.roomId !== roomId) throw new ThreadError('FORBIDDEN', 403);
+      if (binding && runtime.data.status !== 'failed')
+        throw new ThreadError('RETRY_UNAVAILABLE', 409);
+      if (
+        this.busy(runtime) ||
+        (action === 'retry' && !runtime.data.error && !binding)
+      )
         return this.summary(runtime.thread, runtime);
       if (
         action === 'continue' &&
@@ -3122,15 +3140,22 @@ export class ThreadService {
             : null,
         reasoningEffort: runtime.data.reasoningEffort,
       };
+      if (binding)
+        await this.runner.assertGroupChatRun?.(
+          userId,
+          runtime.thread,
+          settings,
+        );
       if (selectedSettings)
         await this.runner.validate(
           userId,
           settings,
           threadScope(runtime.thread.resourceId).projectId,
+          binding?.role,
         );
       const session = await this.session(runtime, settings, true, userId);
       // The native retry starts a stream with no new input, preserving tool results.
-      await session.retry(settings);
+      await session.retry(settings, binding ? userId : undefined);
       runtime.data.runOrigin = { userId, settings };
       runtime.localRun = true;
       runtime.thread.metadata = {

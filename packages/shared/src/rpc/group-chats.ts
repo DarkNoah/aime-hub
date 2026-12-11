@@ -164,6 +164,22 @@ export const groupChatsContract = {
       }),
     )
     .output(type<GroupChatAgent>()),
+  retryAgent: procedure
+    .route({
+      method: 'POST',
+      path: '/group-chats/{roomId}/agents/{agentId}/retry',
+      inputStructure: 'detailed',
+    })
+    .input(z.object({ params: agentParams }))
+    .output(type<GroupChatAgent>()),
+  stopAgent: procedure
+    .route({
+      method: 'POST',
+      path: '/group-chats/{roomId}/agents/{agentId}/stop',
+      inputStructure: 'detailed',
+    })
+    .input(z.object({ params: agentParams }))
+    .output(type<GroupChatAgent>()),
   generateAgentAvatar: procedure
     .route({
       method: 'POST',

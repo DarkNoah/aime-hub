@@ -556,6 +556,19 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
           );
           Object.assign(result, input.body);
           break;
+        case 'groupChats/retryAgent':
+        case 'groupChats/stopAgent':
+          result = roomAgents(input.params.roomId).find(
+            (agent) => agent.id === input.params.agentId,
+          );
+          assert.equal(
+            result.status,
+            endpoint === 'groupChats/retryAgent' ? 'failed' : 'running',
+          );
+          result.status =
+            endpoint === 'groupChats/retryAgent' ? 'running' : 'idle';
+          result.error = null;
+          break;
         case 'localAgents/getInstructions':
           assert.deepEqual(input.query, localFile);
           result = promptFile;
@@ -1022,7 +1035,7 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
     );
 
     await t.test(
-      'room header shows every working agent name on a narrow screen',
+      'room shows named failures and lets managers retry, configure and stop individual agents on mobile',
       async (t) => {
         const agents = roomAgents(roomId);
         const bot = agents[0];
@@ -1071,7 +1084,26 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
           }),
           'Full agent names should fit inside the visible status area',
         );
-        worker.status = 'idle';
+        worker.status = 'failed';
+        worker.error = 'Model temporarily unavailable';
+        const alert = page.getByRole('alert').filter({ hasText: worker.name });
+        await alert.getByText(worker.error, { exact: true }).waitFor();
+        await alert.getByRole('button', { name: '配置', exact: true }).click();
+        assert.equal(
+          await page
+            .getByRole('dialog')
+            .getByRole('textbox', { name: '显示名称' })
+            .inputValue(),
+          worker.name,
+        );
+        await page.keyboard.press('Escape');
+        await alert
+          .getByRole('button', { name: '重试 ' + worker.name, exact: true })
+          .click();
+        await alert.waitFor({ state: 'hidden' });
+        await activity
+          .getByRole('button', { name: '终止 ' + worker.name, exact: true })
+          .click();
         await activity
           .filter({ hasText: worker.name })
           .waitFor({ state: 'hidden' });

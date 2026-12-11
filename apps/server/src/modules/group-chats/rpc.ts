@@ -88,6 +88,22 @@ export function groupChatRouter(
         input.body,
       ),
     ),
+    retryAgent: p.retryAgent.handler(({ context, input }) =>
+      rooms().controlAgent(
+        context.userId,
+        input.params.roomId,
+        input.params.agentId,
+        'retry',
+      ),
+    ),
+    stopAgent: p.stopAgent.handler(({ context, input }) =>
+      rooms().controlAgent(
+        context.userId,
+        input.params.roomId,
+        input.params.agentId,
+        'stop',
+      ),
+    ),
     generateAgentAvatar: p.generateAgentAvatar.handler(
       async ({ context, input, signal }) => {
         const { roomId, agentId } = input.params;

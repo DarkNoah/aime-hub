@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
+import { chatErrorKey } from '@/components/chat/api';
 import type {
   GroupChatAgent,
   GroupChatA2AMember,
@@ -18,6 +21,10 @@ import {
 } from './api';
 
 export function useRoom(roomId: string, projectId?: string, pluginId?: string) {
+  const { t } = useTranslation();
+  const [pendingAgentIds, setPendingAgentIds] = useState<Set<string>>(
+    new Set(),
+  );
   const [room, setRoom] = useState<GroupChatDetail | null>(null);
   const [messages, setMessages] = useState<GroupChatMessage[]>([]);
   const [profiles, setProfiles] = useState<Map<string, MemberProfile>>(
@@ -239,7 +246,8 @@ export function useRoom(roomId: string, projectId?: string, pluginId?: string) {
     if (!lifecycle.current?.signal.aborted)
       setMessages((previous) => mergeMessages(previous, [message]));
   };
-  const updateAgent = (agent: GroupChatAgent) =>
+  const updateAgent = (agent: GroupChatAgent) => {
+    memberRevision.current += 1;
     setRoom(
       (previous) =>
         previous && {
@@ -251,6 +259,44 @@ export function useRoom(roomId: string, projectId?: string, pluginId?: string) {
             : [...previous.agents, agent],
         },
     );
+  };
+  async function controlAgent(agent: GroupChatAgent, action: 'retry' | 'stop') {
+    if (pendingAgentIds.has(agent.id)) return;
+    const signal = lifecycle.current?.signal;
+    setPendingAgentIds((ids) => new Set(ids).add(agent.id));
+    try {
+      const updated =
+        action === 'retry'
+          ? await groupChatApi.retryAgent(roomId, agent.id)
+          : await groupChatApi.stopAgent(roomId, agent.id);
+      if (signal?.aborted) return;
+      updateAgent(updated);
+      toast.success(
+        t(
+          action === 'retry'
+            ? 'groupChat.agentRetried'
+            : 'groupChat.agentStopped',
+          { name: agent.name },
+        ),
+      );
+    } catch (cause) {
+      if (!signal?.aborted)
+        toast.error(
+          t(
+            apiErrorCode(cause) === 'CONFLICT'
+              ? 'groupChat.agentStateChanged'
+              : chatErrorKey(cause),
+          ),
+        );
+    } finally {
+      if (!signal?.aborted)
+        setPendingAgentIds((ids) => {
+          const next = new Set(ids);
+          next.delete(agent.id);
+          return next;
+        });
+    }
+  }
   return {
     room,
     messages,
@@ -287,6 +333,8 @@ export function useRoom(roomId: string, projectId?: string, pluginId?: string) {
       if (!signal?.aborted) merge(message);
     },
     updateAgent,
+    controlAgent,
+    pendingAgentIds,
     updateAgentAvatar: (agentId: string, url: string) => {
       memberRevision.current += 1;
       setRoom((current) =>

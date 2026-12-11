@@ -100,6 +100,10 @@ export const groupChatApi = {
     api.groupChats.addAgent({ params: { roomId }, body }),
   updateAgent: (roomId: string, agentId: string, body: GroupChatAgentUpdate) =>
     api.groupChats.updateAgent({ params: { roomId, agentId }, body }),
+  retryAgent: (roomId: string, agentId: string) =>
+    api.groupChats.retryAgent({ params: { roomId, agentId } }),
+  stopAgent: (roomId: string, agentId: string) =>
+    api.groupChats.stopAgent({ params: { roomId, agentId } }),
   generateAgentAvatar: (
     roomId: string,
     agentId: string,

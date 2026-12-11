@@ -31,6 +31,7 @@ import { AvatarGroup, AvatarGroupCount } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import { useRoom } from '../use-room';
 import { RoomComposer, type RoomComposerHandle } from './room-composer';
@@ -39,7 +40,7 @@ import { RoomMessage } from './room-message';
 import { RoomMessageNavigation } from './room-message-navigation';
 import { RoomAgentEditor } from './room-agent-editor';
 import { RoomMembersPanel } from './room-members-panel';
-import { AgentStatus, WorkingAgents } from './agent-status';
+import { AgentRunButton, AgentStatus, WorkingAgents } from './agent-status';
 import { RoomMemberEditor } from './room-member-editor';
 import { RoomAgentPicker } from './room-agent-picker';
 import { RoomA2aEditor } from './room-a2a-editor';
@@ -133,6 +134,14 @@ export function RoomPanel({
       </div>
     );
   const room = state.room;
+  const renderAgentAction = (agent: GroupChatAgent) =>
+    room.canManage && (
+      <AgentRunButton
+        agent={agent}
+        pending={state.pendingAgentIds.has(agent.id)}
+        onAction={state.controlAgent}
+      />
+    );
   const canManageChannels = room.pluginId
     ? hasAdminRole(session?.user.role)
     : room.projectId
@@ -169,6 +178,7 @@ export function RoomPanel({
             requestedAgentId={agentId}
             onThreadAgentChange={clearThreadRequest}
             onEdit={setEditor}
+            renderAgentAction={renderAgentAction}
             onAddMember={() => setMemberEditor(true)}
             onMemberRemoved={state.removeMember}
             onMemberUpdated={state.updateMember}
@@ -199,6 +209,7 @@ export function RoomPanel({
         projectId={projectId}
         userId={userId}
         onEditAgent={setEditor}
+        renderAgentAction={renderAgentAction}
         roomSwitcher={roomSwitcher}
       />
       {editor === 'new' && (
@@ -251,6 +262,7 @@ function RoomContent({
   projectId,
   userId,
   onEditAgent,
+  renderAgentAction,
   roomSwitcher,
 }: {
   state: ReturnType<typeof useRoom>;
@@ -259,6 +271,7 @@ function RoomContent({
   projectId?: string;
   userId: string;
   onEditAgent: (agent: GroupChatAgent) => void;
+  renderAgentAction: (agent: GroupChatAgent) => ReactNode;
   roomSwitcher?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -271,6 +284,9 @@ function RoomContent({
   }, []);
   const room = state.room!;
   const agents = room.agents ?? [];
+  const failedAgents = agents.filter(
+    (agent) => agent.enabled && agent.status === 'failed',
+  );
   const workingAgents = agents.filter(
     (agent) => agent.enabled && agent.status === 'running',
   );
@@ -361,7 +377,10 @@ function RoomContent({
               )}
             </Badge>
             {workingAgents.length > 0 ? (
-              <WorkingAgents agents={workingAgents} />
+              <WorkingAgents
+                agents={workingAgents}
+                renderAction={renderAgentAction}
+              />
             ) : (
               bot && <AgentStatus agent={bot} />
             )}
@@ -408,20 +427,37 @@ function RoomContent({
           </div>
         )}
       </header>
-      {bot?.error && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-3 border-b bg-destructive/5 px-4 py-2 text-xs text-destructive"
+      {failedAgents.length > 0 && (
+        <ScrollArea
+          viewportProps={{ className: 'max-h-[25dvh] [&>div]:block!' }}
         >
-          <span>
-            {t('groupChat.agentError')}: {bot.error}
-          </span>
-          {room.canManage && (
-            <Button variant="ghost" size="sm" onClick={() => onEditAgent(bot)}>
-              {t('groupChat.configure')}
-            </Button>
-          )}
-        </div>
+          {failedAgents.map((agent) => (
+            <div
+              key={agent.id}
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 border-b bg-destructive/5 px-4 py-2 text-xs"
+            >
+              <span className="min-w-0 flex-auto basis-48 wrap-anywhere text-destructive">
+                <strong>
+                  {t('groupChat.agentError', { name: agent.name })}
+                </strong>
+                {agent.error && <span className="ms-2">{agent.error}</span>}
+              </span>
+              {room.canManage && (
+                <div className="flex items-center gap-1">
+                  {renderAgentAction(agent)}
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => onEditAgent(agent)}
+                  >
+                    {t('groupChat.configure')}
+                  </Button>
+                </div>
+              )}
+            </div>
+          ))}
+        </ScrollArea>
       )}
       {state.syncError && (
         <div

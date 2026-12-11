@@ -14,6 +14,7 @@ import { CreateGroupChats1780000024000 } from '../../../../../packages/db/src/mi
 import { GroupChatAgents1780000026000 } from '../../../../../packages/db/src/migrations/1780000026000-group-chat-agents.js';
 import { GroupChatIdleWake1780000029000 } from '../../../../../packages/db/src/migrations/1780000029000-group-chat-idle-wake.js';
 import { GroupChatBotPrompt1780000045000 } from '../../../../../packages/db/src/migrations/1780000045000-group-chat-bot-prompt.js';
+import { GroupChatFailedEvent1780000053000 } from '../../../../../packages/db/src/migrations/1780000053000-group-chat-failed-event.js';
 import { CreateIssues1780000035000 } from '../../../../../packages/db/src/migrations/1780000035000-create-issues.js';
 import { IssueSourceThread1780000036000 } from '../../../../../packages/db/src/migrations/1780000036000-issue-source-thread.js';
 import { IssueEvents1780000038000 } from '../../../../../packages/db/src/migrations/1780000038000-issue-events.js';
@@ -105,6 +106,7 @@ for (const mode of ['create', 'manual', 'existing'] as const)
         new GroupChatAgents1780000026000(),
         new GroupChatIdleWake1780000029000(),
         new GroupChatBotPrompt1780000045000(),
+        new GroupChatFailedEvent1780000053000(),
         new PluginGroupChats1780000042000(),
         new CreateIssues1780000035000(),
         new IssueSourceThread1780000036000(),
