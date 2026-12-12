@@ -53,11 +53,16 @@ async function fixture(
   t: TestContext,
   model: MastraLanguageModelV2Mock,
   role: 'bot' | 'worker' = 'bot',
+  backgroundTasks = false,
 ) {
   const root = await mkdtemp('/tmp/group-chat-retry-');
   const storage = new InMemoryStore();
   const memory = new Memory({ storage, options: { generateTitle: false } });
-  const mastra = new Mastra({ storage, logger: false });
+  const mastra = new Mastra({
+    storage,
+    logger: false,
+    backgroundTasks: { enabled: backgroundTasks },
+  });
   const publications: unknown[] = [];
   const currentMember = {
     ...member,
@@ -94,7 +99,12 @@ async function fixture(
     undefined,
     rooms,
   );
-  const threads = new ThreadService(memory, runner);
+  const threads = new ThreadService(
+    memory,
+    runner,
+    undefined,
+    mastra.backgroundTaskManager,
+  );
   const statuses: string[] = [];
   threads.setGroupChatObserver(async (_binding, status) => {
     statuses.push(status);
@@ -119,7 +129,15 @@ async function fixture(
       parts: [{ type: 'text', text: 'Publish once, then finish.' }],
     });
   const snapshot = () => threads.getThread('alice', member.threadId);
-  return { threads, publications, statuses, run, snapshot, currentMember };
+  return {
+    threads,
+    publications,
+    statuses,
+    run,
+    snapshot,
+    currentMember,
+    manager: mastra.backgroundTaskManager,
+  };
 }
 
 async function until(check: () => Promise<boolean> | boolean) {
@@ -308,6 +326,104 @@ test('manual room retry resumes the failed turn after a configuration edit', asy
     1,
   );
   assert.equal(calls, 2);
+});
+
+test('a failed room turn stays running and cannot retry until its last background task ends', async (t) => {
+  let calls = 0;
+  const state = await fixture(
+    t,
+    new MastraLanguageModelV2Mock({
+      doStream: async () => {
+        if (++calls === 1) throw new Error('Model unavailable');
+        return reply();
+      },
+    }),
+    'worker',
+    true,
+  );
+  await state.run();
+  await until(async () => (await state.snapshot()).thread.status === 'failed');
+  await state.threads.disposeGroupChatThread(
+    member.roomId,
+    member.threadId,
+    false,
+    true,
+  );
+
+  const tasks = await state.manager!.getStorage();
+  async function addTask(
+    id: string,
+    status: 'pending' | 'running' | 'suspended',
+  ) {
+    await tasks.createTask({
+      id,
+      status,
+      threadId: member.threadId,
+      resourceId: 'user:alice',
+      runId: 'failed-turn',
+      agentId: settings.agentId,
+      toolName: 'exec_command',
+      toolCallId: id,
+      args: {},
+      retryCount: 0,
+      maxRetries: 0,
+      timeoutMs: 60000,
+      createdAt: new Date(),
+    });
+  }
+  await addTask('running-command', 'running');
+  await addTask('queued-command', 'pending');
+  const retry = () =>
+    state.threads.retry('alice', member.threadId, settings, member.roomId);
+  assert.equal(
+    (await state.threads.getThreadSummary('alice', member.threadId)).status,
+    'running',
+  );
+  const snapshot = await state.snapshot();
+  assert.equal(snapshot.thread.status, 'running');
+  assert.equal(snapshot.thread.error, null);
+  await assert.rejects(retry(), /RETRY_UNAVAILABLE/);
+
+  await state.threads.cancelBackgroundTask(
+    'alice',
+    member.threadId,
+    'running-command',
+  );
+  assert.equal((await state.snapshot()).thread.status, 'running');
+  await assert.rejects(retry(), /RETRY_UNAVAILABLE/);
+  await state.threads.cancelBackgroundTask(
+    'alice',
+    member.threadId,
+    'queued-command',
+  );
+  assert.equal((await state.snapshot()).thread.error, 'Model unavailable');
+  assert.equal((await state.snapshot()).thread.status, 'failed');
+
+  // The action must check storage even before the observer receives a task event.
+  await addTask('suspended-command', 'suspended');
+  await assert.rejects(retry(), /RETRY_UNAVAILABLE/);
+  assert.equal(calls, 1);
+  await state.threads.cancelBackgroundTask(
+    'alice',
+    member.threadId,
+    'suspended-command',
+  );
+  await retry();
+  await until(async () => (await state.snapshot()).thread.status === 'success');
+  assert.equal(calls, 2);
+
+  await addTask('remaining-command', 'running');
+  const stopped = await state.threads.abort(
+    'alice',
+    member.threadId,
+    member.roomId,
+  );
+  assert.equal(stopped.status, 'canceled');
+  assert.equal(stopped.error, null);
+  assert.equal(
+    (await state.manager!.getTask('remaining-command'))?.status,
+    'cancelled',
+  );
 });
 
 for (const action of ['stop', 'dispose'] as const)

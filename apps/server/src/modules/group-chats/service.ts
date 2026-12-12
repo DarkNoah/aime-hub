@@ -53,6 +53,10 @@ export type RoomMediaAsset = Pick<
 >;
 
 export type GroupChatLifecycle = {
+  activeBackgroundThreadIds?(
+    resourceId: string,
+    threadId?: string,
+  ): Promise<Set<string>>;
   ensureAgent(
     room: GroupChat,
     agent: GroupChatAgent,
@@ -565,6 +569,21 @@ export class GroupChatService {
     });
   }
 
+  private async withBackgroundActivity(
+    room: Pick<GroupChat, 'createdBy' | 'projectId' | 'pluginId'>,
+    agents: GroupChatAgent[],
+  ): Promise<GroupChatAgent[]> {
+    const ids = await this.lifecycle?.activeBackgroundThreadIds?.(
+      groupChatResourceId(room.createdBy, room.projectId, room.pluginId),
+      agents.length === 1 ? agents[0].threadId : undefined,
+    );
+    return agents.map((agent) =>
+      agent.enabled && ids?.has(agent.threadId)
+        ? { ...agent, status: 'running', error: null }
+        : agent,
+    );
+  }
+
   async get(userId: string, roomId: string): Promise<GroupChatDetail> {
     const detail = await this.database.transaction(async (manager) => {
       const access = await this.access(userId, roomId, manager, true);
@@ -605,7 +624,10 @@ export class GroupChatService {
         ),
       );
     });
-    return detail;
+    return {
+      ...detail,
+      agents: await this.withBackgroundActivity(detail, detail.agents),
+    };
   }
 
   async create(
@@ -840,8 +862,13 @@ export class GroupChatService {
     roomId: string,
     memberId: string,
   ): Promise<GroupChatAgent> {
-    await this.access(userId, roomId);
-    return this.agentInRoom(this.database.manager, roomId, memberId);
+    const { room } = await this.access(userId, roomId);
+    const agent = await this.agentInRoom(
+      this.database.manager,
+      roomId,
+      memberId,
+    );
+    return (await this.withBackgroundActivity(room, [agent]))[0];
   }
 
   async agentAvatarThread(userId: string, roomId: string, memberId: string) {
@@ -1369,7 +1396,7 @@ export class GroupChatService {
         current,
       );
     });
-    return next;
+    return (await this.withBackgroundActivity(access.room, [next]))[0];
   }
 
   async controlAgent(
@@ -1380,8 +1407,13 @@ export class GroupChatService {
   ): Promise<GroupChatAgent> {
     return this.lifecycleLocked(roomId, async () => {
       const target = await this.database.transaction(async (manager) => {
-        if (!(await this.access(userId, roomId, manager, true)).canManage)
-          throw new ORPCError('FORBIDDEN');
+        const { canManage, room } = await this.access(
+          userId,
+          roomId,
+          manager,
+          true,
+        );
+        if (!canManage) throw new ORPCError('FORBIDDEN');
         const [agent]: (GroupChatAgent & {
           failedEventVersion: string | null;
         })[] = await manager.query(
@@ -1390,9 +1422,10 @@ export class GroupChatService {
           [roomId, memberId],
         );
         if (!agent) throw new ORPCError('NOT_FOUND');
+        const [current] = await this.withBackgroundActivity(room, [agent]);
         if (
-          !agent.enabled ||
-          agent.status !== (action === 'retry' ? 'failed' : 'running')
+          !current.enabled ||
+          current.status !== (action === 'retry' ? 'failed' : 'running')
         )
           throw new ORPCError('CONFLICT');
         if (action === 'retry' && agent.failedEventVersion) {

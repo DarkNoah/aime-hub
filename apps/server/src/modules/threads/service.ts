@@ -116,6 +116,7 @@ import {
 import {
   ThreadBackgroundTasks,
   isBackgroundTaskActive,
+  listActiveBackgroundTasks,
   type ThreadBackgroundTaskManager,
 } from './background-tasks.js';
 
@@ -566,11 +567,10 @@ export class ThreadService {
     }
     const threads = new Map<string, ThreadSummary>();
     if (await this.isSystemAdmin(userId)) {
-      for (const thread of await this.listChatThreads('system:automations'))
-        threads.set(
-          thread.id,
-          this.summary(thread, this.runtimes.get(thread.id)),
-        );
+      for (const thread of await this.summaries(
+        await this.listChatThreads('system:automations'),
+      ))
+        threads.set(thread.id, thread);
     }
     for (const projectId of [
       undefined,
@@ -579,11 +579,8 @@ export class ThreadService {
       const chatThreads = await this.listChatThreads(
         projectId ? `project:${projectId}` : `user:${userId}`,
       );
-      for (const thread of chatThreads)
-        threads.set(
-          thread.id,
-          this.summary(thread, this.runtimes.get(thread.id)),
-        );
+      for (const thread of await this.summaries(chatThreads))
+        threads.set(thread.id, thread);
     }
     // Recheck membership after reading the summaries, before releasing the snapshot.
     const visible: ProjectSummary[] = [];
@@ -681,8 +678,42 @@ export class ThreadService {
       : this.locked(id, action);
   }
 
-  private summary(thread: StorageThreadType, runtime?: Runtime): ThreadSummary {
+  async activeBackgroundThreadIds(resourceId: string, threadId?: string) {
+    const tasks = await listActiveBackgroundTasks(this.backgroundTaskManager, {
+      resourceId,
+      threadId,
+    });
+    return new Set(
+      tasks.flatMap((task) => (task.threadId ? [task.threadId] : [])),
+    );
+  }
+
+  private async summaries(threads: StorageThreadType[]) {
+    const resources = new Set(
+      threads.filter((t) => !this.runtimes.has(t.id)).map((t) => t.resourceId),
+    );
+    const active = new Set<string>();
+    await Promise.all(
+      [...resources].map(async (resourceId) => {
+        for (const id of await this.activeBackgroundThreadIds(resourceId))
+          active.add(id);
+      }),
+    );
+    return threads.map((thread) =>
+      this.summary(thread, this.runtimes.get(thread.id), active.has(thread.id)),
+    );
+  }
+
+  private summary(
+    thread: StorageThreadType,
+    runtime?: Runtime,
+    storedBackgroundWork = false,
+  ): ThreadSummary {
     const data = runtime?.data ?? dataOf(thread);
+    const backgroundWork =
+      runtime?.backgroundTasks.some(isBackgroundTaskActive) ||
+      storedBackgroundWork;
+    const interrupted = data.activeId && !runtime && !this.recovery;
     return {
       id: thread.id,
       projectId: threadScope(thread.resourceId).projectId ?? null,
@@ -709,10 +740,10 @@ export class ThreadService {
       archivedAt: isArchived(thread)
         ? String(thread.metadata!.archivedAt)
         : null,
-      status:
-        data.activeId && !runtime && !this.recovery ? 'failed' : data.status,
-      error:
-        data.activeId && !runtime && !this.recovery
+      status: backgroundWork ? 'running' : interrupted ? 'failed' : data.status,
+      error: backgroundWork
+        ? null
+        : interrupted
           ? 'RUN_INTERRUPTED'
           : data.error,
       queueCount: runtime?.queueCount ?? 0,
@@ -1987,9 +2018,7 @@ export class ThreadService {
     );
     const start = page * perPage;
     return {
-      threads: visible
-        .slice(start, start + perPage)
-        .map((thread) => this.summary(thread, this.runtimes.get(thread.id))),
+      threads: await this.summaries(visible.slice(start, start + perPage)),
       page,
       hasMore: start + perPage < visible.length,
     };
@@ -1998,7 +2027,11 @@ export class ThreadService {
   /** Settings/status reads must not hydrate history or wait for a runtime lock. */
   async getThreadSummary(userId: string, id: string): Promise<ThreadSummary> {
     const thread = await this.accessible(userId, id);
-    return this.summary(thread, this.runtimes.get(id));
+    const runtime = this.runtimes.get(id);
+    const active =
+      !runtime &&
+      (await this.activeBackgroundThreadIds(thread.resourceId, id)).has(id);
+    return this.summary(thread, runtime, active);
   }
 
   getThread(userId: string, id: string) {
@@ -3029,14 +3062,27 @@ export class ThreadService {
       const runtime = await this.runtime(userId, id);
       if (groupChatThreadBinding(runtime.thread.metadata)?.roomId !== roomId)
         throw new ThreadError('FORBIDDEN', 403);
+      const foreground = unfinishedTurn(runtime.data.status);
+      const tasks =
+        roomId && !foreground
+          ? await listActiveBackgroundTasks(this.backgroundTaskManager, {
+              resourceId: runtime.thread.resourceId,
+              threadId: id,
+            })
+          : [];
       if (roomId) {
-        if (!unfinishedTurn(runtime.data.status))
+        if (!foreground && !tasks.length)
           throw new ThreadError('CONFLICT', 409);
-        if (this.recovery && !runtime.localRun)
+        if (foreground && this.recovery && !runtime.localRun)
           throw new ThreadError('THREAD_BUSY', 409);
         runtime.rejectedRoomRunId = runtime.data.activeId ?? undefined;
+        runtime.data.error = null;
       }
       runtime.session?.abort();
+      for (const task of tasks) {
+        await this.backgroundTaskManager!.cancel(task.id);
+        await runtime.backgroundObserver?.refresh(task.id);
+      }
       runtime.localRun = false;
       runtime.data.restartInput = null;
       runtime.data.questionBatch = null;
@@ -3107,6 +3153,16 @@ export class ThreadService {
       const runtime = await this.runtime(userId, id);
       const binding = groupChatThreadBinding(runtime.thread.metadata);
       if (binding?.roomId !== roomId) throw new ThreadError('FORBIDDEN', 403);
+      // A cached failure can outlive its foreground run while deferred tools are still working.
+      const active = await this.activeBackgroundThreadIds(
+        runtime.thread.resourceId,
+        id,
+      );
+      if (active.has(id))
+        throw new ThreadError(
+          action === 'retry' ? 'RETRY_UNAVAILABLE' : 'CONTINUE_UNAVAILABLE',
+          409,
+        );
       if (binding && runtime.data.status !== 'failed')
         throw new ThreadError('RETRY_UNAVAILABLE', 409);
       if (

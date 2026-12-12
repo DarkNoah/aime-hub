@@ -8,6 +8,7 @@ import { previewWorkspaceFile } from '../files/workspace-files.js';
 
 type RoomRuntimeThreads = Pick<
   ThreadService,
+  | 'activeBackgroundThreadIds'
   | 'ensureGroupChatThread'
   | 'disposeGroupChatThread'
   | 'validateGroupChatSettings'
@@ -52,6 +53,8 @@ export function createGroupChatRuntime(
   const inFlight = new Set<string>();
 
   rooms.setLifecycle({
+    activeBackgroundThreadIds: (resourceId, threadId) =>
+      threads.activeBackgroundThreadIds(resourceId, threadId),
     ensureAgent: async (room, agent, userId) => {
       await threads.ensureGroupChatThread({
         roomId: room.id,

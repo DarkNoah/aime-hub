@@ -110,6 +110,7 @@ function fixture(events = [event()], activeUser = true) {
       },
     },
     {
+      activeBackgroundThreadIds: async () => new Set<string>(),
       async ensureGroupChatThread() {},
       async retry() {
         throw new Error('Unexpected retry');

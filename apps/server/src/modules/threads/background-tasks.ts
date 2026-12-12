@@ -14,6 +14,32 @@ const activeStatuses = ['pending', 'running', 'suspended'] as const;
 export const isBackgroundTaskActive = (task: ThreadBackgroundTask) =>
   activeStatuses.some((status) => status === task.status);
 
+/** Include older active tasks even when recent history is entirely terminal. */
+export async function listActiveBackgroundTasks(
+  manager: ThreadBackgroundTaskManager | undefined,
+  scope: { resourceId: string; threadId?: string },
+  signal?: AbortSignal,
+) {
+  const tasks: BackgroundTask[] = [];
+  if (!manager) return tasks;
+  for (let page = 0; ; page++) {
+    const result = await manager.listTasks({
+      ...scope,
+      status: [...activeStatuses],
+      page,
+      perPage: HISTORY_LIMIT,
+      orderDirection: 'desc',
+    });
+    tasks.push(...result.tasks);
+    if (
+      signal?.aborted ||
+      !result.tasks.length ||
+      (page + 1) * HISTORY_LIMIT >= result.total
+    )
+      return tasks;
+  }
+}
+
 function summarizeBackgroundTask(task: BackgroundTask): ThreadBackgroundTask {
   return {
     id: task.id,
@@ -112,25 +138,12 @@ export class ThreadBackgroundTasks {
     });
     for (const task of recent.tasks)
       if (this.belongs(task)) tasks.set(task.id, summarizeBackgroundTask(task));
-    // Keep older active tasks even when there are more than 100 recent results.
-    for (let page = 0; ; page++) {
-      const result = await this.manager.listTasks({
-        ...this.scope,
-        status: [...activeStatuses],
-        page,
-        perPage: HISTORY_LIMIT,
-        orderDirection: 'desc',
-      });
-      for (const task of result.tasks)
-        if (this.belongs(task))
-          tasks.set(task.id, summarizeBackgroundTask(task));
-      if (
-        this.controller.signal.aborted ||
-        !result.tasks.length ||
-        (page + 1) * HISTORY_LIMIT >= result.total
-      )
-        break;
-    }
+    for (const task of await listActiveBackgroundTasks(
+      this.manager,
+      this.scope,
+      this.controller.signal,
+    ))
+      if (this.belongs(task)) tasks.set(task.id, summarizeBackgroundTask(task));
     for (const task of tasks.values())
       task.lastOutput = this.tasks.get(task.id)?.lastOutput;
     this.tasks = tasks;

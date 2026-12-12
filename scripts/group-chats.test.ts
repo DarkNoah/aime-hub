@@ -2086,6 +2086,30 @@ test(
         await rooms.updateAgent('alice', room.id, bot.id, {
           additionalPrompt: 'Resume the task.',
         });
+        const activeThreads = new Set([bot.threadId]);
+        rooms.setLifecycle({
+          ensureAgent: async () => {},
+          activeBackgroundThreadIds: async () => activeThreads,
+        });
+        const busy = (await rooms.get('alice', room.id)).agents.find(
+          (a) => a.id === bot.id,
+        );
+        assert.equal(busy?.status, 'running');
+        assert.equal(busy?.error, null);
+        await assert.rejects(
+          rooms.controlAgent('alice', room.id, bot.id, 'retry'),
+          code('CONFLICT'),
+        );
+        assert.equal(
+          (await rooms.plans('alice', room.id)).find((p) => p.id === retry.id)
+            ?.status,
+          'failed',
+        );
+        activeThreads.clear();
+        assert.equal(
+          (await rooms.getAgent('alice', room.id, bot.id)).error,
+          'MODEL_UNAVAILABLE',
+        );
         const requests = await Promise.allSettled([
           rooms.controlAgent('alice', room.id, bot.id, 'retry'),
           rooms.controlAgent('alice', room.id, bot.id, 'retry'),

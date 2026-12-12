@@ -138,6 +138,7 @@ test(
     const deliveries: { threadId: string; input: RunInput }[] = [];
     const dispatcher = () =>
       createGroupChatRuntime(new GroupChatService(db), {
+        activeBackgroundThreadIds: async () => new Set<string>(),
         async ensureGroupChatThread() {},
         async retry() {
           throw new Error('Unexpected retry');
