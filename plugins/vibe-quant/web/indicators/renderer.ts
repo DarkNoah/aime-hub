@@ -148,7 +148,13 @@ export class IndicatorRenderer {
           bars,
           preference.parameters,
           this.duration,
-          context,
+          {
+            ...context,
+            pricePrecision:
+              this.priceFormat.type === 'price'
+                ? this.priceFormat.precision
+                : undefined,
+          },
         );
         if (!instance.primitive) {
           instance.primitive = new IndicatorDrawingPrimitive();

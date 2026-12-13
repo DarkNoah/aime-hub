@@ -14,6 +14,7 @@ export function volumeProfileOverlay(
   parameters: IndicatorParameters,
   duration: number,
   data?: VolumeProfileData,
+  precision = 2,
 ): IndicatorOverlay {
   const result: IndicatorOverlay = { drawings: [], warnings: [] };
   const span = PROFILE_RANGES[parameters.range as ProfileRange] ?? PROFILE_DAY;
@@ -100,10 +101,8 @@ export function volumeProfileOverlay(
         color,
         style: name === 'VWAP' ? 'dotted' : 'dashed',
         lineWidth: name === 'POC' ? 1.5 : 1,
-        text: name,
-        labelIndex: right,
-        align: 'left',
-        size: 'tiny',
+        text: `${name} ${price.toFixed(precision)}`,
+        align: 'line-end',
       });
     }
   }

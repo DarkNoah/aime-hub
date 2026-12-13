@@ -4,6 +4,7 @@ import type { BasisMinute } from '../../rolling-basis.js';
 import type { AtmIvPoint, GexResult } from '../../gex.js';
 
 export interface IndicatorContext {
+  pricePrecision?: number;
   footprint?: import('../../footprint.js').FootprintData;
   gex?: GexResult;
   atmIv?: ReadonlyMap<number, AtmIvPoint>;
@@ -117,7 +118,7 @@ export interface IndicatorDrawing {
   /** Pin a snapshot label to the visible right end of its reference line. */
   rightEdgeLabel?: boolean;
   labelPrice?: number;
-  align?: 'above' | 'below' | 'left';
+  align?: 'above' | 'below' | 'left' | 'line-end';
   size?: string;
 }
 

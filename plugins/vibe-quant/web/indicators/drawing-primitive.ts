@@ -22,6 +22,67 @@ import type { IndicatorDrawing } from './types';
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
+type LineLabel = { text: string; color: string; y: number };
+type LineLabelGroup = { start: number; labels: LineLabel[] };
+
+/** Keep nearby levels in price order, moving only the text, never the lines. */
+function drawLineLabels(
+  ctx: CanvasRenderingContext2D,
+  groups: Map<number, LineLabelGroup>,
+  width: number,
+  height: number,
+) {
+  if (width <= 6) return;
+  ctx.font = 'bold 11px Arial, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#ffffffed';
+  ctx.setLineDash([]);
+  const gap = 14;
+  const placed: { left: number; y: number }[] = [];
+  const latestFirst = [...groups].sort(([a], [b]) => b - a);
+  for (const [end, { start, labels }] of latestFirst) {
+    labels.sort((a, b) => a.y - b.y);
+    let nextY = gap / 2;
+    for (const [i, label] of labels.entries()) {
+      // Split the space needed by a cluster above and below its anchors.
+      let top = label.y;
+      for (let j = i + 1; j < labels.length; j++)
+        top = Math.min(top, labels[j].y - (j - i) * gap);
+      label.y = Math.max(
+        nextY,
+        Math.min((top + label.y) / 2, height - (labels.length - i - 0.5) * gap),
+      );
+      nextY = label.y + gap;
+    }
+    // If even condensed text overlaps a newer group, keep that group intact.
+    const widest = Math.max(
+      ...labels.map((l) => ctx.measureText(l.text).width),
+    );
+    const span = Math.min(width, end) - Math.max(0, start);
+    const maxWidth = Math.min(
+      width - 6,
+      widest,
+      Math.max(widest * 0.65, span - 6),
+    );
+    const x = Math.min(width - 3, Math.max(maxWidth + 3, end - 3));
+    if (
+      placed.some(
+        (p) => p.left < x && labels.some((l) => Math.abs(l.y - p.y) < gap),
+      )
+    )
+      continue;
+    for (const { text, color, y } of labels) {
+      ctx.fillStyle = color;
+      ctx.strokeText(text, x, y, maxWidth);
+      ctx.fillText(text, x, y, maxWidth);
+      placed.push({ left: x - maxWidth - 3, y });
+    }
+  }
+}
+
 /** Draw on the attached series pane without introducing timestamps or price bounds. */
 export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
   private attachedTo?: SeriesAttachedParameter;
@@ -148,6 +209,7 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
       let lastMarkerX = -Infinity;
       let lastLabelRight = -Infinity;
       const rightLabels: number[] = [];
+      const lineLabels = new Map<number, LineLabelGroup>();
       const arrowRight = { above: -Infinity, below: -Infinity };
       for (const drawing of this.drawings) {
         if (background && drawing.kind !== 'box') continue;
@@ -213,6 +275,18 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
           ctx.stroke();
         }
         if (!drawing.text) continue;
+        if (drawing.align === 'line-end') {
+          if (x2 < 0 || x1 > mediaSize.width || y2 < 0 || y2 > mediaSize.height)
+            continue;
+          const group = lineLabels.get(x2) ?? { start: x1, labels: [] };
+          group.labels.push({
+            text: drawing.text,
+            color: drawing.color,
+            y: y2,
+          });
+          lineLabels.set(x2, group);
+          continue;
+        }
         if (
           drawing.clampLabel &&
           (Math.min(x1, x2) > mediaSize.width || Math.max(x1, x2) < 0)
@@ -366,6 +440,8 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
           ctx.fillText(drawing.text, textX, textY, maxWidth);
         else ctx.fillText(drawing.text, textX, textY);
       }
+      if (lineLabels.size)
+        drawLineLabels(ctx, lineLabels, mediaSize.width, mediaSize.height);
       ctx.restore();
     });
   }

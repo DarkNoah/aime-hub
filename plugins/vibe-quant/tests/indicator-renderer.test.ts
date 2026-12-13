@@ -12,7 +12,7 @@ import type { Bar } from '../shared';
 import { buildPriceProfile, profileRangeStart } from '../volume-profile';
 import type { IndicatorDashboard } from '../web/indicators/types';
 
-function harness(candles = true) {
+function harness(candles = true, precision = 2) {
   const primitives = new Set<ISeriesPrimitive>();
   const writes: { time: number; color?: string; wickColor?: string }[][] = [];
   const warnings: string[][] = [];
@@ -60,7 +60,7 @@ function harness(candles = true) {
   preferences.smc.parameters.showSwingOrderBlocksInput = true;
   const renderer = new IndicatorRenderer(
     chart,
-    { type: 'price', precision: 2, minMove: 0.01 },
+    { type: 'price', precision, minMove: 10 ** -precision },
     60,
     series,
     (value) => warnings.push(value),
@@ -101,13 +101,14 @@ const bars = [
   bar(22, 21),
 ];
 
-function draw(primitive: ISeriesPrimitive) {
+function draw(primitive: ISeriesPrimitive, width = 500) {
   const labels: string[] = [];
+  const positions: { x: number; y: number }[] = [];
   let boxes = 0;
   const target = {
     useMediaCoordinateSpace: (fn: (scope: unknown) => void) =>
       fn({
-        mediaSize: { width: 500, height: 400 },
+        mediaSize: { width, height: 400 },
         context: {
           save() {},
           restore() {},
@@ -127,8 +128,10 @@ function draw(primitive: ISeriesPrimitive) {
           fillRect() {
             boxes++;
           },
-          fillText(text: string) {
+          strokeText() {},
+          fillText(text: string, x: number, y: number) {
             labels.push(text);
+            positions.push({ x, y });
           },
         },
       }),
@@ -136,7 +139,7 @@ function draw(primitive: ISeriesPrimitive) {
   const renderer = primitive.paneViews!()[0].renderer()!;
   renderer.drawBackground?.(target);
   renderer.draw(target);
-  return { labels, boxes };
+  return { labels, positions, boxes };
 }
 
 test('SMC reconciles one primitive, paints BOS and boxes, withdraws revised signals, preserves viewport and detaches', () => {
@@ -252,13 +255,24 @@ test('volume profile refreshes asynchronous context without resetting the chart 
     },
   };
   h.renderer.update(bars, h.preferences, context);
-  assert.equal(draw(primitive).boxes, 1);
-  assert.deepEqual(draw(primitive).labels, ['POC', 'VAH', 'VAL', 'VWAP']);
+  const rendered = draw(primitive, 200);
+  assert.equal(rendered.boxes, 1);
+  assert.deepEqual(rendered.labels, [
+    'VAH 10.00',
+    'POC 10.00',
+    'VWAP 10.00',
+    'VAL 10.00',
+  ]);
+  for (const [i, { x, y }] of rendered.positions.entries()) {
+    assert.ok(x <= 200 && x >= rendered.labels[i].length * 6);
+    if (i) assert.ok(y - rendered.positions[i - 1].y >= 12);
+  }
   assert.deepEqual(h.range(), { from: 5, to: 30 });
   h.renderer.update(bars, h.preferences, {
     volumeProfile: { ...context.volumeProfile, segments: [] },
   });
   assert.equal(draw(primitive).boxes, 0);
+  assert.deepEqual(draw(primitive).labels, []);
   h.renderer.update(
     bars,
     {
@@ -270,6 +284,65 @@ test('volume profile refreshes asynchronous context without resetting the chart 
   assert.equal(h.primitives.size, 0);
   h.renderer.dispose();
   assert.deepEqual(h.counts(), { additions: 1, removals: 1 });
+});
+
+test('volume profile labels use the main price scale precision for all four levels', () => {
+  const h = harness(true, 3);
+  h.preferences.smc.visible = false;
+  h.preferences.volumeProfile.visible = true;
+  const profile = buildPriceProfile(
+    [
+      { price: 10, size: 1, side: 'buy' },
+      { price: 12.5, size: 2, side: 'sell' },
+    ],
+    2,
+    70,
+  )!;
+  h.renderer.update(bars, h.preferences, {
+    volumeProfile: {
+      source: 'fixture',
+      warnings: [],
+      segments: [
+        {
+          start: profileRangeStart(bars[0].time, 86400),
+          end: bars.at(-1)!.time + 60,
+          profile,
+        },
+      ],
+    },
+  });
+  assert.deepEqual(draw([...h.primitives][0]).labels, [
+    'VAH 12.500',
+    'POC 11.875',
+    'VWAP 11.667',
+    'VAL 10.000',
+  ]);
+  h.renderer.dispose();
+});
+
+test('crowded profile intervals keep the latest labels and restore older labels when space permits', () => {
+  const h = harness();
+  h.preferences.smc.visible = false;
+  h.preferences.volumeProfile.visible = true;
+  const start = profileRangeStart(bars[0].time, 86400);
+  const segments = [10, 10.1].map((price, index) => ({
+    start: start + index * 86400,
+    end: start + (index + 1) * 86400,
+    profile: buildPriceProfile([{ price, size: 1, side: 'buy' }], 30, 70)!,
+  }));
+  const context = {
+    volumeProfile: { source: 'fixture', warnings: [], segments },
+  };
+  const nextDay = bars.map((b) => ({ ...b, time: b.time + 86400 }));
+  h.renderer.update([bars[0], nextDay[0]], h.preferences, context);
+  const primitive = [...h.primitives][0];
+  const crowded = draw(primitive);
+  assert.equal(crowded.boxes, 2);
+  assert.equal(crowded.labels.length, 4);
+  assert.ok(crowded.labels.every((label) => label.endsWith('10.10')));
+  h.renderer.update([...bars, ...nextDay], h.preferences, context);
+  assert.equal(draw(primitive).labels.length, 8);
+  h.renderer.dispose();
 });
 
 test('ATM IV renders as a background area on the left percent axis and hides left axis when disabled', () => {

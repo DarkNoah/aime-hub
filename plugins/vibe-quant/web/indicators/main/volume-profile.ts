@@ -58,5 +58,11 @@ export const volumeProfileIndicator: IndicatorDefinition = {
   ],
   render: () => [],
   renderOverlay: (bars, parameters, duration, context) =>
-    volumeProfileOverlay(bars, parameters, duration, context?.volumeProfile),
+    volumeProfileOverlay(
+      bars,
+      parameters,
+      duration,
+      context?.volumeProfile,
+      context?.pricePrecision,
+    ),
 };
