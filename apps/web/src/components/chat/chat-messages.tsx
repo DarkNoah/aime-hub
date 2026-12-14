@@ -40,6 +40,7 @@ import { Button } from '@/components/ui/button';
 import { PreviewImage } from '@/components/image-viewer/preview-image';
 import { ChatBackgroundTask } from './chat-background-task';
 import { ChatMessageActions } from './chat-message-actions';
+import { lastTextPart } from './message-time';
 import { UserMessageText } from './user-message-text';
 import { ChatMessageAttachments } from './chat-message-attachments';
 import { splitMessageAttachments } from './message-attachments';
@@ -178,6 +179,7 @@ export const ChatMessage = memo(function ChatMessage({
   const openPreview = useMessagePreview();
   const display = useMemo(() => splitMessageAttachments(message), [message]);
   const displayMessage = { ...message, parts: display.parts };
+  const reply = renderToolGroup && lastTextPart(message);
   const groupedParts =
     (message.role === 'user' ? undefined : parts) ??
     groupMessageParts(
@@ -471,12 +473,14 @@ export const ChatMessage = memo(function ChatMessage({
             }
             // Aborted streams may never send text-end. Their partial text still
             // belongs in the stopped conversation instead of remaining hidden.
-            if (part.type === 'text')
-              return message.role === 'user' ? (
-                <p key={index} className="whitespace-pre-wrap">
-                  <UserMessageText text={part.text} threadId={threadId} />
-                </p>
-              ) : (
+            if (part.type === 'text') {
+              if (message.role === 'user')
+                return (
+                  <p key={index} className="whitespace-pre-wrap">
+                    <UserMessageText text={part.text} threadId={threadId} />
+                  </p>
+                );
+              const response = (
                 <MessageResponse
                   key={index}
                   isAnimating={streaming}
@@ -485,6 +489,19 @@ export const ChatMessage = memo(function ChatMessage({
                   {part.text}
                 </MessageResponse>
               );
+              return renderToolGroup ? (
+                <div
+                  key={index}
+                  data-chat-reply={part === reply || undefined}
+                  tabIndex={part === reply ? -1 : undefined}
+                  className="min-w-0 rounded-md outline-none"
+                >
+                  {response}
+                </div>
+              ) : (
+                response
+              );
+            }
             if (part.type === 'file' && part.mediaType.startsWith('image/'))
               return (
                 <PreviewImage

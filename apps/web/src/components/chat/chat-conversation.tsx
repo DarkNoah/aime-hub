@@ -12,6 +12,7 @@ import { ImageEditProvider } from '@/components/image-viewer/image-edit-provider
 type ChatConversationProps = {
   children: ReactNode;
   composer: ReactNode;
+  navigation?: ReactNode;
   contentClassName?: string;
 };
 
@@ -28,6 +29,7 @@ export function ChatConversation(props: ChatConversationProps) {
 function ChatConversationLayout({
   children,
   composer,
+  navigation,
   contentClassName,
 }: ChatConversationProps) {
   const { t } = useTranslation();
@@ -64,6 +66,7 @@ function ChatConversationLayout({
       >
         {children}
       </ConversationContent>
+      {navigation}
       <div
         aria-hidden="true"
         data-chat-scroll-blur

@@ -227,7 +227,11 @@ const ChatTurnRow = memo(function ChatTurnRow({
     toolInteractions,
   ]);
   return (
-    <div data-chat-turn={turn.id} className="min-w-0 space-y-4">
+    <div
+      data-chat-turn={turn.id}
+      tabIndex={-1}
+      className="min-w-0 space-y-4 rounded-md outline-none"
+    >
       {turn.user && (
         <ChatMessage
           message={turn.user}

@@ -3,6 +3,7 @@ import { isThreadActive } from '@aime/shared/threads';
 import { useTranslation } from 'react-i18next';
 import { ChatConversation } from './chat-conversation';
 import { ChatHistoryLoader } from './chat-history-loader';
+import { ChatMessageIndex } from './chat-message-index';
 import { ChatTurns } from './chat-turns';
 import { ChatWelcome } from './chat-welcome';
 import type { useThreadChat } from './use-thread-chat';
@@ -33,8 +34,18 @@ export function ChatThreadView({
   const suspended = chat.thread?.status === 'suspended';
   return (
     <ChatConversation
-      contentClassName={chatContentClassName}
+      contentClassName={`${chatContentClassName} pointer-coarse:pl-6`}
       composer={composer}
+      navigation={
+        <ChatMessageIndex
+          turns={chat.turns}
+          pendingTurnId={
+            running || suspended
+              ? (chat.activeTurnId ?? chat.turns.at(-1)?.id)
+              : undefined
+          }
+        />
+      }
     >
       <ChatHistoryLoader
         hasEarlier={chat.hasEarlier}
