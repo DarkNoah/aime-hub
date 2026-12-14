@@ -19,6 +19,7 @@ coverage/
 /output/
 
 # Test scripts
+/apps/web/.quant-*-test-*/
 *.test.*
 *.spec.*
 

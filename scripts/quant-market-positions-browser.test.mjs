@@ -611,6 +611,26 @@ test(
         .getByRole('button', { name: /定位 CFFEX.IM2611 入场/ })
         .click(),
     ]);
+    const entryMarker = page.locator(`[data-jump-time="${start}"]`);
+    await entryMarker.waitFor();
+    const flash = await entryMarker.evaluate((line) => {
+      const effect = line.getAnimations()[0].effect;
+      return {
+        duration: effect.getComputedTiming().endTime,
+        opacity: effect.getKeyframes().map((key) => Number(key.opacity)),
+        pointerEvents: getComputedStyle(line).pointerEvents,
+      };
+    });
+    assert.equal(flash.duration, 2000);
+    assert.ok(flash.opacity[0] > flash.opacity[1]);
+    assert.equal(flash.pointerEvents, 'none');
+    await entryMarker.waitFor({ state: 'detached', timeout: 3000 });
+    // Selecting the same entry again must locate and highlight it without a URL change.
+    await history
+      .first()
+      .getByRole('button', { name: /定位 CFFEX.IM2611 入场/ })
+      .click();
+    await entryMarker.waitFor();
     await current
       .first()
       .getByText('浮动盈亏 +2,000 元', { exact: true })
@@ -639,6 +659,8 @@ test(
         .getByRole('button', { name: /定位 SSE.000852 入场/ })
         .click(),
     ]);
+    await page.locator(`[data-jump-time="${start - 60}"]`).waitFor();
+    assert.equal(await entryMarker.count(), 0);
     assert.ok(
       barQueries.some(
         (query) =>
