@@ -7,12 +7,17 @@ export function pricePrecision(priceTick: number) {
   );
 }
 
+/** The chart, visible trade times and HTML time attributes share one UTC+8 clock. */
+export function beijingIso(seconds: number) {
+  const local = new Date(seconds * 1000 + 8 * 3600_000);
+  if (!Number.isFinite(local.getTime())) return undefined;
+  return local.toISOString().slice(0, -1) + '+08:00';
+}
+
 export function readoutTime(time?: number) {
-  if (time === undefined || !Number.isFinite(time)) return '—';
-  return new Date((time + 8 * 3600) * 1000)
-    .toISOString()
-    .slice(0, 16)
-    .replace('T', ' ');
+  return time === undefined
+    ? '—'
+    : (beijingIso(time)?.slice(0, 16).replace('T', ' ') ?? '—');
 }
 
 const quantity = new Intl.NumberFormat('zh-CN', {

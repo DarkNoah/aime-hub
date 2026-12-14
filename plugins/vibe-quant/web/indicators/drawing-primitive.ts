@@ -4,6 +4,7 @@ import type {
   IPrimitivePaneRenderer,
   IPrimitivePaneView,
   ISeriesPrimitive,
+  ISeriesPrimitiveAxisView,
   Logical,
   SeriesAttachedParameter,
 } from 'lightweight-charts';
@@ -93,6 +94,8 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
   private hoveredGexStrike: number | null = null;
   private drawings: IndicatorDrawing[] = [];
   private snapshotLevels: IndicatorDrawing[] = [];
+  private axisLevels: IndicatorDrawing[] = [];
+  private axisViews?: ISeriesPrimitiveAxisView[];
   private readonly views: IPrimitivePaneView[] = [
     {
       zOrder: () => 'normal',
@@ -105,12 +108,48 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
 
   attached(parameter: SeriesAttachedParameter) {
     this.attachedTo = parameter;
+    this.updateAllViews();
   }
   detached() {
     this.attachedTo = undefined;
+    this.updateAllViews();
   }
   paneViews() {
     return this.views;
+  }
+  updateAllViews() {
+    this.axisViews = undefined;
+  }
+  priceAxisViews() {
+    if (this.axisViews) return this.axisViews;
+    const views: ISeriesPrimitiveAxisView[] = [];
+    this.axisViews = views;
+    if (!this.attachedTo || !this.axisLevels.length) return views;
+    const { chart, series } = this.attachedTo;
+    const range = chart.timeScale().getVisibleLogicalRange();
+    if (!range) return views;
+    // Logical range endpoints are bar centers. Include the visible half bars.
+    const latest = this.axisLevels.find(
+      (d) => d.from < range.to + 0.5 && d.to > range.from - 0.5,
+    );
+    if (!latest) return views;
+    const height = series.getPane().getHeight();
+    const seen = new Set<string>();
+    for (const level of this.axisLevels) {
+      if (level.to < latest.to) break;
+      const label = level.priceAxisLabel;
+      if (level.to !== latest.to || !label || seen.has(label)) continue;
+      const y = series.priceToCoordinate(level.top);
+      if (y === null || y < 0 || y > height) continue;
+      seen.add(label);
+      views.push({
+        coordinate: () => y,
+        text: () => label,
+        textColor: () => '#ffffff',
+        backColor: () => level.color,
+      });
+    }
+    return views;
   }
   hitTest(x: number, y: number) {
     const b = this.bubbles.findLast(
@@ -151,6 +190,10 @@ export class IndicatorDrawingPrimitive implements ISeriesPrimitive {
     this.gexBars = [];
     this.drawings = drawings;
     this.snapshotLevels = drawings.filter((d) => d.rightEdgeLabel);
+    this.axisLevels = drawings
+      .filter((d) => d.priceAxisLabel)
+      .sort((a, b) => b.to - a.to);
+    this.updateAllViews();
     this.attachedTo?.requestUpdate();
   }
   setHoveredGexStrike(strike: number | null) {

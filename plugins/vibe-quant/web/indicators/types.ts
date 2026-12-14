@@ -108,6 +108,8 @@ export interface IndicatorDrawing {
   extendLeft?: boolean;
   extendRight?: boolean;
   text?: string;
+  /** Show the rightmost visible interval's prices on the series scale. */
+  priceAxisLabel?: string;
   /** Optional filled background for compact event badges. */
   labelBackground?: string;
   /** A pentagonal badge with its full-width pointed edge facing the price anchor. */

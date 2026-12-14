@@ -1,5 +1,6 @@
 import { derivedPeriod } from '../bar-periods.js';
 import {
+  futuresEngine,
   groupByEngine,
   marketEngines,
   readByEngine,
@@ -26,6 +27,7 @@ type Dependencies = {
   store: MarketStore;
   state: StateStore;
   feed: StrategyFeed;
+  optionMinuteFeed?: StrategyFeed;
   subscriptions: StrategySubscriptions;
   status: () => SyncStatus;
 };
@@ -134,8 +136,11 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
     if (!parsed.success || parsed.data.start >= parsed.data.end)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const { symbols, start, end, after_time, after_symbol } = parsed.data;
-    const { store, config } = get(parsed.data.symbols[0]);
-    const bars = await store.rows<Bar>(
+    // A retry can contain only the cash index. Keep it on the same engine
+    // as the rest of the option chain even with a separate equity provider.
+    const { store, config, optionMinuteFeed } = get(symbols[0]);
+    const engine = futuresEngine(config);
+    let bars = await store.rows<Bar>(
       `SELECT symbol, duration, toFloat64(time) AS time, open, high, low, close, volume
        FROM ${store.table('bars')} FINAL WHERE engine={engine:String} AND duration=60
        AND symbol IN (SELECT arrayJoin(JSONExtract({symbols:String}, 'Array(String)')))
@@ -143,7 +148,7 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
        AND (time, symbol) > ({afterTime:Int64}, {afterSymbol:String})
        ORDER BY time, symbol LIMIT 512`,
       {
-        engine: config.engine,
+        engine,
         symbols: JSON.stringify(symbols),
         start: String(start),
         end: String(end),
@@ -151,6 +156,39 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
         afterSymbol: after_symbol ?? '',
       },
     );
+    // The collector publishes before ClickHouse flushes. Reconcile only the
+    // live tail, with the same cursor, sort and page limit as the archive.
+    const tail = Math.max(start, Math.floor(Date.now() / 60000) * 60 - 180);
+    if (
+      engine === 'tqsdk' &&
+      optionMinuteFeed &&
+      end > tail &&
+      (bars.length < 512 || bars[511].time >= tail)
+    ) {
+      const merged = new Map(
+        bars.map((row) => [`${row.time}:${row.symbol}`, row]),
+      );
+      for (const row of optionMinuteFeed.closedMinutes(
+        new Set(symbols),
+        tail,
+        end,
+      )) {
+        if (
+          after_time !== undefined &&
+          (row.time < after_time ||
+            (row.time === after_time && row.symbol <= (after_symbol ?? '')))
+        )
+          continue;
+        merged.set(`${row.time}:${row.symbol}`, row);
+      }
+      bars = [...merged.values()]
+        .sort(
+          (a, b) =>
+            a.time - b.time ||
+            (a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0),
+        )
+        .slice(0, 512);
+    }
     const last = bars.at(-1);
     return c.json({
       bars,

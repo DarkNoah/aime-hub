@@ -6,7 +6,7 @@ import type { PluginHttpEnv } from '@app/plugin-sdk/server';
 import { marketViewRoutes } from '../server/market-view.js';
 import type { TradeService } from '../server/trades/service.js';
 import type { MonitorStore } from '../server/signals/store.js';
-import type { Engine, SyncStatus, Instrument } from '../shared.js';
+import type { Engine, SyncStatus, Instrument, Bar } from '../shared.js';
 import { parseConfig } from '../server/config.js';
 import { MarketStore } from '../server/clickhouse.js';
 import { marketEngine, marketEngines } from '../server/market-engines.js';
@@ -37,6 +37,76 @@ const btc = 'BINANCE.BTCUSDT',
   eth = 'BINANCE.ETHUSDT',
   future = 'CFFEX.IM2612',
   stock = 'SSE.600000';
+
+test('option minutes merge only confirmed collector rows with the archive and respect the cursor', async (t) => {
+  const start = 1797214560;
+  const now = t.mock.method(Date, 'now', () => (start + 59) * 1000);
+  const minuteFeed = new StrategyFeed();
+  const call = 'CFFEX.MO2612-C-6300',
+    put = 'CFFEX.MO2612-P-6300',
+    index = 'SSE.000852';
+  const row = (symbol: string, close: number, time = start): Bar => ({
+    symbol,
+    time,
+    duration: 60,
+    open: close,
+    high: close,
+    low: close,
+    close,
+    volume: 10,
+  });
+  minuteFeed.publish({ quotes: [], bars: [row(call, 1), row(put, 2)] });
+  now.mock.mockImplementation(() => (start + 61) * 1000);
+  minuteFeed.publish({
+    quotes: [],
+    bars: [
+      row(put, 3),
+      row(index, 6360),
+      row(future, 6350),
+      row(call, 4, start + 60),
+      { ...row(call, 5), duration: 300 },
+    ],
+  });
+  minuteFeed.publish({ quotes: [], bars: [row(put, 6)] });
+  const archived = [row(put, 2, start - 60), row(index, 6359)];
+  const store = {
+    table: () => 'bars',
+    rows: (_sql: string, p: { afterTime: string; afterSymbol: string }) =>
+      archived.filter(
+        (b) =>
+          b.time > Number(p.afterTime) ||
+          (b.time === Number(p.afterTime) && b.symbol > p.afterSymbol),
+      ),
+  } as unknown as MarketStore;
+  const app = strategyDataRoutes((symbol) => ({
+    config: { ...config, engine: marketEngine(config, symbol) },
+    store,
+    state: {} as StateStore,
+    feed: new StrategyFeed(),
+    optionMinuteFeed: minuteFeed,
+    subscriptions: new StrategySubscriptions(config),
+    status: () => ({ state: 'idle' }) as SyncStatus,
+  }));
+  const url = `/option-minutes?symbols=${call},${put},${index}&start=${start - 60}&end=${start + 120}`;
+  assert.deepEqual(await (await app.request(url)).json(), {
+    bars: [archived[0], row(put, 6), row(index, 6360)],
+    next: null,
+  });
+  assert.deepEqual(
+    await (
+      await app.request(`${url}&after_time=${start}&after_symbol=${put}`)
+    ).json(),
+    {
+      bars: [row(index, 6360)],
+      next: null,
+    },
+  );
+  const indexOnly = `/option-minutes?symbols=${index}&start=${start}&end=${start + 60}`;
+  assert.deepEqual(await (await app.request(indexOnly)).json(), {
+    bars: [row(index, 6360)],
+    next: null,
+  });
+});
 
 const minute: TradeMinute = {
   symbol: btc,

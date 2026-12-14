@@ -39,6 +39,7 @@ function harness(candles = true, precision = 2) {
   const series = {
     seriesType: () => (candles ? 'Candlestick' : 'Line'),
     priceToCoordinate: (price: number) => 300 - price * 10,
+    getPane: () => ({ getHeight: () => 400 }),
     attachPrimitive: (primitive: ISeriesPrimitive) => {
       additions++;
       primitives.add(primitive);
@@ -75,6 +76,10 @@ function harness(candles = true, precision = 2) {
     dashboards,
     counts: () => ({ additions, removals }),
     range: () => range,
+    pan: (from: number, to: number) => {
+      range = { from, to };
+      for (const primitive of primitives) primitive.updateAllViews?.();
+    },
   };
 }
 
@@ -237,6 +242,7 @@ test('volume profile refreshes asynchronous context without resetting the chart 
   h.renderer.update(bars, h.preferences);
   const primitive = [...h.primitives][0];
   assert.equal(draw(primitive).boxes, 0);
+  assert.deepEqual(primitive.priceAxisViews!(), []);
   const context = {
     volumeProfile: {
       source: 'fixture',
@@ -257,12 +263,11 @@ test('volume profile refreshes asynchronous context without resetting the chart 
   h.renderer.update(bars, h.preferences, context);
   const rendered = draw(primitive, 200);
   assert.equal(rendered.boxes, 1);
-  assert.deepEqual(rendered.labels, [
-    'VAH 10.00',
-    'POC 10.00',
-    'VWAP 10.00',
-    'VAL 10.00',
-  ]);
+  assert.deepEqual(rendered.labels, ['VAH', 'POC', 'VWAP', 'VAL']);
+  assert.deepEqual(
+    primitive.priceAxisViews!().map((v) => v.text()),
+    ['10.00'],
+  );
   for (const [i, { x, y }] of rendered.positions.entries()) {
     assert.ok(x <= 200 && x >= rendered.labels[i].length * 6);
     if (i) assert.ok(y - rendered.positions[i - 1].y >= 12);
@@ -273,6 +278,7 @@ test('volume profile refreshes asynchronous context without resetting the chart 
   });
   assert.equal(draw(primitive).boxes, 0);
   assert.deepEqual(draw(primitive).labels, []);
+  assert.deepEqual(primitive.priceAxisViews!(), []);
   h.renderer.update(
     bars,
     {
@@ -286,7 +292,7 @@ test('volume profile refreshes asynchronous context without resetting the chart 
   assert.deepEqual(h.counts(), { additions: 1, removals: 1 });
 });
 
-test('volume profile labels use the main price scale precision for all four levels', () => {
+test('volume profile prices appear only on the Y axis with main chart precision and line colors', () => {
   const h = harness(true, 3);
   h.preferences.smc.visible = false;
   h.preferences.volumeProfile.visible = true;
@@ -311,16 +317,24 @@ test('volume profile labels use the main price scale precision for all four leve
       ],
     },
   });
-  assert.deepEqual(draw([...h.primitives][0]).labels, [
-    'VAH 12.500',
-    'POC 11.875',
-    'VWAP 11.667',
-    'VAL 10.000',
-  ]);
+  const primitive = [...h.primitives][0];
+  assert.deepEqual(draw(primitive).labels, ['VAH', 'POC', 'VWAP', 'VAL']);
+  const views = primitive.priceAxisViews!();
+  assert.equal(primitive.priceAxisViews!(), views);
+  assert.deepEqual(
+    views.map((v) => [v.text(), v.coordinate(), v.backColor()]),
+    [
+      ['11.875', 300 - profile.poc * 10, '#8e44ad'],
+      ['12.500', 300 - profile.vah * 10, '#b97500'],
+      ['10.000', 300 - profile.val * 10, '#b97500'],
+      ['11.667', 300 - profile.vwap * 10, '#2980b9'],
+    ],
+  );
   h.renderer.dispose();
+  assert.deepEqual(primitive.priceAxisViews!(), []);
 });
 
-test('crowded profile intervals keep the latest labels and restore older labels when space permits', () => {
+test('volume profile axis follows the rightmost visible interval when panning', () => {
   const h = harness();
   h.preferences.smc.visible = false;
   h.preferences.volumeProfile.visible = true;
@@ -334,14 +348,22 @@ test('crowded profile intervals keep the latest labels and restore older labels 
     volumeProfile: { source: 'fixture', warnings: [], segments },
   };
   const nextDay = bars.map((b) => ({ ...b, time: b.time + 86400 }));
+  h.pan(0, 1);
   h.renderer.update([bars[0], nextDay[0]], h.preferences, context);
   const primitive = [...h.primitives][0];
   const crowded = draw(primitive);
   assert.equal(crowded.boxes, 2);
-  assert.equal(crowded.labels.length, 4);
-  assert.ok(crowded.labels.every((label) => label.endsWith('10.10')));
+  assert.deepEqual(crowded.labels, ['VAH', 'POC', 'VWAP', 'VAL']);
+  const prices = () => primitive.priceAxisViews!().map((v) => v.text());
+  assert.deepEqual(prices(), ['10.10']);
+  h.pan(0, 30);
   h.renderer.update([...bars, ...nextDay], h.preferences, context);
   assert.equal(draw(primitive).labels.length, 8);
+  assert.deepEqual(prices(), ['10.10']);
+  h.pan(0, bars.length - 1);
+  assert.deepEqual(prices(), ['10.00']);
+  h.pan(50, 60);
+  assert.deepEqual(prices(), []);
   h.renderer.dispose();
 });
 

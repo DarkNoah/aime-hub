@@ -49,6 +49,26 @@ export class StrategyFeed {
       this.rows -= this.batches.shift()!.rows;
   }
 
+  /** Only a post-close publication can confirm a minute. Never promote the
+   * last intrabar snapshot just because the wall clock has moved on. */
+  closedMinutes(symbols: Set<string>, start: number, end: number) {
+    const latest = new Map<string, Bar>();
+    for (const { value } of this.batches) {
+      if (value.receivedAt < start + 60) continue;
+      for (const row of value.bars) {
+        if (
+          row.duration === 60 &&
+          row.time >= start &&
+          row.time < end &&
+          row.time + 60 <= value.receivedAt &&
+          symbols.has(row.symbol)
+        )
+          latest.set(`${row.time}:${row.symbol}`, row);
+      }
+    }
+    return [...latest.values()];
+  }
+
   read(cursor: string, symbols: Set<string>) {
     const [epoch, value, extra] = cursor.split(':');
     const sequence = Number(value);

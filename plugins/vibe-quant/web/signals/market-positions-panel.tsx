@@ -24,7 +24,11 @@ import type {
 import { monitorExecutionModel } from '../../signal-types';
 import { durationLabel } from '../../shared';
 import type { Quote } from '../../shared';
-import type { MarketChartTarget } from '../../market-navigation';
+import {
+  strategyChartTarget,
+  type MarketChartTarget,
+} from '../../market-navigation';
+import { beijingIso } from '../readout-format';
 import { tradeExitAnchor, tradeHoldingEnd } from '../../strategy-types';
 import { dateTime, holdingDuration, number } from '../strategies/format';
 import { TradeExitBadge } from '../trade-exit-badge';
@@ -62,6 +66,7 @@ function PositionRow({
   const trade = row.trade;
   const open = trade.status === 'open';
   const model = monitorExecutionModel(monitor.config);
+  const calculationSymbol = monitor.config.symbol;
   const displaySymbol = monitor.config.display_symbol ?? monitor.config.symbol;
   const valuation =
     trade.status === 'open'
@@ -69,12 +74,7 @@ function PositionRow({
       : null;
   const pnl = valuation ? valuation.value : trade.net_pnl;
   function navigate(time: number) {
-    onNavigate({
-      symbol: trade.symbol,
-      time: Math.floor(time),
-      duration: monitor.config.duration,
-      monitor: monitor.id,
-    });
+    onNavigate(strategyChartTarget(monitor, time));
   }
   return (
     <li className="min-w-0 space-y-2.5 px-4 py-3.5">
@@ -105,12 +105,12 @@ function PositionRow({
       </div>
       <dl className="space-y-1 text-xs">
         <div className="flex justify-between gap-3">
-          <dt className="shrink-0 text-muted-foreground">来源标的</dt>
+          <dt className="shrink-0 text-muted-foreground">计算标的</dt>
           <dd className="min-w-0 break-all text-right font-medium">
             <button
               type="button"
               className="text-primary underline-offset-4 hover:underline focus-visible:outline-ring"
-              title="定位标的行情"
+              title="定位计算标的行情"
               onClick={() =>
                 navigate(
                   trade.status === 'open'
@@ -119,17 +119,17 @@ function PositionRow({
                 )
               }
             >
-              {trade.symbol}
+              {calculationSymbol}
             </button>
           </dd>
         </div>
-        {monitor.config.symbol !== trade.symbol && (
+        {calculationSymbol !== trade.symbol && (
           <div className="flex justify-between gap-3">
-            <dt className="shrink-0 text-muted-foreground">计算标的</dt>
-            <dd className="break-all text-right">{monitor.config.symbol}</dd>
+            <dt className="shrink-0 text-muted-foreground">成交标的</dt>
+            <dd className="break-all text-right">{trade.symbol}</dd>
           </div>
         )}
-        {displaySymbol !== trade.symbol && (
+        {displaySymbol !== calculationSymbol && (
           <div className="flex justify-between gap-3">
             <dt className="shrink-0 text-muted-foreground">挂载图表</dt>
             <dd className="break-all text-right">{displaySymbol}</dd>
@@ -149,12 +149,12 @@ function PositionRow({
         <button
           type="button"
           className="text-left text-primary underline-offset-4 hover:underline focus-visible:outline-ring"
-          aria-label={`定位 ${trade.symbol} 入场 ${dateTime(trade.entry_time)}`}
+          aria-label={`定位 ${calculationSymbol} 入场 ${dateTime(trade.entry_time)} 北京时间`}
           onClick={() => navigate(trade.entry_time)}
         >
           <time
             className="tabular-nums"
-            dateTime={new Date(trade.entry_time * 1000).toISOString()}
+            dateTime={beijingIso(trade.entry_time)}
           >
             {dateTime(trade.entry_time)}
           </time>
@@ -170,12 +170,12 @@ function PositionRow({
             <button
               type="button"
               className="text-left text-primary underline-offset-4 hover:underline focus-visible:outline-ring"
-              aria-label={`定位 ${trade.symbol} 离场 ${dateTime(trade.exit_time)}`}
+              aria-label={`定位 ${calculationSymbol} 离场 ${dateTime(trade.exit_time)} 北京时间`}
               onClick={() => navigate(tradeExitAnchor(trade)!)}
             >
               <time
                 className="tabular-nums"
-                dateTime={new Date(trade.exit_time * 1000).toISOString()}
+                dateTime={beijingIso(trade.exit_time)}
               >
                 {dateTime(trade.exit_time)}
               </time>
@@ -368,6 +368,11 @@ export function MarketPositionsPanel({
                 monthly={data?.monthly}
                 loading={positions.loading}
               />
+            )}
+            {rows.length > 0 && (
+              <p className="px-4 pt-3 text-xs text-muted-foreground">
+                北京时间（UTC+8） · 点击时间定位计算标的
+              </p>
             )}
             {rows.length > 0 && (
               <ul aria-label="持仓记录列表" className="divide-y">

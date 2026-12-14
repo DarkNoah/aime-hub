@@ -94,6 +94,9 @@ export default function createServer(context: PluginContext): PluginServer {
       store,
       state,
       feed,
+      // Option-chain reads must use the collector that owns this archive,
+      // including its cash index even if the watchlist uses another engine.
+      optionMinuteFeed: paperFeeds.get(futuresEngine(config)),
       subscriptions: sessions.get(engine)!,
       status: () => collectorStatus(engine),
     };

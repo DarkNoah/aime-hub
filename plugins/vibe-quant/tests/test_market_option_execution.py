@@ -1,14 +1,16 @@
 from pathlib import Path
 from datetime import datetime
 from threading import Event
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'sdk'), str(ROOT / 'worker')]
-from quant_sdk import Fees, Instrument, RunConfig, TradingCalendar
-from quant_sdk.hub import HubClient, convert_bar, event_for, option_bars
+from quant_sdk import Bar, Fees, Instrument, RunConfig, TradingCalendar
+from quant_sdk.hub import DataError, HubClient, convert_bar, event_for, option_bars
+from quant_sdk.models import InstrumentUpdate, Quote
 from quant_sdk.runtime import Runner
 from monitor_options import LiveOptionEvents, MarketOptionCoverage
 from signal_history import history_events, MonitorHistory
@@ -47,6 +49,102 @@ class Market(HubClient):
 
 
 class MarketOptionExecutionTest(unittest.TestCase):
+    def live_minute(self, late, lag=2.372, cancel=False):
+        raw, ticker = fixture()
+        source = raw['config']['symbol']
+        index = 'SSE.000852'
+        calendar = TradingCalendar(raw['config']['calendar'])
+        item = Instrument(source, 'future', .2, multiplier=200, margin_rate=.1)
+        end = START + 60
+        now = end + .25
+        asked = []
+
+        class DelayedMarket(Market):
+            def request(self, path, *, params):
+                response = super().request(path, params=params)
+                if path == '/option-minutes':
+                    asked.append(set(params['symbols'].split(',')))
+                    if now < end + lag:
+                        response['bars'] = [b for b in response['bars'] if not b['symbol'].startswith(late)]
+                return response
+
+        class Stream:
+            stop_event = Event()
+
+            def __iter__(self):
+                yield event_for(convert_bar(raw['bars'][0], item, calendar), end + .25)
+                yield event_for(Quote(source, end + .5, '2026-10-19', 5001, None, None), end + .5)
+                yield event_for(convert_bar(raw['bars'][1], item, calendar), end + 60.25)
+
+        def wait(delay):
+            nonlocal now
+            now += delay
+            if cancel:
+                Stream.stop_event.set()
+            return cancel
+
+        stream = Stream()
+        with patch('monitor_options.time', lambda: now), patch('monitor_options.monotonic', lambda: now), \
+                patch.object(stream.stop_event, 'wait', wait):
+            events = list(LiveOptionEvents(stream, DelayedMarket(raw), source, Fees(), calendar))
+        return item, ticker, index, events, asked
+
+    def test_delayed_option_index_and_partial_chain_are_joined_before_the_source(self):
+        for late in ('CFFEX.MO', 'SSE.', 'CFFEX.MO2611-C-5000'):
+            with self.subTest(late=late):
+                item, ticker, index, events, asked = self.live_minute(late)
+                first = [e for e in events if isinstance(e.payload, Bar) and e.payload.time == START]
+                self.assertEqual(len(first), 4)
+                self.assertEqual(first[-1].payload.symbol, item.symbol)
+                self.assertEqual({e.payload.symbol for e in first[:-1]}, {ticker, ticker.replace('5000','4995'), index})
+                self.assertTrue(all(e.available_at >= START + 62.372 for e in first))
+                self.assertTrue(all(s.startswith(late) for s in asked[1]))
+                self.assertEqual([e.available_at for e in events], sorted(e.available_at for e in events))
+                self.assertEqual([e.payload.day_volume for e in events if isinstance(e.payload, Bar)
+                                  and e.payload.symbol == ticker], [20, 40])
+                self.assertEqual(len([e for e in events if isinstance(e.payload, Bar)]), 8)
+
+    def test_source_first_rechecks_each_leg_and_releases_once_at_final_arrival(self):
+        item, ticker, index, events, _ = self.live_minute('SSE.')
+        bars = {e.payload.symbol: e.payload for e in events
+                if isinstance(e.payload, Bar) and e.payload.time == START}
+        instruments = [e.payload.instrument for e in events if isinstance(e.payload, InstrumentUpdate)]
+        for order in [(ticker, index), (index, ticker)]:
+            with tempfile.TemporaryDirectory() as directory:
+                runner = Runner(Targets(), [item, *instruments], mode='paper', output_dir=directory,
+                                params={'symbol': item.symbol, 'targets': {}},
+                                config=RunConfig(option_execution={'mode': 'time_value_third'}))
+                self.addCleanup(runner.journal.close)
+                coverage = MarketOptionCoverage(runner)
+                self.assertFalse(coverage.accept(event_for(bars[item.symbol]), live=True))
+                self.assertFalse(coverage.accept(event_for(bars[order[0]], START + 61), live=True))
+                batch = coverage.accept(event_for(bars[order[1]], START + 63), live=True)
+                self.assertEqual(len(batch), 3)
+                self.assertEqual(batch[-1].payload.symbol, item.symbol)
+                self.assertTrue(all(e.available_at == START + 63 for e in batch))
+                self.assertEqual(len(coverage.accept(event_for(bars[ticker], START + 64), live=True)), 1)
+
+    def test_missing_reference_times_out_and_live_gap_requests_checkpoint_recovery(self):
+        item, _, _, events, _ = self.live_minute('SSE.', lag=99)
+        with tempfile.TemporaryDirectory() as directory:
+            runner = Runner(Targets(), [item], mode='paper', output_dir=directory,
+                            params={'symbol': item.symbol, 'targets': {}},
+                            config=RunConfig(option_execution={'mode': 'time_value_third'}))
+            self.addCleanup(runner.journal.close)
+            coverage = MarketOptionCoverage(runner)
+            first = next(e for e in events if isinstance(e.payload, Bar) and e.payload.symbol == item.symbol)
+            self.assertEqual(first.available_at, START + 70)
+            with self.assertRaisesRegex(DataError, '分钟行情未齐'):
+                for raw in events:
+                    for event in coverage.accept(raw, live=True):
+                        runner.process(event)
+            self.assertEqual(runner.data.history(item.symbol, 60), ())
+            self.assertFalse(runner.broker.orders)
+
+    def test_stop_interrupts_retries_without_emitting_a_partial_minute(self):
+        _, _, _, events, _ = self.live_minute('CFFEX.MO', cancel=True)
+        self.assertFalse(any(isinstance(e.payload, Bar) for e in events))
+
     def simulate(self, *, live=False, dry=False, omit=None, targets=None, mappings=None, observations=None):
         raw, ticker = fixture('IF', main=not live, right='P')
         config = raw['config']

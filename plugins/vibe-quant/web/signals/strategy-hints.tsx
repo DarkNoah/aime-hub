@@ -60,7 +60,10 @@ export function StrategyHints({
   pluginId: string;
   instrument: Instrument;
   hints: ReturnType<typeof useStrategyHints>;
-  onJumpToEntry: (time: number) => Promise<boolean>;
+  onJumpToEntry: (
+    monitor: MarketStrategyHint,
+    time: number,
+  ) => Promise<boolean>;
   onEditParameters: (item: MarketStrategyHint) => void;
   onRemove: (item: MarketStrategyHint) => void;
   replay?: StrategyReplayView;
@@ -262,7 +265,9 @@ export function StrategyHints({
             pluginId={pluginId}
             item={historical}
             onClose={() => setPerformance(undefined)}
-            onJumpToEntry={replay?.navigate ?? onJumpToEntry}
+            onJumpToEntry={
+              replay?.navigate ?? ((time) => onJumpToEntry(historical, time))
+            }
             replayPage={
               replay ? (replay.pages[historical.id] ?? null) : undefined
             }

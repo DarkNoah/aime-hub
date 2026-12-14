@@ -60,12 +60,14 @@ function HistoryTab({
 
 function Trades({
   rows,
+  chartSymbol,
   open = false,
   points = false,
   jumping,
   onJumpToEntry,
 }: {
   rows: (Trade | OpenTrade)[];
+  chartSymbol: string;
   open?: boolean;
   points?: boolean;
   jumping: string | null;
@@ -77,7 +79,7 @@ function Trades({
         <Table aria-label={open ? '当前持仓' : '历史入场离场记录'}>
           <TableHeader>
             <TableRow>
-              <TableHead>标的 / 方向</TableHead>
+              <TableHead>成交标的 / 方向</TableHead>
               <TableHead>数量</TableHead>
               <TableHead>入场时间</TableHead>
               <TableHead>入场价</TableHead>
@@ -103,8 +105,8 @@ function Trades({
                     size="sm"
                     className="h-auto gap-1.5 p-0 font-normal tabular-nums"
                     disabled={jumping !== null}
-                    title="跳转到入场时间"
-                    aria-label={`跳转到 ${row.symbol} ${dateTime(row.entry_time)} 的入场时间`}
+                    title={`定位 ${chartSymbol} 的入场时间`}
+                    aria-label={`跳转到 ${chartSymbol} ${dateTime(row.entry_time)} 的入场时间`}
                     onClick={() => onJumpToEntry(row)}
                   >
                     {jumping === row.id ? (
@@ -279,6 +281,9 @@ export function HintPerformance({
   }
   const summary = page?.summary;
   const monitor = page?.monitor ?? item;
+  const chartSymbol = replaying
+    ? (item.config.display_symbol ?? item.config.symbol)
+    : item.config.symbol;
   const points = monitorExecutionModel(monitor.config) === 'points';
   const native = monitor.config.simulation_engine === 'tqsdk';
   const nativeReport = native && summary?.metrics_source !== 'quant_sdk/TqSim';
@@ -298,7 +303,7 @@ export function HintPerformance({
           </SheetTitle>
           <SheetDescription>
             {item.config.symbol} · {runVersionName(item)} ·{' '}
-            {durationLabel(item.config.duration)}
+            {durationLabel(item.config.duration)} · 北京时间（UTC+8）
             {replaying
               ? '。仅显示当前回放时点已产生的信号、持仓和交易，回退时同步恢复。'
               : nativeReport
@@ -387,6 +392,7 @@ export function HintPerformance({
                   <h3 className="text-sm font-medium">当前持仓</h3>
                   <Trades
                     rows={summary.open_trades}
+                    chartSymbol={chartSymbol}
                     points={points}
                     open
                     jumping={jumping}
@@ -397,6 +403,7 @@ export function HintPerformance({
                   <h3 className="text-sm font-medium">入场与离场记录</h3>
                   <Trades
                     rows={trades}
+                    chartSymbol={chartSymbol}
                     points={points}
                     jumping={jumping}
                     onJumpToEntry={(trade) => void jumpToEntry(trade)}

@@ -36,6 +36,7 @@ import type {
 } from './indicators/types';
 import { IndicatorDashboards } from './indicators/indicator-dashboards';
 import { centeredRange, type PageDirection } from './chart-navigation';
+import { flashJumpMarker } from './chart-jump-marker';
 import { DrawingController } from './drawings/controller';
 import { DrawingHint, DrawingToolbar } from './drawings/toolbar';
 import { DrawingSelectionToolbar } from './drawings/selection-toolbar';
@@ -173,6 +174,7 @@ export function MarketChart({
     null,
   );
   const focused = useRef(false);
+  const stopJumpMarker = useRef<(() => void) | null>(null);
   const applyingData = useRef(false);
   const userInput = useRef(false);
   const loadMore = useRef(onLoadMore);
@@ -446,6 +448,8 @@ export function MarketChart({
       clearTimeout(profileTimer);
       cancelAnimationFrame(updateFrame.current);
       cancelAnimationFrame(dashboardFrame.current);
+      stopJumpMarker.current?.();
+      stopJumpMarker.current = null;
       api.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange);
       api.unsubscribeCrosshairMove(onCrosshairMove);
       api.unsubscribeClick(onClick);
@@ -622,8 +626,14 @@ export function MarketChart({
     }
     if (!focused.current && targetTime !== null) {
       const range = centeredRange(bars, targetTime);
-      if (range) {
-        chart.current?.timeScale().setVisibleLogicalRange(range);
+      if (range && chart.current) {
+        chart.current.timeScale().setVisibleLogicalRange(range);
+        if (!intraday)
+          stopJumpMarker.current = flashJumpMarker(
+            chart.current,
+            targetTime,
+            duration,
+          );
         focused.current = true;
       }
     }

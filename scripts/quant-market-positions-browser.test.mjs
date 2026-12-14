@@ -41,28 +41,19 @@ const paperGroups = {
     },
   ],
 };
-const { paperLedger } = await tsImport(
-  '../plugins/vibe-quant/paper-trading.ts',
+const { paperTradeRecords } = await tsImport(
+  '../plugins/vibe-quant/server/paper-trading/records.ts',
   import.meta.url,
 );
 function paperPage(fills = [], page = 1) {
-  const ledger = paperLedger(fills);
+  const { records, ledger } = paperTradeRecords(fills);
   return {
     ledger,
     page,
-    pages: Math.max(1, Math.ceil(fills.length / 20)),
-    total: fills.length,
+    pages: Math.max(1, Math.ceil(records.length / 20)),
+    total: records.length,
     confirmedOrderId: null,
-    records: [...fills]
-      .reverse()
-      .slice((page - 1) * 20, page * 20)
-      .map((fill) => ({
-        fill,
-        realizedPnl:
-          (fill.entryId ? ledger.realizedByClose : ledger.realizedByEntry).get(
-            fill.id,
-          ) ?? null,
-      })),
+    records: records.reverse().slice((page - 1) * 20, page * 20),
   };
 }
 const watchlist = ['CFFEX.IM2611', 'SSE.000852'].map((symbol, index) => ({
@@ -127,6 +118,12 @@ const closedPositions = Array.from({ length: 53 }, (_, index) => ({
   monitor_id: `m${index % 2}`,
   trade: {
     ...trade(index),
+    ...(index === 0 && {
+      symbol: 'CFFEX.MO2611-C-7000',
+      chart_symbol: 'CFFEX.IM2611',
+      entry_price: 100,
+      exit_price: 110,
+    }),
     exit_time:
       index < 51 ? start + 120 : Date.parse('2026-09-30T15:00:00+08:00') / 1000,
     net_pnl: [120, -45, 0][index % 3],
@@ -260,6 +257,7 @@ export function AppLayout() { return <main className="p-4 sm:ml-56"><Outlet /></
   const page = await browser.newPage({
     viewport: { width: 1600, height: 1000 },
     locale: 'zh-CN',
+    timezoneId: process.env.QUANT_TEST_TZ ?? 'UTC',
   });
   await page.route('**/api/auth/get-session**', (route) =>
     route.fulfill({
@@ -294,6 +292,108 @@ export function AppLayout() { return <main className="p-4 sm:ml-56"><Outlet /></
     marketUrl: `http://127.0.0.1:${vite.httpServer.address().port}/p/vibe-quant/`,
   };
 }
+
+test(
+  'market positions: trade history on another chart links MO fills back to IM',
+  { timeout: 90000 },
+  async (t) => {
+    const { page, errors, marketUrl } = await marketBrowser(t);
+    const monitor = {
+      ...monitors[0],
+      signals: [],
+      overlay: { updated_at: null, levels: [] },
+      config: {
+        ...monitors[0].config,
+        display_symbol: 'SSE.000852',
+        duration: 300,
+      },
+    };
+    await page.route('**/api/plugins/vibe-quant/**', async (route) => {
+      const { pathname, searchParams } = new URL(route.request().url());
+      let json = [];
+      if (pathname.endsWith('/watchlist')) json = watchlist;
+      if (pathname.endsWith('/snapshot'))
+        json = {
+          status: { engine: 'tqsdk', state: 'syncing' },
+          engines: ['tqsdk'],
+          quotes: [],
+          orderBooks: [],
+        };
+      if (pathname.endsWith('/product-sync'))
+        json = { options: [], matched: 0, ready: 0 };
+      if (pathname.endsWith('/paper-trading/groups'))
+        json = { owner: 'market-reader', groups: [] };
+      if (pathname.endsWith('/monitors/positions'))
+        json = {
+          strategies: [],
+          monitors: [monitor],
+          open: [],
+          history: [],
+          monthly: [],
+          next: null,
+        };
+      if (pathname.endsWith('/strategies/monitors')) json = [monitor];
+      if (pathname.endsWith('/monitors/m0/history'))
+        json = {
+          monitor,
+          trades: [closedPositions[0].trade],
+          signals: [],
+          next: null,
+          signals_next: null,
+          summary: {
+            start,
+            through: start + 600,
+            open_trades: [],
+            metrics: {},
+            monthly_returns: [],
+            yearly_returns: [],
+          },
+        };
+      if (pathname.endsWith('/bars')) {
+        const bars = [
+          {
+            symbol: searchParams.get('symbol'),
+            duration: Number(searchParams.get('duration')),
+            time: start,
+            open: 7000,
+            high: 7001,
+            low: 6999,
+            close: 7000,
+            volume: 10,
+          },
+        ];
+        json = searchParams.has('around') ? { bars, targetTime: start } : bars;
+      }
+      return route.fulfill({ json });
+    });
+    await page.goto(
+      `${marketUrl}?symbol=SSE.000852&monitor=m1&time=${start}&duration=60`,
+      { timeout: 60000 },
+    );
+    await page.getByRole('button', { name: '策略菜单' }).click();
+    await page.getByLabel('突破策略 历史记录').click();
+    const table = page.getByRole('table', { name: '历史入场离场记录' });
+    await table.getByText('CFFEX.MO2611-C-7000').waitFor();
+    assert.match(await table.innerText(), /2026-10-29 09:32:00/);
+    await Promise.all([
+      page.waitForResponse((r) => {
+        const query = new URL(r.url()).searchParams;
+        return (
+          query.get('symbol') === 'CFFEX.IM2611' &&
+          query.get('monitor') === 'm0' &&
+          query.get('duration') === '300' &&
+          query.get('around') === String(start)
+        );
+      }),
+      table
+        .getByRole('button', {
+          name: /跳转到 CFFEX.IM2611 2026-10-29 09:30:00/,
+        })
+        .click(),
+    ]);
+    assert.deepEqual(errors, []);
+  },
+);
 
 test(
   'market positions: strategy filters, monthly totals, pagination, polling and responsive layout',
@@ -331,7 +431,7 @@ test(
         price: 90,
         entryPrice: 90,
       },
-      ...Array.from({ length: 10 }, (_, i) => {
+      ...Array.from({ length: 20 }, (_, i) => {
         const entry = {
           ...liveFill,
           id: 'entry-' + i,
@@ -490,6 +590,27 @@ test(
       await current.nth(5).waitFor();
     };
     await current.nth(5).waitFor();
+    assert.match(await current.first().innerText(), /2026-10-29 09:30:00/);
+    assert.match(await history.first().innerText(), /CFFEX.MO2611-C-7000/);
+    assert.match(await history.first().innerText(), /2026-10-29 09:32:00/);
+    assert.equal(
+      await history.first().locator('time').first().getAttribute('datetime'),
+      '2026-10-29T09:30:00.000+08:00',
+    );
+    await Promise.all([
+      page.waitForResponse((response) => {
+        const query = new URL(response.url()).searchParams;
+        return (
+          query.get('symbol') === 'CFFEX.IM2611' &&
+          query.get('monitor') === 'm0' &&
+          query.get('around') === String(start)
+        );
+      }),
+      history
+        .first()
+        .getByRole('button', { name: /定位 CFFEX.IM2611 入场/ })
+        .click(),
+    ]);
     await current
       .first()
       .getByText('浮动盈亏 +2,000 元', { exact: true })
@@ -688,6 +809,10 @@ test(
     await sidebar.getByRole('tab', { name: /已加载策略/ }).click();
     assert.equal(await strategies.getByRole('listitem').count(), 1);
     await strategies.getByText('突破策略', { exact: true }).waitFor();
+    assert.match(
+      await strategies.innerText(),
+      /计算至 2026-10-29 09:40:00（北京时间）/,
+    );
 
     await filter.click();
     assert.equal(await page.getByRole('menuitemcheckbox').count(), 3);
@@ -768,7 +893,11 @@ test(
       .filter({ hasText: '均值回归策略' });
     await withoutPositions.getByText('SHFE.rb2701', { exact: true }).waitFor();
     await withoutPositions.getByText('0 笔', { exact: true }).waitFor();
-    await withoutPositions.getByText('已关闭', { exact: true }).waitFor();
+    await withoutPositions
+      .getByText('信号通知', { exact: true })
+      .locator('..')
+      .getByText('已关闭', { exact: true })
+      .waitFor();
     await withoutPositions
       .getByText('行情数据暂不可用', { exact: true })
       .waitFor();
@@ -830,7 +959,7 @@ test(
       '/threads/paper-strategy-chat',
     );
     const paperHistory = records.getByRole('heading', {
-      name: '成交 22 笔 · 当前持仓 2 项',
+      name: '交易 22 笔 · 当前持仓 2 项',
     });
     const paperRows = records.getByRole('list', { name: '交易记录' });
     const holdingPnl = records
@@ -857,7 +986,7 @@ test(
     missingMark = false;
     await records.getByRole('button', { name: '上一页' }).click();
     await paperRows.getByText(paperName).waitFor();
-    await records.getByRole('button', { name: '离场', exact: true }).click();
+    await records.getByRole('button', { name: '平仓', exact: true }).click();
     const orderTicket = records.getByRole('region', { name: '模拟下单' });
     const [ticketBox, positionsBox] = await Promise.all([
       orderTicket.boundingBox(),
@@ -951,10 +1080,10 @@ test(
         assert.equal(await capital.inputValue(), '1000000');
         await dialog.getByLabel('账户名称').fill('短线测试');
         await capital.fill('50000');
-        await dialog.getByLabel('入场手续费计费方式').click();
+        await dialog.getByLabel('开仓手续费计费方式').click();
         await page.getByRole('option', { name: '成交额比例（%）' }).click();
-        await dialog.getByLabel('入场手续费', { exact: true }).fill('0.03');
-        await dialog.getByLabel('离场手续费', { exact: true }).fill('5');
+        await dialog.getByLabel('开仓手续费', { exact: true }).fill('0.03');
+        await dialog.getByLabel('平仓手续费', { exact: true }).fill('5');
         await dialog.getByLabel('滑点（最小跳动数）').fill('2');
         await dialog.getByRole('button', { name: '创建账户' }).click();
         await dialog.waitFor({ state: 'hidden' });
@@ -970,7 +1099,7 @@ test(
         await records.getByText('此账户暂无交易记录').waitFor();
         assert.match(
           await records.innerText(),
-          /入场手续费 0\.03% · 离场手续费 5 元\/笔/,
+          /开仓手续费 0\.03% · 平仓手续费 5 元\/笔/,
         );
         await records.getByRole('combobox', { name: '交易账户' }).click();
         await page.getByRole('option', { name: '模拟账户' }).click();
@@ -1012,10 +1141,10 @@ test(
           return route.fulfill({ json: { ok: true } });
         });
         const edit = await openAction('编辑手续费和滑点');
-        await edit.getByLabel('入场手续费', { exact: true }).fill('6');
-        await edit.getByLabel('离场手续费计费方式').click();
+        await edit.getByLabel('开仓手续费', { exact: true }).fill('6');
+        await edit.getByLabel('平仓手续费计费方式').click();
         await page.getByRole('option', { name: '成交额比例（%）' }).click();
-        await edit.getByLabel('离场手续费', { exact: true }).fill('0.15');
+        await edit.getByLabel('平仓手续费', { exact: true }).fill('0.15');
         await edit.getByLabel('滑点（最小跳动数）').fill('3');
         await edit.getByRole('button', { name: '保存设置' }).click();
         await edit.waitFor({ state: 'hidden' });
@@ -1026,11 +1155,11 @@ test(
         });
         const reopened = await openAction('编辑手续费和滑点');
         assert.equal(
-          await reopened.getByLabel('离场手续费', { exact: true }).inputValue(),
+          await reopened.getByLabel('平仓手续费', { exact: true }).inputValue(),
           '0.15',
         );
         assert.match(
-          await reopened.getByLabel('离场手续费计费方式').innerText(),
+          await reopened.getByLabel('平仓手续费计费方式').innerText(),
           /成交额比例/,
         );
         await reopened.getByRole('button', { name: '取消' }).click();
@@ -1044,13 +1173,13 @@ test(
           .getByRole('button', { name: '清空记录' })
           .click();
         await records
-          .getByRole('heading', { name: '成交 0 笔 · 当前持仓 0 项' })
+          .getByRole('heading', { name: '交易 0 笔 · 当前持仓 0 项' })
           .waitFor();
         await holdingPnl.getByText('0 元', { exact: true }).waitFor();
         await paperStrategies.waitFor();
         assert.match(
           await records.innerText(),
-          /入场手续费 6 元\/笔 · 离场手续费 0\.15%/,
+          /开仓手续费 6 元\/笔 · 平仓手续费 0\.15%/,
         );
         const remove = await openAction('删除账户');
         await remove.getByRole('button', { name: '取消' }).click();
@@ -1252,7 +1381,7 @@ test(
     const card = strategies
       .getByRole('listitem')
       .filter({ hasText: strategy.name });
-    const visibility = card.getByRole('switch');
+    const visibility = card.getByRole('switch', { name: /图表显示/ });
     await visibility.click();
     await card.getByRole('button', { name: '编辑 参数测试 参数' }).click();
     const editor = page.getByRole('dialog', { name: '策略参数 · 参数测试' });
@@ -1980,7 +2109,9 @@ test(
     const menu = page.getByRole('button', { name: '主图指标', exact: true });
     await menu.click({ timeout: 60000 });
     assert.equal(seen.length, 0);
-    await page.getByRole('menuitemcheckbox', { name: 'GEX · 期权 Gamma 敞口' }).click();
+    await page
+      .getByRole('menuitemcheckbox', { name: 'GEX · 期权 Gamma 敞口' })
+      .click();
     await page.keyboard.press('Escape');
     const panel = page.getByRole('region', {
         name: 'GEX · MO 期权',
@@ -2120,7 +2251,9 @@ test(
     );
     assert.ok(Math.abs(reset.x - initial.x) < 5);
     await menu.click();
-    await page.getByRole('menuitemcheckbox', { name: 'GEX · 期权 Gamma 敞口' }).click();
+    await page
+      .getByRole('menuitemcheckbox', { name: 'GEX · 期权 Gamma 敞口' })
+      .click();
     await panel.waitFor({ state: 'hidden' });
     await page.keyboard.press('Escape');
     for (const [item, option, marker, wall] of [
@@ -2381,7 +2514,7 @@ test(
     await leverage.fill('7');
     await ticket.getByRole('button', { name: '卖出开空' }).click();
     await records
-      .getByRole('heading', { name: '成交 1 笔 · 当前持仓 1 项' })
+      .getByRole('heading', { name: '交易 1 笔 · 当前持仓 1 项' })
       .waitFor();
     await venues.getByRole('button', { name: '现货交易' }).click();
     await ticket.getByText('USDT 现货 · 1×').waitFor();
@@ -2399,7 +2532,7 @@ test(
     await size.fill('0.003');
     await ticket.getByRole('button', { name: '买入', exact: true }).click();
     await records
-      .getByRole('heading', { name: '成交 2 笔 · 当前持仓 2 项' })
+      .getByRole('heading', { name: '交易 2 笔 · 当前持仓 2 项' })
       .waitFor();
     assert.deepEqual(
       orders.map(({ id, ...payload }) => {

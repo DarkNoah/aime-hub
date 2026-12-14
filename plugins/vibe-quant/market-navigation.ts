@@ -1,4 +1,5 @@
 import { CHART_DURATIONS } from './shared.js';
+import type { SignalMonitor } from './signal-types.js';
 
 export interface MarketChartTarget {
   symbol: string;
@@ -12,6 +13,19 @@ export interface MarketViewTarget {
   time?: number;
   duration?: number | 'intraday';
   monitor?: string;
+}
+
+/** Locate the strategy's calculation series, even when it filled an option. */
+export function strategyChartTarget(
+  monitor: Pick<SignalMonitor, 'id' | 'config'>,
+  time: number,
+): MarketChartTarget {
+  return {
+    symbol: monitor.config.symbol,
+    time: Math.floor(time),
+    duration: monitor.config.duration,
+    monitor: monitor.id,
+  };
 }
 
 export function marketSearch(target: MarketViewTarget) {

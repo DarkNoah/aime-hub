@@ -4,11 +4,14 @@ import {
   marketChartUrl,
   marketPageUrl,
   readMarketChartTarget,
+  strategyChartTarget,
 } from '../market-navigation.js';
 import type { MarketPositionMonitor } from '../market-positions.js';
 import type { OpenTrade } from '../strategy-types.js';
 import type { Quote } from '../shared.js';
 import { positionValuation } from '../web/signals/position-valuation.js';
+import { dateTime } from '../web/strategies/format.js';
+import { beijingIso, readoutTime } from '../web/readout-format.js';
 import { readMonitorMarketBars } from '../server/signals/market.js';
 import type { MonitorStore } from '../server/signals/store.js';
 import type { MarketStore } from '../server/clickhouse.js';
@@ -31,6 +34,38 @@ const monitor = {
   config: { symbol: 'IM', execution_model: 'actual_contract' },
 } as MarketPositionMonitor;
 const quote = { symbol: 'IM', time: 1001, last: 120 } as Quote;
+
+test('market strategy clocks use Beijing time without changing the IM chart instant', () => {
+  const time = 1797214560;
+  const iso = '2026-12-14T10:16:00.000+08:00';
+  assert.equal(beijingIso(time), iso);
+  assert.equal(Date.parse(iso), time * 1000);
+  assert.equal(dateTime(time), '2026-12-14 10:16:00');
+  assert.equal(dateTime(1797214980), '2026-12-14 10:23:00');
+  assert.equal(dateTime(iso), dateTime('2026-12-14T02:16:00Z'));
+  assert.equal(dateTime('2026-12-13T16:00:00Z'), '2026-12-14 00:00:00');
+  assert.equal(dateTime(null), '—');
+  assert.equal(dateTime(NaN), '—');
+  assert.equal(readoutTime(time), dateTime(time).slice(0, 16));
+  const target = strategyChartTarget(
+    {
+      id: 'orb',
+      config: {
+        ...monitor.config,
+        symbol: 'CFFEX.IM2612',
+        display_symbol: 'SSE.000852',
+        duration: 300,
+      },
+    },
+    time + 0.5,
+  );
+  assert.deepEqual(target, {
+    symbol: 'CFFEX.IM2612',
+    monitor: 'orb',
+    duration: 300,
+    time,
+  });
+});
 
 test('live valuation uses matching fresh quotes and retains snapshot for stale, missing and replay quotes', () => {
   assert.equal(positionValuation(trade, monitor, quote, 'tqsdk').value, 7996);

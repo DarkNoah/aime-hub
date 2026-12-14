@@ -101,7 +101,8 @@ export function volumeProfileOverlay(
         color,
         style: name === 'VWAP' ? 'dotted' : 'dashed',
         lineWidth: name === 'POC' ? 1.5 : 1,
-        text: `${name} ${price.toFixed(precision)}`,
+        text: name,
+        priceAxisLabel: price.toFixed(precision),
         align: 'line-end',
       });
     }

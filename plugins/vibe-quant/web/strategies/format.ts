@@ -1,4 +1,5 @@
 import type { RiskLevelRecord } from '../../strategy-types';
+import { beijingIso } from '../readout-format';
 
 export const number = (value: number | null | undefined) =>
   value == null || !Number.isFinite(value)
@@ -29,13 +30,11 @@ export const percent = (value: number | null | undefined) =>
   value == null || !Number.isFinite(value)
     ? '—'
     : `${(value * 100).toFixed(2)}%`;
-export const dateTime = (value: number | string | null | undefined) =>
-  value == null
-    ? '—'
-    : new Date(typeof value === 'number' ? value * 1000 : value).toLocaleString(
-        'zh-CN',
-        { timeZone: 'Asia/Shanghai', hour12: false },
-      );
+export function dateTime(value: number | string | null | undefined) {
+  if (value == null) return '—';
+  const seconds = typeof value === 'number' ? value : Date.parse(value) / 1000;
+  return beijingIso(seconds)?.slice(0, 19).replace('T', ' ') ?? '—';
+}
 export function holdingDuration(
   entryTime: number | null | undefined,
   endTime: number | null | undefined,

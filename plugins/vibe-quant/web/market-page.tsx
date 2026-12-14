@@ -63,6 +63,7 @@ import {
   marketSearch,
   marketPageUrl,
   readMarketChartTarget,
+  strategyChartTarget,
   type MarketViewTarget,
 } from '../market-navigation';
 
@@ -216,8 +217,11 @@ export function MarketPage({
   }, [chartTarget, identity, readableSymbol]);
   function navigateChart(target: MarketViewTarget, replace = false) {
     const query = marketSearch(target);
-    if (query === searchString && window.location.pathname === '/vibe-quant')
+    if (query === searchString && window.location.pathname === '/vibe-quant') {
+      if (!replace && target.time !== undefined)
+        void marketBars.navigate(target.time);
       return;
+    }
     if (navigateToSearch) navigateToSearch(query, replace);
     else {
       window.history[replace ? 'replaceState' : 'pushState'](
@@ -577,7 +581,12 @@ export function MarketPage({
                     pluginId={pluginId}
                     instrument={item}
                     hints={hints}
-                    onJumpToEntry={marketBars.navigate}
+                    onJumpToEntry={async (monitor, time) => {
+                      if (monitor.config.symbol === selected)
+                        return marketBars.navigate(time);
+                      navigateChart(strategyChartTarget(monitor, time));
+                      return true;
+                    }}
                     onEditParameters={setParameterMonitor}
                     onRemove={removeMonitor}
                     replay={replay}

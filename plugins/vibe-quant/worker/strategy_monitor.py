@@ -341,7 +341,8 @@ def main():
                     persist()
             runner._maybe_checkpoint = maybe_checkpoint
             runner.stop_event = stop
-            resume_at = max(saved['runner']['now'], history.state.get('through', 0)) if saved else 0
+            through = history.state.get('through', 0)
+            resume_at = max(saved['runner']['now'], through) if saved else 0
             start = max(first, resume_at - 86400) if saved else first
             coverage = MarketOptionCoverage(runner)
             if start < stream.cutoff:
@@ -351,7 +352,13 @@ def main():
                     live.check()
                     if stop.is_set():
                         return
-                    if saved and raw.available_at < resume_at:
+                    if (saved and runner.option_router and through and through < raw.available_at < resume_at
+                            and resume_at - raw.available_at < 60
+                            and isinstance(raw.payload, Bar)):
+                        # A quote or instrument update may have checkpointed after
+                        # the minute closed but before its source batch qualified.
+                        raw = event_for(raw.payload, resume_at)
+                    elif saved and raw.available_at < resume_at:
                         if not (config['symbol'].startswith('BINANCE.') and isinstance(raw.payload, Bar)):
                             continue
                         series = runner.data.history(raw.payload.symbol, raw.payload.duration, 1)
@@ -380,13 +387,15 @@ def main():
             for raw in live:
                 if stop.is_set():
                     break
-                for event in coverage.accept(raw):
+                for event in coverage.accept(raw, live=True):
                     output.event = event
+                    if (runner.option_router and isinstance(event.payload, Bar)
+                            and event.payload.symbol == config['symbol']):
+                        history.state['through'] = event.payload.end_time
                     runner.process(event)
                     output.flush_overlay(config['symbol'])
                     history.flush(force=bool(history.pending))
                 if runner.option_router and isinstance(raw.payload, Bar) and raw.payload.symbol == config['symbol']:
-                    history.state['through'] = raw.available_at
                     if monotonic() - checkpoint_at >= 60:
                         runner.checkpoint()
             runner.checkpoint()
