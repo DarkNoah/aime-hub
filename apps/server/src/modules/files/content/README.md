@@ -20,17 +20,28 @@ const result = await readFileContent(
 
 `model` 表示当前消费内容的模型及其输入能力。OCR 和语音转写通过依赖注入，
 复用应用已有的供应商设置；`read_file` 和 `extract` 使用同一套 OCR / ASR 解析逻辑。
-两者优先使用「读取文件」工具指定的 OCR 模型，再用系统默认模型。两处都留空时使用本地 PP-OCRv6 tiny，可在任一设置中选择 PP-OCRv6 small。
+两者优先使用「读取文件」工具指定的 OCR 模型，再用系统默认模型。两处都留空时使用 `PP-OCRv6_tiny`。两处均可选择下列本地模型。
+
+| 规格   | 普通文字识别      | 文档解析                    |
+| ------ | ----------------- | --------------------------- |
+| tiny   | `PP-OCRv6_tiny`   | `PP-OCRv6-structure_tiny`   |
+| small  | `PP-OCRv6_small`  | `PP-OCRv6-structure_small`  |
+| medium | `PP-OCRv6_medium` | `PP-OCRv6-structure_medium` |
+
 本地模型使用 `paddleocr` 和 `onnxruntime-node` 在独立的服务端子进程中执行 CPU 推理。`read_file` 和 `extract` 共用一个串行队列和已加载的模型。中止或超时会终止正在处理该任务的子进程，子进程异常退出后，下一项任务会启动新进程。
-首次使用某一规格时下载 PaddlePaddle 官方 ONNX 模型包，校验 SHA-256 并缓存到 `$XDG_CACHE_HOME/paddleocr`（默认 `~/.cache/paddleocr`）。可用 `PADDLEOCR_MODEL_DIR` 指定持久化目录，也可提前放入对应的 `PP-OCRv6_{tiny,small}_{det,rec}_onnx_infer.tar` 以离线使用。PDF 按所选页渲染并识别文字行，输出按原页码组织的 Markdown。
+首次使用某一规格时下载 PaddlePaddle 官方 ONNX 模型包，校验 SHA-256 并缓存到 `$XDG_CACHE_HOME/paddleocr`（默认 `~/.cache/paddleocr`）。可用 `PADDLEOCR_MODEL_DIR` 指定持久化目录，也可提前放入对应的 `PP-OCRv6_{tiny,small,medium}_{det,rec}_onnx_infer.tar` 和所需附加模型包以离线使用。PDF 输出按原页码组织。
+
+选择任一文档解析模型后，`read_file` 和 `extract` 自动使用 `PaddleStructureService` 解析图片及所选 PDF 页面，输出带标题、正文和 HTML 表格的 Markdown。即使 PDF 已有文字层，也会渲染所选页来分析版面。仍可使用 `pdf_pages` 选择页码或用 `image_zoom` 裁剪图片。
+文档解析模型复用同规格的文字检测与识别权重。三种规格共用版面模型 `PP-DocLayout_plus-L_onnx_infer.tar` 和表格模型 `SLANet_plus_onnx_infer.tar`，首次使用时按需下载。离线部署时需在所选规格的两个 OCR 模型包之外准备这两个文件。未加载独立的表格分类、单元格检测、公式或印章模型。
+
 `transcribe(data, signal)` 接收原始音视频字节，工具层注入的实现负责音频规范化并调用已有 ASR 服务。
 
 | 文件                                             | 结果                                                                   | 动态参数                                                                                      |
 | ------------------------------------------------ | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | UTF-8 文本、Markdown、HTML、CSV、JSON 等平面文件 | 原文本，保留 BOM、换行及空白                                           | 无                                                                                            |
 | WAV、MP3、M4A、OGG、AAC、FLAC 等音频             | STT 文本                                                               | 无                                                                                            |
-| 图片                                             | OCR 文本；当前模型支持图片时同时返回 `images`，含 base64、MIME、文件名 | `image_base64: false` 可关闭图片附带；`image_zoom: { x, y, w, h, scale? }` 裁剪放大                                                          |
-| PDF                                              | Markdown，内置 OCR 优先使用完整的文字层；远程模型优先 OCR              | `pdf_pages: "1-3,5"` 或页码数组                                                               |
+| 图片                                             | OCR 文本；当前模型支持图片时同时返回 `images`，含 base64、MIME、文件名 | `image_base64: false` 可关闭图片附带；`image_zoom: { x, y, w, h, scale? }` 裁剪放大           |
+| PDF                                              | Markdown，本地文字识别模型优先使用完整的文字层                         | `pdf_pages: "1-3,5"` 或页码数组                                                               |
 | DOCX、ODT、RTF、EPUB 等                          | Markdown                                                               | 无                                                                                            |
 | XLSX、ODS                                        | 工作表样例 Markdown，附原始行列坐标、工作表大小和样例范围              | `excel_sheet`: 名称或从 1 开始的序号；`excel_range: "A1:D20"`；`excel_rows`: 正整数或 `"all"` |
 | PPTX、ODP                                        | 按幻灯片组织的 Markdown                                                | `ppt_slides: "1-3,5"` 或页码数组                                                              |
@@ -39,7 +50,7 @@ const result = await readFileContent(
 共用层没有字符数和行数裁剪。Excel 默认取每张表前 20 个非空行，`sheets[].sampled`
 明确标记样例；指定 `excel_rows: "all"` 读取所选范围全部数据。
 `extract` 和知识库默认指定全量，`read_file` 默认样例。
-内置 OCR 先检查所选 PDF 页的文字层，任一页没有可读文字时执行本地识别。远程模型优先 OCR。`encoding` 不影响 PDF 解析。OCR 配置不可用、识别报错或返回空文字时，所有调用方（包括 `extract`）均回退到本地文字层，并保留安全提示。用户中止和整体超时不触发兜底。
+本地文字识别模型先检查所选 PDF 页的文字层，任一页没有可读文字时执行本地识别。文档解析模型和远程模型优先 OCR。`encoding` 不影响 PDF 解析。OCR 配置不可用、识别报错或返回空文字时，所有调用方（包括 `extract`）均回退到本地文字层，并保留安全提示。用户中止和整体超时不触发兜底。
 PDF 本地文字提取使用 PDF.js 及其随包提供的 CMap、标准字体资源，支持未嵌入字体的中文发票；输出带页码标题的文字，不保证恢复 OCR 的表格布局。
 若 OCR 接口不支持页码选择，先在内存中提取所选 PDF 页面再上传；本地文字兜底仍使用原始 PDF 和相同页码范围。
 PDF 页码统一放在 `parameters.pdf_pages`，`read_file` 不再提供顶层 `page_ranges`。

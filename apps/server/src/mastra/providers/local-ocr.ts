@@ -7,16 +7,28 @@ import { pageSelection } from '../../modules/files/content/selection.js';
 import type { OcrModel } from './ocr-model.js';
 
 const providerId = 'local-paddleocr';
-const modelIds = ['PP-OCRv6_tiny', 'PP-OCRv6_small'] as const;
-type LocalOcrModelId = (typeof modelIds)[number];
+const tiers = ['tiny', 'small', 'medium'] as const;
+const localModels = [
+  ...tiers.map((tier) => ({
+    modelId: `PP-OCRv6_${tier}` as const,
+    structureBase: undefined,
+  })),
+  ...tiers.map((tier) => ({
+    modelId: `PP-OCRv6-structure_${tier}` as const,
+    structureBase: `PP-OCRv6_${tier}` as const,
+  })),
+];
 
-export const defaultLocalOcrReference = modelReference(providerId, modelIds[0]);
+export const defaultLocalOcrReference = modelReference(
+  providerId,
+  'PP-OCRv6_tiny',
+);
 export const localOcrProvider: AvailableProvider = {
   id: providerId,
   name: 'PaddleOCR (Server CPU)',
   type: 'paddleocr',
   enabled: true,
-  models: modelIds.map((id) => ({
+  models: localModels.map(({ modelId: id }) => ({
     providerId,
     id,
     modelType: 'ocr',
@@ -33,12 +45,17 @@ export const localOcrProvider: AvailableProvider = {
   })),
 };
 
-export function isLocalOcrReference(reference: string) {
-  return modelIds.some((id) => modelReference(providerId, id) === reference);
+function findLocalModel(reference: string) {
+  return localModels.find(
+    ({ modelId }) => modelReference(providerId, modelId) === reference,
+  );
 }
 
-type Job = {
-  modelId: LocalOcrModelId;
+export function isLocalOcrReference(reference: string) {
+  return findLocalModel(reference) !== undefined;
+}
+
+type Job = (typeof localModels)[number] & {
   data: Uint8Array;
   pdf: boolean;
   ranges?: number[][];
@@ -117,14 +134,13 @@ async function runJob(job: Job, signal: AbortSignal) {
 }
 
 export function localOcrModel(reference: string): OcrModel | undefined {
-  const modelId = modelIds.find(
-    (id) => modelReference(providerId, id) === reference,
-  );
-  if (!modelId) return undefined;
+  const model = findLocalModel(reference);
+  if (!model) return undefined;
   return {
     provider: providerId,
-    modelId,
+    modelId: model.modelId,
     local: true,
+    requiresPageRendering: !!model.structureBase,
     supportsPageRanges: true,
     async doOCR({ input, abortSignal, pageRanges }) {
       if (!input.data) throw new Error('Local OCR requires file bytes');
@@ -137,7 +153,7 @@ export function localOcrModel(reference: string): OcrModel | undefined {
         signal.throwIfAborted();
         return runJob(
           {
-            modelId,
+            ...model,
             data: input.data,
             pdf: extname(input.fileName).toLowerCase() === '.pdf',
             ranges: selection

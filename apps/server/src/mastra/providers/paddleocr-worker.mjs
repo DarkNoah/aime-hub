@@ -2,49 +2,117 @@ import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { InferenceSession, Tensor } from 'onnxruntime-node';
-import { PaddleOcrService } from 'paddleocr';
+import { PaddleOcrService, PaddleStructureService } from 'paddleocr';
 import sharp from 'sharp';
-import { loadOcrModels } from './paddleocr-models.mjs';
+import { loadModel, loadOcrModels } from './paddleocr-models.mjs';
 
 const require = createRequire(import.meta.url);
 const maxImageSide = 2200;
-let currentModel;
-let ocr;
+const ort = {
+  Tensor,
+  InferenceSession: {
+    create: (bytes) =>
+      InferenceSession.create(bytes, {
+        executionProviders: ['cpu'],
+        intraOpNumThreads: Math.min(4, availableParallelism()),
+      }),
+  },
+};
 
-async function pipeline(modelId) {
-  if (ocr && currentModel === modelId) return ocr;
-  const previous = ocr;
-  ocr = undefined;
-  await previous?.destroy();
-  ocr = await PaddleOcrService.createInstance({
-    modelPreset: modelId,
-    ...(await loadOcrModels(modelId)),
-    ort: {
-      Tensor,
-      InferenceSession: {
-        create: (bytes) =>
-          InferenceSession.create(bytes, {
-            executionProviders: ['cpu'],
-            intraOpNumThreads: Math.min(4, availableParallelism()),
-          }),
-      },
+async function createService(modelId, structureBase) {
+  const modelPreset = structureBase ?? modelId;
+  const ocr = { ort, modelPreset, ...(await loadOcrModels(modelPreset)) };
+  if (!structureBase) return PaddleOcrService.createInstance(ocr);
+  return PaddleStructureService.createInstance({
+    ort,
+    ocr,
+    // SLANet_plus uses the SLANet vocabulary and the padded coordinates expected by the SDK.
+    tableStructure: {
+      preset: 'SLANet',
+      ...(await loadModel('SLANet_plus')),
+    },
+    options: { markdown: { enabled: false } },
+    layout: {
+      preset: 'PP-DocLayout_plus-L',
+      ...(await loadModel('PP-DocLayout_plus-L')),
+      layoutNms: true,
     },
   });
-  currentModel = modelId;
-  return ocr;
 }
 
-async function recognize(engine, rgba) {
+// Each factory owns its ONNX sessions. Keep only one pipeline resident.
+let current;
+async function pipeline(modelId, structureBase) {
+  if (current?.modelId === modelId) return current;
+  const previous = current;
+  current = undefined;
+  await previous?.service.destroy();
+  current = { modelId, service: await createService(modelId, structureBase) };
+  return current;
+}
+
+function tableHtml(table) {
+  const matched = table?.matched;
+  return matched?.cellTexts.some((text) => text.trim())
+    ? `<table>${matched.html}</table>`
+    : '';
+}
+
+function documentMarkdown({ regions, stages, image }) {
+  // The SDK can assign the same line to overlapping title/text regions, and
+  // its Markdown skips unclassified lines. Place each page OCR line once.
+  const blocks = regions.map(({ type, bbox, table }) => ({
+    type,
+    bbox,
+    html: tableHtml(table),
+    lines: [],
+  }));
+  const tables = blocks.filter((block) => block.html);
+  const headings = blocks.filter(
+    ({ type }) => type === 'doc_title' || type === 'paragraph_title',
+  );
+  const candidates = [...tables, ...headings, ...blocks];
+  for (const { text, box } of stages.ocr.result ?? []) {
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    const block = candidates.find(
+      ({ bbox: [left, top, right, bottom] }) =>
+        x >= left && x <= right && y >= top && y <= bottom,
+    );
+    if (block) block.lines.push(text);
+    else blocks.push({ type: 'text', bbox: [box.x, box.y], lines: [text] });
+  }
+
+  // Keep the SDK's column order for multi-column pages. A centered heading
+  // on a single-column page can otherwise be mistaken for a right column.
+  const center = image.width / 2;
+  if (
+    !regions.some(({ bbox }) => bbox[2] < center) ||
+    !regions.some(({ bbox }) => bbox[0] > center)
+  )
+    blocks.sort((a, b) => a.bbox[1] - b.bbox[1] || a.bbox[0] - b.bbox[0]);
+  return blocks
+    .map(({ html, type, lines }) => {
+      if (html) return html;
+      if (!lines.length) return '';
+      if (type === 'doc_title') return `# ${lines.join(' ')}`;
+      if (type === 'paragraph_title') return `## ${lines.join(' ')}`;
+      return lines.join('\n');
+    })
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+async function recognize({ service }, rgba) {
   const data = new Uint8Array(
     rgba.data.buffer,
     rgba.data.byteOffset,
     rgba.data.byteLength,
   );
-  const lines = await engine.recognize({
-    width: rgba.width,
-    height: rgba.height,
-    data,
-  });
+  const image = { width: rgba.width, height: rgba.height, data };
+  if (service instanceof PaddleStructureService)
+    return documentMarkdown(await service.run(image));
+  const lines = await service.recognize(image);
   return lines.map(({ text }) => text).join('\n');
 }
 
@@ -117,9 +185,9 @@ async function readPdf(engine, bytes, ranges) {
 }
 
 process.once('disconnect', () => process.exit(0));
-process.on('message', async ({ modelId, data, pdf, ranges }) => {
+process.on('message', async ({ modelId, structureBase, data, pdf, ranges }) => {
   try {
-    const engine = await pipeline(modelId);
+    const engine = await pipeline(modelId, structureBase);
     const markdown = pdf
       ? await readPdf(engine, data, ranges)
       : await readImage(engine, data);

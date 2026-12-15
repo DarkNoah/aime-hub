@@ -30,6 +30,8 @@ export interface OcrModel {
   readonly provider: string;
   readonly modelId: string;
   readonly local?: boolean;
+  /** Layout recognition needs rendered pages even when the PDF has a text layer. */
+  readonly requiresPageRendering?: boolean;
   readonly supportsPageRanges?: boolean;
   doOCR(options: OcrOptions): Promise<OcrResult>;
 }

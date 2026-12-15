@@ -17,6 +17,14 @@ const checksums = {
     'd218f6fbf0f1c23d2161bd6ac7f5eaa6104fa89955c09290497e31008e2618e4',
   'PP-OCRv6_small_rec':
     'd267ab077a44a0eedb1ea8f8c542d263f211de8e9d7a029bf9fcfff7e5a88fb1',
+  'PP-OCRv6_medium_det':
+    'c5adb0b15de1b1838934eba1dd72e7529e7d80132216c6ee6d26eba6fa054fcf',
+  'PP-OCRv6_medium_rec':
+    'd8cc46c7163c83a151aef8fce5856b965860df90a875029216d605b0f607eaec',
+  SLANet_plus:
+    '03900f9311911551226a4afca2a60d6d1ead4297aaaf2c0a89e0404c42337b77',
+  'PP-DocLayout_plus-L':
+    '1ee5c0c4fa2d24493e0323ff87686ef486e4db12f46644c5bdb0dfc5b6ddbbe5',
 };
 
 async function modelArchive(name) {
@@ -36,7 +44,7 @@ async function modelArchive(name) {
     if (error.code !== 'ENOENT') throw error;
   }
   const response = await fetch(new URL(filename, modelOrigin), {
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(180_000),
   });
   if (!response.ok)
     throw new Error(`Cannot download ${name}: HTTP ${response.status}`);
@@ -53,7 +61,7 @@ async function modelArchive(name) {
   return bytes;
 }
 
-async function loadModel(name, recognition) {
+export async function loadModel(name, recognition = false) {
   const entries = await unpackTar(await modelArchive(name));
   const contents = (file) => {
     const entry = entries.find(({ header }) => basename(header.name) === file);
@@ -82,7 +90,7 @@ async function loadModel(name, recognition) {
 
 export async function loadOcrModels(modelId) {
   const [detection, recognition] = await Promise.all([
-    loadModel(`${modelId}_det`, false),
+    loadModel(`${modelId}_det`),
     loadModel(`${modelId}_rec`, true),
   ]);
   return { detection, recognition };

@@ -7,6 +7,7 @@ import { PDFDocument, PDFName, PDFString } from 'pdf-lib';
 import { Workspace, LocalFilesystem } from '@mastra/core/workspace';
 import { noopObserve } from '@mastra/core/tools';
 import { defaultReadFileConfig } from '@aime/shared/tools';
+import { localOcrModel } from '../../mastra/providers/local-ocr.js';
 import { createReadFileTool } from '../../mastra/tools/read_file.js';
 import { parseFileContent } from '../files/content/parse.js';
 import { FileContentError } from '../files/content/types.js';
@@ -120,6 +121,37 @@ test('local OCR reads the PDF text layer when every selected page has text', asy
   const mixed = await parseFileContent(input, {}, dependencies);
   assert.equal(mixed.textSource, 'ocr');
   assert.equal(calls, 1);
+});
+
+test('only structure models render searchable PDF pages across all local OCR tiers', async () => {
+  const input = { fileName: 'report.pdf', data: await pdfFixture() };
+  const calls: (string | undefined)[] = [];
+  async function readWith(modelId: string) {
+    const reference = `local-paddleocr/${modelId}`;
+    const model = localOcrModel(reference);
+    assert.ok(model);
+    model.doOCR = async ({ pageRanges }) => {
+      calls.push(pageRanges);
+      return { markdown: '# Report', taskId: 'parsed' };
+    };
+    return parseFileContent(
+      input,
+      { parameters: { pdf_pages: '2' } },
+      {
+        resolveOcr: async () => ({ model, reference }),
+      },
+    );
+  }
+  for (const tier of ['tiny', 'small', 'medium']) {
+    const text = await readWith(`PP-OCRv6_${tier}`);
+    assert.equal(text.textSource, 'pdf-text');
+    const result = await readWith(`PP-OCRv6-structure_${tier}`);
+    assert.equal(result.textSource, 'ocr');
+    assert.equal(result.model, `local-paddleocr/PP-OCRv6-structure_${tier}`);
+    assert.equal(result.text, '# Report');
+    assert.deepEqual(result.selectedPages, [2]);
+  }
+  assert.deepEqual(calls, ['2', '2', '2']);
 });
 
 test('invalid PDF page selections and cancellation never fall through to full-document OCR', async () => {

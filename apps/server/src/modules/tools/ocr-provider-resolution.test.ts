@@ -23,6 +23,7 @@ import type { createExtractTool } from '../../mastra/tools/extract.js';
 import {
   defaultLocalOcrReference,
   localOcrModel,
+  localOcrProvider,
 } from '../../mastra/providers/local-ocr.js';
 import { pdfFixture } from './file-content-fixtures.js';
 
@@ -128,10 +129,23 @@ test('explicit Xinference OCR config is accepted; unsupported providers and inva
   }
 });
 
-test('read_file accepts both local OCR models without a provider record', async () => {
+test('read_file accepts all local OCR tiers without a provider record and defaults to tiny', async () => {
   const f = fixture('newapi');
-  for (const tier of ['tiny', 'small']) {
-    const model = `local-paddleocr/PP-OCRv6_${tier}`;
+  assert.equal(defaultLocalOcrReference, 'local-paddleocr/PP-OCRv6_tiny');
+  const ids = [
+    'PP-OCRv6_tiny',
+    'PP-OCRv6_small',
+    'PP-OCRv6_medium',
+    'PP-OCRv6-structure_tiny',
+    'PP-OCRv6-structure_small',
+    'PP-OCRv6-structure_medium',
+  ];
+  assert.deepEqual(
+    localOcrProvider.models.map(({ id }) => id),
+    ids,
+  );
+  for (const id of ids) {
+    const model = `local-paddleocr/${id}`;
     await f.service.update('read_file', { ...defaultReadFileConfig, model });
     assert.deepEqual(f.saved(), {
       id: 'tool:read_file',
@@ -139,6 +153,57 @@ test('read_file accepts both local OCR models without a provider record', async 
     });
   }
 });
+
+async function salesReport() {
+  const rows = [
+    ['Name', 'Quantity', 'Price'],
+    ['Apple', '12', '1500'],
+    ['Orange', '36', '4500'],
+    ['Cherry', '20', '5000'],
+  ];
+  const cells = rows.flatMap((row, y) =>
+    row.map(
+      (value, x) =>
+        `<text x="${38 + x * 300}" y="${53 + y * 80}">${value}</text>`,
+    ),
+  );
+  const image = await sharp(
+    Buffer.from(`
+    <svg width="1080" height="1180" xmlns="http://www.w3.org/2000/svg">
+      <rect width="100%" height="100%" fill="white"/>
+      <g font-family="sans-serif" font-size="32">
+        <text x="340" y="154" font-size="56" font-weight="bold">Invoice 12345</text>
+        <text x="90" y="270">This report shows the sales totals for last week.</text>
+        <g transform="translate(90,400)">
+          <g stroke="black" stroke-width="2">
+            <rect width="900" height="320" fill="white"/>
+            <path d="M0 80H900M0 160H900M0 240H900M300 0V320M600 0V320"/>
+          </g>
+          ${cells.join('')}
+        </g>
+        <text x="90" y="900">The total is 11000 for three different products.</text>
+      </g>
+    </svg>
+  `),
+  )
+    .png()
+    .toBuffer();
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawText('IGNORE OTHER PAGE');
+  const page = pdf.addPage([540, 590]);
+  page.drawImage(await pdf.embedPng(image), {
+    x: 0,
+    y: 0,
+    width: 540,
+    height: 590,
+  });
+  // A partial text layer must not bypass explicit structure recognition.
+  page.drawText('Order 12345', { x: 45, y: 90, size: 16 });
+  const table = rows
+    .map((row) => `<tr><td>${row.join('</td><td>')}</td></tr>`)
+    .join('');
+  return { image, pdf: await pdf.save(), table: `<table>${table}</table>` };
+}
 
 test(
   'native OCR serves both tools and recovers queued work after a child crash',
@@ -235,29 +300,64 @@ test(
     assert.match(file.content[0].text, /Invoice\s*12345/i);
     selected = 'local-paddleocr/PP-OCRv6_small';
     const extract = tools.extract as ReturnType<typeof createExtractTool>;
-    const result = await extract.execute!(
-      {
-        source: 'invoice.pdf',
-        parameters: { pdf_pages: '2' },
-        fields: JSON.stringify({
-          type: 'object',
-          properties: { invoice: { type: 'string' } },
-          required: ['invoice'],
-        }),
-      },
-      context,
-    );
-    assert.deepEqual(JSON.parse(String(result)), { invoice: '12345' });
-    const message = languageModel.doGenerateCalls[0]?.prompt.find(
-      ({ role }) => role === 'user',
-    );
-    assert.ok(message?.role === 'user');
-    const prompt = message.content
-      .flatMap((part) => (part.type === 'text' ? [part.text] : []))
-      .join('\n');
+    async function extractSecondPage(source: string) {
+      const result = await extract.execute!(
+        {
+          source,
+          parameters: { pdf_pages: '2' },
+          fields: JSON.stringify({
+            type: 'object',
+            properties: { invoice: { type: 'string' } },
+            required: ['invoice'],
+          }),
+        },
+        context,
+      );
+      assert.deepEqual(JSON.parse(String(result)), { invoice: '12345' });
+      const message = languageModel.doGenerateCalls
+        .at(-1)
+        ?.prompt.find(({ role }) => role === 'user');
+      assert.ok(message?.role === 'user');
+      return message.content
+        .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+        .join('\n');
+    }
+    const prompt = await extractSecondPage('invoice.pdf');
     assert.match(prompt, /Invoice\s*12345/i);
     assert.match(prompt, /Page 2/);
     assert.doesNotMatch(prompt, /IGNORE OTHER PAGE/);
+
+    const report = await salesReport();
+    await writeFile(join(directory, 'report.png'), report.image);
+    await writeFile(join(directory, 'report.pdf'), report.pdf);
+    async function readReport(modelId: string) {
+      selected = `local-paddleocr/${modelId}`;
+      const configured = (await service.buildTools(['read_file']))
+        .read_file as typeof read;
+      const result = await configured.execute!({ path: 'report.png' }, context);
+      assert.ok(
+        result && typeof result === 'object' && 'ok' in result && result.ok,
+      );
+      assert.equal(result.model, selected);
+      return result.content[0].text;
+    }
+    const text = await readReport('PP-OCRv6_medium');
+    assert.match(text, /Invoice\s*12345/i);
+    assert.doesNotMatch(text, /<table>/);
+    for (const tier of ['tiny', 'small', 'medium']) {
+      const structured = await readReport(`PP-OCRv6-structure_${tier}`);
+      assert.match(structured, /#+ Invoice\s*12345\s+This report/i);
+      assert.ok(structured.includes(report.table), structured);
+      const markdown = await extractSecondPage('report.pdf');
+      assert.match(markdown, /## Page 2\s+#+ Invoice\s*12345\s+This report/i);
+      assert.ok(markdown.includes(report.table), markdown);
+      assert.match(
+        markdown,
+        /<\/table>\s+The total is 11000[\s\S]*Order\s*12345/i,
+      );
+      assert.doesNotMatch(markdown, /IGNORE OTHER PAGE/);
+    }
+    assert.equal(await readReport('PP-OCRv6_medium'), text);
 
     assert.equal(children.length, 1);
     const model = localOcrModel(defaultLocalOcrReference)!;

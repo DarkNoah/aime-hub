@@ -195,7 +195,11 @@ export async function parseFileContent(
           throw error;
       }
       signal.throwIfAborted();
-      if (metadata.kind === 'pdf' && resolved?.model.local) {
+      if (
+        metadata.kind === 'pdf' &&
+        resolved?.model.local &&
+        !resolved.model.requiresPageRendering
+      ) {
         try {
           const text = await pdfText(data, pageRanges, signal, {
             requireAllPages: true,
