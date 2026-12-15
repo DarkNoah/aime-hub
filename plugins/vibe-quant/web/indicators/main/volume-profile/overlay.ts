@@ -91,6 +91,7 @@ export function volumeProfileOverlay(
       ['VAL', profile.val, '#b97500'],
       ['VWAP', profile.vwap, '#2980b9'],
     ] as const) {
+      const priceLabel = price.toFixed(precision);
       result.drawings.push({
         id: `${id}:${name}`,
         kind: 'line',
@@ -101,8 +102,8 @@ export function volumeProfileOverlay(
         color,
         style: name === 'VWAP' ? 'dotted' : 'dashed',
         lineWidth: name === 'POC' ? 1.5 : 1,
-        text: name,
-        priceAxisLabel: price.toFixed(precision),
+        text: `${name} ${priceLabel}`,
+        priceAxisLabel: priceLabel,
         align: 'line-end',
       });
     }

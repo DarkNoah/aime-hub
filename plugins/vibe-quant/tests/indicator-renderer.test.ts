@@ -263,7 +263,12 @@ test('volume profile refreshes asynchronous context without resetting the chart 
   h.renderer.update(bars, h.preferences, context);
   const rendered = draw(primitive, 200);
   assert.equal(rendered.boxes, 1);
-  assert.deepEqual(rendered.labels, ['VAH', 'POC', 'VWAP', 'VAL']);
+  assert.deepEqual(rendered.labels, [
+    'VAH 10.00',
+    'POC 10.00',
+    'VWAP 10.00',
+    'VAL 10.00',
+  ]);
   assert.deepEqual(
     primitive.priceAxisViews!().map((v) => v.text()),
     ['10.00'],
@@ -292,7 +297,7 @@ test('volume profile refreshes asynchronous context without resetting the chart 
   assert.deepEqual(h.counts(), { additions: 1, removals: 1 });
 });
 
-test('volume profile prices appear only on the Y axis with main chart precision and line colors', () => {
+test('volume profile line labels and Y axis share the main chart price precision', () => {
   const h = harness(true, 3);
   h.preferences.smc.visible = false;
   h.preferences.volumeProfile.visible = true;
@@ -318,7 +323,12 @@ test('volume profile prices appear only on the Y axis with main chart precision 
     },
   });
   const primitive = [...h.primitives][0];
-  assert.deepEqual(draw(primitive).labels, ['VAH', 'POC', 'VWAP', 'VAL']);
+  assert.deepEqual(draw(primitive).labels, [
+    'VAH 12.500',
+    'POC 11.875',
+    'VWAP 11.667',
+    'VAL 10.000',
+  ]);
   const views = primitive.priceAxisViews!();
   assert.equal(primitive.priceAxisViews!(), views);
   assert.deepEqual(
@@ -353,12 +363,23 @@ test('volume profile axis follows the rightmost visible interval when panning', 
   const primitive = [...h.primitives][0];
   const crowded = draw(primitive);
   assert.equal(crowded.boxes, 2);
-  assert.deepEqual(crowded.labels, ['VAH', 'POC', 'VWAP', 'VAL']);
+  assert.deepEqual(crowded.labels, [
+    'VAH 10.10',
+    'POC 10.10',
+    'VWAP 10.10',
+    'VAL 10.10',
+  ]);
   const prices = () => primitive.priceAxisViews!().map((v) => v.text());
   assert.deepEqual(prices(), ['10.10']);
   h.pan(0, 30);
   h.renderer.update([...bars, ...nextDay], h.preferences, context);
-  assert.equal(draw(primitive).labels.length, 8);
+  assert.deepEqual(draw(primitive).labels, [
+    ...crowded.labels,
+    'VAH 10.00',
+    'POC 10.00',
+    'VWAP 10.00',
+    'VAL 10.00',
+  ]);
   assert.deepEqual(prices(), ['10.10']);
   h.pan(0, bars.length - 1);
   assert.deepEqual(prices(), ['10.00']);
