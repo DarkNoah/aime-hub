@@ -245,8 +245,11 @@ export class ProviderService {
           type: provider.type,
           enabled: provider.enabled,
           models: (provider as Provider & { models: ProviderModel[] }).models
-            .filter((model) =>
-              providerModelTypes(provider.type).includes(model.modelType),
+            .filter(
+              (model) =>
+                providerModelTypes(provider.type).includes(model.modelType) &&
+                (model.modelType !== 'video' ||
+                  modelSupportsType(model, 'video')),
             )
             .map((model) => ({
               providerId: model.providerId,
@@ -330,6 +333,7 @@ export class ProviderService {
       | 'speechModel'
       | 'asrModel'
       | 'model3dModel'
+      | 'videoModel'
       | 'ocrModel',
     reference?: string,
     options?: RequestTiming,
@@ -398,6 +402,13 @@ export class ProviderService {
       ref,
     );
     return provider.ocrModel(modelId);
+  }
+  async getVideoModel(reference?: string) {
+    const { provider, modelId } = await this.resolveDefaultModel(
+      'videoModel',
+      reference,
+    );
+    return provider.videoModel(modelId);
   }
   async get3DModel(reference?: string) {
     const { provider, modelId } = await this.resolveDefaultModel(

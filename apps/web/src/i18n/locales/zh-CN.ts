@@ -1389,6 +1389,20 @@ export const zhCN = {
   'tools.speechProviderHint':
     '音频以 WAV 格式保存到会话工作区。音色名称、表达指令和参考音频的支持情况取决于所选模型。',
   'tools.invalidSpeechModel': '请选择已启用供应商下的语音模型。',
+  'agents.tool.video_gen': '视频生成',
+  'tools.videoGen': '视频生成',
+  'tools.videoDescription':
+    '根据文字、首尾帧或多媒体参考生成视频，也可编辑或延长视频。',
+  'tools.configureVideo': '配置视频生成',
+  'tools.enableVideo': '启用视频生成',
+  'tools.defaultVideoModel': '使用默认视频生成模型',
+  'tools.videoModelHint': '留空时使用模型供应商设置中的默认视频生成模型。',
+  'tools.invalidVideoModel':
+    '请选择已启用的视频生成模型，并检查供应商的工作空间和地域设置。',
+  'tools.videoTimeoutHint':
+    '1–3600 秒，默认 1800 秒。超时或中止等待后，云端任务可能仍在运行并计费。',
+  'tools.videoProviderHint':
+    '请先在阿里云百炼开通 HappyWan 并配置对应地域的 Workspace ID。生成和测试会产生费用，成片保存到会话工作区。',
   'agents.tool.image_gen': '图片生成',
   'tools.imageGen': '图片生成',
   'tools.imageDescription': '根据描述生成图片，或使用参考图片进行编辑。',
@@ -3102,8 +3116,8 @@ export const zhCN = {
   'defaults.webFetchProviderId': '网页获取',
   'defaults.group.conversation': '对话与推理',
   'defaults.group.conversationHint': '日常对话、快速任务与思考等级',
-  'defaults.group.media': '图像与语音',
-  'defaults.group.mediaHint': '图片生成、语音合成与识别',
+  'defaults.group.media': '多媒体',
+  'defaults.group.mediaHint': '图片、视频和 3D 生成，语音合成与识别',
   'defaults.group.knowledge': '知识与文档',
   'defaults.group.knowledgeHint': '向量检索、结果重排与文档识别',
   'defaults.group.web': '网页服务',
@@ -3120,6 +3134,7 @@ export const zhCN = {
   'defaults.defaultModel': '默认模型',
   'defaults.fastModel': '快速模型',
   'defaults.imageModel': '图片生成模型',
+  'defaults.videoModel': '视频生成模型',
   'defaults.embeddingModel': '向量模型（Embedding）',
   'defaults.rerankModel': '重排模型（Rerank）',
   'defaults.speechModel': '语音合成模型（Speech）',
@@ -3132,6 +3147,7 @@ export const zhCN = {
   'models.type.asr': '语音识别（ASR）',
   'models.type.ocr': 'OCR / 文档解析',
   'models.type.image': '图像生成',
+  'models.type.video': '视频生成',
   'defaults.thinkingMode': '默认思考等级',
   'defaults.auto': '自动（auto）',
   'defaults.on': '开启（on）',

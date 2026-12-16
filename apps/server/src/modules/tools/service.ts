@@ -150,6 +150,14 @@ export class ToolService {
           throw new ProviderError('INVALID_IMAGE_MODEL');
         }
       }
+    } else if (tool.kind === 'video_gen') {
+      if (tool.config.enabled && tool.config.model) {
+        try {
+          await this.videoModel(tool.config.model);
+        } catch {
+          throw new ProviderError('INVALID_VIDEO_MODEL');
+        }
+      }
     } else if (tool.kind === 'speech') {
       if (tool.config.enabled && tool.config.model) {
         try {
@@ -264,6 +272,17 @@ export class ToolService {
       );
     }
     throw new ImageGenerationError('Image generation failed.');
+  }
+
+  private async videoModel(selected: string | null) {
+    const reference =
+      selected ?? (await this.providers.getDefaults()).videoModel;
+    if (!reference) throw new ProviderError('INVALID_VIDEO_MODEL');
+    const model = await this.providers.getModel(reference);
+    if (!model.enabled || !modelSupportsType(model, 'video'))
+      throw new ProviderError('INVALID_VIDEO_MODEL');
+    const provider = await this.providers.getProviderInstance(model.providerId);
+    return { reference, model: provider.videoModel(model.id) };
   }
 
   private async imageModel(
@@ -477,6 +496,7 @@ export class ToolService {
         searchProvider: (id, timeoutMs) => this.searchProvider(id, timeoutMs),
         fetchProvider: this.fetchProvider.bind(this),
         imageModel: (reference) => this.imageModel(reference),
+        videoModel: (reference) => this.videoModel(reference),
         speechModel: (reference) => this.speechModel(reference),
         ocrModel: (reference) => this.ocrModel(reference),
         fileInputModel: (reference) => this.fileInputModel(reference),

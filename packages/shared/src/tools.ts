@@ -38,6 +38,10 @@ export const imageGenConfigSchema = z.strictObject({
     .default(null),
   timeoutMs: z.number().int().min(1000).max(600000).default(180000),
 });
+export const videoGenConfigSchema = imageGenConfigSchema.extend({
+  enabled: z.boolean().default(false),
+  timeoutMs: z.number().int().min(1000).max(3600000).default(1800000),
+});
 export const speechConfigSchema = imageGenConfigSchema
   .omit({ timeoutMs: true })
   // Accept persisted legacy settings, but never expose or apply their timeout.
@@ -56,6 +60,7 @@ export const toolConfigSchemas = {
   web_search: webSearchConfigSchema,
   web_fetch: webFetchConfigSchema,
   image_gen: imageGenConfigSchema,
+  video_gen: videoGenConfigSchema,
   speech: speechConfigSchema,
   transcriptions: transcriptionsConfigSchema,
   read_file: readFileConfigSchema,
@@ -66,6 +71,7 @@ export const toolIds = Object.keys(toolConfigSchemas) as ConfigurableToolId[];
 export type ToolId = z.infer<typeof toolIdSchema>;
 export type WebSearchConfig = z.infer<typeof webSearchConfigSchema>;
 export type WebFetchConfig = z.infer<typeof webFetchConfigSchema>;
+export type VideoGenConfig = z.infer<typeof videoGenConfigSchema>;
 export type ImageGenConfig = z.infer<typeof imageGenConfigSchema>;
 export type SpeechConfig = z.infer<typeof speechConfigSchema>;
 export type TranscriptionsConfig = z.infer<typeof transcriptionsConfigSchema>;
@@ -74,6 +80,7 @@ export type ExtractConfig = z.infer<typeof extractConfigSchema>;
 export type ToolConfig = { description: string } & (
   | { id: 'web_search'; kind: 'web_search'; config: WebSearchConfig }
   | { id: 'web_fetch'; kind: 'web_fetch'; config: WebFetchConfig }
+  | { id: 'video_gen'; kind: 'video_gen'; config: VideoGenConfig }
   | { id: 'image_gen'; kind: 'image_gen'; config: ImageGenConfig }
   | { id: 'speech'; kind: 'speech'; config: SpeechConfig }
   | {
@@ -91,6 +98,7 @@ export type ToolConfig = { description: string } & (
 );
 export const defaultWebSearchConfig = webSearchConfigSchema.parse({});
 export const defaultWebFetchConfig = webFetchConfigSchema.parse({});
+export const defaultVideoGenConfig = videoGenConfigSchema.parse({});
 export const defaultImageGenConfig = imageGenConfigSchema.parse({});
 export const defaultSpeechConfig = speechConfigSchema.parse({});
 export const defaultTranscriptionsConfig = transcriptionsConfigSchema.parse({});

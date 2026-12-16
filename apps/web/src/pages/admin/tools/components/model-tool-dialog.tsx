@@ -26,6 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { toolDefinitions, type ModelToolConfig } from '../definitions';
 import { toolErrorKey } from '../api';
 
 export function ModelToolDialog({
@@ -34,78 +35,21 @@ export function ModelToolDialog({
   onClose,
   restoreFocus,
 }: {
-  tool: Extract<
-    ToolConfig,
-    {
-      kind: 'image_gen' | 'speech' | 'transcriptions' | 'read_file' | 'extract';
-    }
-  >;
+  tool: ModelToolConfig;
   onSaved: (tool: ToolConfig) => void;
   onClose: () => void;
   restoreFocus: () => void;
 }) {
   const { t } = useTranslation();
   const speech = tool.kind === 'speech';
-  const transcription = tool.kind === 'transcriptions';
-  const ocr = tool.kind === 'read_file';
   const extraction = tool.kind === 'extract';
-  const labels = extraction
-    ? ({
-        configure: 'tools.configureExtract',
-        enable: 'tools.enableExtract',
-        model: 'tools.extractModel',
-        defaultModel: 'tools.defaultExtractModel',
-        modelHint: 'tools.extractModelHint',
-        providerHint: 'tools.extractProviderHint',
-        invalidModel: 'tools.invalidExtractModel',
-      } satisfies Record<string, TranslationKey>)
-    : ocr
-      ? ({
-          configure: 'tools.configureViewFile',
-          enable: 'tools.enableViewFile',
-          model: 'tools.ocrModel',
-          defaultModel: 'tools.selectOcrModel',
-          modelHint: 'tools.ocrModelHint',
-          providerHint: 'tools.ocrProviderHint',
-          invalidModel: 'tools.invalidOcrModel',
-        } satisfies Record<string, TranslationKey>)
-      : ({
-          configure: transcription
-            ? 'tools.configureTranscriptions'
-            : speech
-              ? 'tools.configureSpeech'
-              : 'tools.configureImage',
-          enable: transcription
-            ? 'tools.enableTranscriptions'
-            : speech
-              ? 'tools.enableSpeech'
-              : 'tools.enableImage',
-          model: transcription
-            ? 'defaults.asrModel'
-            : speech
-              ? 'defaults.speechModel'
-              : 'defaults.imageModel',
-          defaultModel: transcription
-            ? 'tools.defaultTranscriptionsModel'
-            : speech
-              ? 'tools.defaultSpeechModel'
-              : 'tools.defaultImageModel',
-          modelHint: transcription
-            ? 'tools.transcriptionsModelHint'
-            : speech
-              ? 'tools.speechModelHint'
-              : 'tools.imageModelHint',
-          providerHint: transcription
-            ? 'tools.transcriptionsProviderHint'
-            : speech
-              ? 'tools.speechProviderHint'
-              : 'tools.imageProviderHint',
-          invalidModel: transcription
-            ? 'tools.invalidTranscriptionsModel'
-            : speech
-              ? 'tools.invalidSpeechModel'
-              : 'tools.invalidImageModel',
-        } satisfies Record<string, TranslationKey>);
+  const video = tool.kind === 'video_gen';
+  const timeoutHint = video
+    ? 'tools.videoTimeoutHint'
+    : extraction
+      ? 'tools.extractTimeoutHint'
+      : 'tools.imageTimeoutHint';
+  const labels = toolDefinitions[tool.kind];
   const [enabled, setEnabled] = useState(tool.config.enabled);
   const [model, setModel] = useState(tool.config.model);
   const [mode, setMode] = useState<'fast' | 'accurate'>(
@@ -131,10 +75,7 @@ export function ModelToolDialog({
     if (!parsed.success) {
       const next: typeof errors = {};
       for (const issue of parsed.error.issues) {
-        if (issue.path[0] === 'timeoutMs')
-          next.timeout = extraction
-            ? 'tools.extractTimeoutHint'
-            : 'tools.imageTimeoutHint';
+        if (issue.path[0] === 'timeoutMs') next.timeout = timeoutHint;
         else next.model = labels.invalidModel;
       }
       setErrors(next);
@@ -207,17 +148,7 @@ export function ModelToolDialog({
                 <ModelSelector
                   id="generation-model"
                   label={t(labels.model)}
-                  modelType={
-                    extraction
-                      ? 'language'
-                      : ocr
-                        ? 'ocr'
-                        : transcription
-                          ? 'asr'
-                          : speech
-                            ? 'speech'
-                            : 'image'
-                  }
+                  modelType={labels.modelType}
                   value={model}
                   onValueChange={setModel}
                   disabled={pending}
@@ -271,7 +202,7 @@ export function ModelToolDialog({
                     id="generation-timeout"
                     type="number"
                     min={1}
-                    max={600}
+                    max={video ? 3600 : 600}
                     step={1}
                     value={timeout}
                     onChange={(event) => setTimeout(event.target.value)}
@@ -286,11 +217,7 @@ export function ModelToolDialog({
                         : 'text-xs text-muted-foreground'
                     }
                   >
-                    {t(
-                      extraction
-                        ? 'tools.extractTimeoutHint'
-                        : 'tools.imageTimeoutHint',
-                    )}
+                    {t(timeoutHint)}
                   </p>
                 </div>
               )}

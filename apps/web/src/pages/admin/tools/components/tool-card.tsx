@@ -5,6 +5,7 @@ import {
   FileScan,
   Globe,
   ImagePlus,
+  Video,
   Play,
   Settings2,
   Wrench,
@@ -21,13 +22,14 @@ import {
   CardHeader,
 } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
-import { toolDefinitions } from '../definitions';
+import { isModelTool, toolDefinitions } from '../definitions';
 
 const icons = {
   builtin: Wrench,
   speech: AudioLines,
   transcriptions: AudioLines,
   image_gen: ImagePlus,
+  video_gen: Video,
   extract: FileJson,
   read_file: FileScan,
   web_search: Globe,
@@ -99,24 +101,9 @@ export function ToolCard({
         >
           {description}
         </p>
-        {tool.kind === 'image_gen' ||
-        tool.kind === 'extract' ||
-        tool.kind === 'read_file' ||
-        tool.kind === 'speech' ||
-        tool.kind === 'transcriptions' ? (
+        {isModelTool(tool) ? (
           <p className="text-xs leading-relaxed text-muted-foreground">
-            {tool.config.model ??
-              t(
-                tool.kind === 'extract'
-                  ? 'tools.defaultExtractModel'
-                  : tool.kind === 'read_file'
-                    ? 'tools.selectOcrModel'
-                    : tool.kind === 'transcriptions'
-                      ? 'tools.defaultTranscriptionsModel'
-                      : tool.kind === 'speech'
-                        ? 'tools.defaultSpeechModel'
-                        : 'tools.defaultImageModel',
-              )}
+            {tool.config.model ?? t(toolDefinitions[tool.kind].defaultModel)}
             {tool.kind !== 'speech' && (
               <>
                 {' '}

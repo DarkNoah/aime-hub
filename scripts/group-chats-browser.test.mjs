@@ -1055,35 +1055,43 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
         const header = page.locator('[data-chat-header]');
         const activity = header.getByRole('status');
         await header.getByText('待命', { exact: true }).waitFor();
+        const idleHeight = (await header.boundingBox()).height;
+        assert.ok(idleHeight <= 48);
+        assert.equal(
+          await header.getByText('Bots', { exact: true }).count(),
+          0,
+        );
         agentsByRoom.set(roomId, [...agents, worker]);
-        await activity.filter({ hasText: worker.name }).waitFor();
-        assert.match(await activity.innerText(), /工作中/);
+        const stopWorker = { name: '终止 ' + worker.name, exact: true };
+        await activity.getByRole('button', stopWorker).waitFor();
+        bot.status = 'running';
+        await activity.getByText(bot.name, { exact: true }).waitFor();
+        assert.equal((await header.boundingBox()).height, idleHeight);
+        await header.screenshot({ path: '/tmp/group-chat-header.png' });
 
         await page.setViewportSize({ width: 360, height: 780 });
-        bot.status = 'running';
-        await activity.filter({ hasText: bot.name }).waitFor();
-        assert.ok((await activity.innerText()).includes(worker.name));
+        const running = activity.getByRole('button', { name: '工作中 (2)' });
+        await running.click();
+        const list = page.getByRole('dialog', { name: '工作中 (2)' });
+        await list.getByText(bot.name, { exact: true }).waitFor();
+        assert.ok((await header.boundingBox()).height <= 48);
         assert.ok(
-          await activity.evaluate((status) => {
-            const bounds = status.getBoundingClientRect();
-            const range = document.createRange();
-            range.selectNodeContents(status);
-            return (
-              bounds.left >= 0 &&
-              bounds.right <= window.innerWidth &&
-              [...range.getClientRects()].every(
-                (rect) =>
-                  rect.left >= bounds.left - 1 &&
-                  rect.right <= bounds.right + 1 &&
-                  rect.bottom <= bounds.bottom + 1,
-              ) &&
-              [...status.querySelectorAll('*')].every(
-                (element) => element.scrollWidth <= element.clientWidth + 1,
-              )
-            );
-          }),
-          'Full agent names should fit inside the visible status area',
+          await list
+            .getByText(worker.name, { exact: true })
+            .evaluate((name) => {
+              const bounds = name.getBoundingClientRect();
+              return (
+                bounds.left >= 0 &&
+                bounds.right <= window.innerWidth &&
+                name.scrollWidth <= name.clientWidth + 1 &&
+                name.scrollHeight <= name.clientHeight + 1
+              );
+            }),
+          'Full agent names should wrap inside the working list',
         );
+        await page.screenshot({ path: '/tmp/group-chat-activity-mobile.png' });
+        await page.keyboard.press('Escape');
+        await list.waitFor({ state: 'hidden' });
         worker.status = 'failed';
         worker.error = 'Model temporarily unavailable';
         const alert = page.getByRole('alert').filter({ hasText: worker.name });
@@ -1101,13 +1109,11 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
           .getByRole('button', { name: '重试 ' + worker.name, exact: true })
           .click();
         await alert.waitFor({ state: 'hidden' });
-        await activity
-          .getByRole('button', { name: '终止 ' + worker.name, exact: true })
-          .click();
-        await activity
-          .filter({ hasText: worker.name })
-          .waitFor({ state: 'hidden' });
-        assert.ok((await activity.innerText()).includes(bot.name));
+        await running.click();
+        await list.getByRole('button', stopWorker).click();
+        const remaining = page.getByRole('dialog', { name: '工作中 (1)' });
+        await remaining.getByText(bot.name, { exact: true }).waitFor();
+        assert.equal(await remaining.getByText(worker.name).count(), 0);
         bot.status = 'idle';
         await header.getByText('待命', { exact: true }).waitFor();
         assert.equal(await header.getByText(/工作中/).count(), 0);
@@ -1925,7 +1931,7 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
     );
     assert.equal(
       await page.getByRole('heading', { name: 'Bots', exact: true }).count(),
-      1,
+      0,
     );
     await page.evaluate(
       () =>

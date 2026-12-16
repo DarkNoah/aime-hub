@@ -5,6 +5,7 @@ import {
   webSearchConfigSchema,
   webFetchConfigSchema,
   imageGenConfigSchema,
+  videoGenConfigSchema,
   speechConfigSchema,
   transcriptionsConfigSchema,
   readFileConfigSchema,
@@ -64,6 +65,10 @@ export const toolsContract = {
         z.object({
           params: z.object({ toolId: z.literal('image_gen') }),
           body: imageGenConfigSchema,
+        }),
+        z.object({
+          params: z.object({ toolId: z.literal('video_gen') }),
+          body: videoGenConfigSchema,
         }),
         z.object({
           params: z.object({ toolId: z.literal('speech') }),

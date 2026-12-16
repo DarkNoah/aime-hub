@@ -13,11 +13,14 @@ import { requestProviderJson } from '../../modules/providers/network.js';
 import { requestWebResource } from '../web/request.js';
 import {
   ALIBABA_3D_MODELS,
+  ALIBABA_REGIONS,
+  ALIBABA_VIDEO_MODELS,
   ALIBABA_SPEECH_MODELS,
   ALIBABA_TRANSCRIPTION_MODELS,
 } from './alibaba/catalog.js';
 import { AlibabaSpeechModel } from './alibaba/speech.js';
 import { AlibabaTranscriptionModel } from './alibaba/transcription.js';
+import { AlibabaVideoModel } from './alibaba/video.js';
 import { Alibaba3DModel } from './alibaba/model3d.js';
 
 export class AlibabaProvider extends OpenAICompatibleProvider {
@@ -31,9 +34,9 @@ export class AlibabaProvider extends OpenAICompatibleProvider {
           'zh-CN': '百炼 Workspace ID',
         },
         description: {
-          en: 'Set a Workspace ID and the region matching your API key before using speech, transcription or 3D. 3D is available in Beijing only.',
+          en: 'Set a Workspace ID and the region matching your API key before using speech, transcription, video or 3D. Activate HappyWan separately in Model Studio. 3D is available in Beijing only.',
           'zh-CN':
-            '使用语音、转录或 3D 能力前，请填写 Workspace ID，并选择与 API Key 一致的地域。3D 仅支持北京。',
+            '使用语音、转录、视频或 3D 前，请填写 Workspace ID，并选择与 API Key 一致的地域。HappyWan 需在百炼单独开通。3D 仅支持北京。',
         },
         pattern: '^[a-zA-Z0-9](?:[a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])?$',
       },
@@ -45,42 +48,17 @@ export class AlibabaProvider extends OpenAICompatibleProvider {
           'zh-CN': '地域',
         },
         defaultValue: 'cn-beijing',
-        options: [
-          {
-            value: 'cn-beijing',
-            label: 'cn-beijing',
-          },
-          {
-            value: 'ap-southeast-1',
-            label: 'ap-southeast-1',
-          },
-          {
-            value: 'ap-northeast-1',
-            label: 'ap-northeast-1',
-          },
-          {
-            value: 'eu-central-1',
-            label: 'eu-central-1',
-          },
-          {
-            value: 'us-east-1',
-            label: 'us-east-1',
-          },
-          {
-            value: 'cn-hongkong',
-            label: 'cn-hongkong',
-          },
-        ],
+        options: ALIBABA_REGIONS.map((value) => ({ value, label: value })),
       },
     ],
     description: {
-      en: 'Chat uses the compatible API; speech, transcription and 3D use native Model Studio APIs.',
-      'zh-CN': '聊天使用兼容接口；语音、转录和 3D 使用百炼原生接口。',
+      en: 'Chat uses the compatible API. Speech, transcription, video and 3D use native Model Studio APIs.',
+      'zh-CN': '聊天使用兼容接口。语音、转录、视频和 3D 使用百炼原生接口。',
     },
     baseUrlHint: {
-      en: 'Enter the compatible chat API URL. Speech, transcription and 3D endpoints use the Workspace ID and region.',
+      en: 'Enter the compatible chat API URL. Speech, transcription, video and 3D endpoints use the Workspace ID and region.',
       'zh-CN':
-        '填写聊天兼容接口地址。语音、转录和 3D 接口由 Workspace ID 与地域确定。',
+        '填写聊天兼容接口地址。语音、转录、视频和 3D 接口由 Workspace ID 与地域确定。',
     },
   };
 
@@ -169,6 +147,19 @@ export class AlibabaProvider extends OpenAICompatibleProvider {
     }));
   }
 
+  override async getVideoModelList(): Promise<ProviderModelInfo[]> {
+    const { region } = this.settings();
+    return ALIBABA_VIDEO_MODELS.filter((model) =>
+      model.regions.includes(region),
+    ).map(({ id, name }) => ({
+      id,
+      name,
+      modelType: 'video',
+      modalitiesInput: ['text', 'image', 'video', 'audio'],
+      modalitiesOutput: ['video'],
+    }));
+  }
+
   override async get3DModelList(): Promise<ProviderModelInfo[]> {
     return this.settings().region === 'cn-beijing'
       ? ALIBABA_3D_MODELS.map((model) => ({
@@ -186,6 +177,7 @@ export class AlibabaProvider extends OpenAICompatibleProvider {
       this.getSpeechModelList(),
       this.getTranscriptionModelList(),
       this.get3DModelList(),
+      this.getVideoModelList(),
     ]);
     // Native declarations win when a media model also appears in the chat catalog.
     const allMediaIds = new Set(
@@ -193,6 +185,7 @@ export class AlibabaProvider extends OpenAICompatibleProvider {
         ...ALIBABA_SPEECH_MODELS,
         ...ALIBABA_TRANSCRIPTION_MODELS,
         ...ALIBABA_3D_MODELS,
+        ...ALIBABA_VIDEO_MODELS,
       ].map(({ id }) => id),
     );
     return [
@@ -213,6 +206,10 @@ export class AlibabaProvider extends OpenAICompatibleProvider {
 
   override transcriptionModel(modelId: string) {
     return new AlibabaTranscriptionModel(this.nativeOptions(modelId));
+  }
+
+  override videoModel(modelId: string) {
+    return new AlibabaVideoModel(this.nativeOptions(modelId));
   }
 
   override model3d(modelId: string) {

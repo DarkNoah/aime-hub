@@ -13,6 +13,8 @@ export function toolErrorKey(error: unknown, toolId?: ToolId): TranslationKey {
       return 'tools.invalidTranscriptionsModel';
     case 'INVALID_SPEECH_MODEL':
       return 'tools.invalidSpeechModel';
+    case 'INVALID_VIDEO_MODEL':
+      return 'tools.invalidVideoModel';
     case 'INVALID_IMAGE_MODEL':
       return 'tools.invalidImageModel';
     case 'INVALID_OCR_MODEL':

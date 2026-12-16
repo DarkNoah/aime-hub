@@ -94,6 +94,7 @@ export const modelTypes = [
   'speech',
   'asr',
   'image',
+  'video',
   'ocr',
   'model3d',
 ] as const;
@@ -101,20 +102,19 @@ export const modelTypeSchema = z.enum(modelTypes);
 export type ModelType = z.infer<typeof modelTypeSchema>;
 export function providerModelTypes(type: string): readonly ModelType[] {
   if (isOcrProvider(type)) return ['ocr'];
-  if (type === 'xinference')
-    return modelTypes.filter((modelType) => modelType !== 'model3d');
-  return providerSupportsModels(type)
-    ? modelTypes.filter(
-        (modelType) =>
-          modelType !== 'ocr' &&
-          (modelType !== 'model3d' || isAlibabaProvider(type)),
-      )
-    : [];
+  if (!providerSupportsModels(type)) return [];
+  return modelTypes.filter((modelType) => {
+    if (modelType === 'ocr') return type === 'xinference';
+    if (modelType === 'model3d' || modelType === 'video')
+      return isAlibabaProvider(type);
+    return true;
+  });
 }
 export const defaultModelTypes = {
   defaultModel: 'language',
   fastModel: 'language',
   imageModel: 'image',
+  videoModel: 'video',
   embeddingModel: 'embedding',
   rerankModel: 'rerank',
   speechModel: 'speech',
@@ -135,10 +135,20 @@ export const defaultWebProviderKeys = Object.keys(
 ) as Array<keyof typeof defaultWebProviderTools>;
 
 export function modelSupportsType(
-  model: { modelType?: ModelType; modalitiesOutput: readonly string[] },
+  model: {
+    modelType?: ModelType;
+    modalitiesOutput: readonly string[];
+    deprecated?: boolean | null;
+  },
   type: ModelType,
 ) {
   const modelType = model.modelType ?? 'language';
+  if (type === 'video')
+    return (
+      modelType === 'video' &&
+      !model.deprecated &&
+      model.modalitiesOutput.includes('video')
+    );
   if (type === 'image')
     return (
       (modelType === 'image' || modelType === 'language') &&
@@ -211,6 +221,7 @@ export const modelDefaultsSchema = z
     defaultModel: z.string().min(3).max(512).nullable(),
     fastModel: z.string().min(3).max(512).nullable(),
     imageModel: z.string().min(3).max(512).nullable(),
+    videoModel: z.string().min(3).max(512).nullable().default(null),
     embeddingModel: z.string().min(3).max(512).nullable().default(null),
     rerankModel: z.string().min(3).max(512).nullable().default(null),
     speechModel: z.string().min(3).max(512).nullable().default(null),
@@ -276,6 +287,7 @@ export const emptyModelDefaults: ModelDefaults = {
   defaultModel: null,
   fastModel: null,
   imageModel: null,
+  videoModel: null,
   embeddingModel: null,
   rerankModel: null,
   speechModel: null,

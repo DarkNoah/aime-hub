@@ -4,6 +4,7 @@ import type {
   WebSearchConfig,
   WebFetchConfig,
   ImageGenConfig,
+  VideoGenConfig,
   SpeechConfig,
   ReadFileConfig,
   ExtractConfig,
@@ -27,6 +28,7 @@ export type ToolDefaultConfigs = Partial<
   web_search?: Partial<WebSearchConfig>;
   web_fetch?: Partial<WebFetchConfig>;
   image_gen?: Partial<ImageGenConfig>;
+  video_gen?: Partial<VideoGenConfig>;
   speech?: Partial<SpeechConfig>;
   read_file?: Partial<ReadFileConfig>;
   extract?: Partial<ExtractConfig>;

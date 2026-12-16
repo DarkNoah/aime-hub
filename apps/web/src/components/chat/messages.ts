@@ -52,7 +52,8 @@ export function groupMessageParts(
       !(
         'forceRender' in part &&
         part.forceRender === true &&
-        getToolName(part) !== 'image_gen'
+        getToolName(part) !== 'image_gen' &&
+        getToolName(part) !== 'video_gen'
       ) &&
       !interactiveToolIds?.has(part.toolCallId)
     ) {

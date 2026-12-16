@@ -208,9 +208,12 @@ export function ChatWorkspace({
       .flatMap((message) =>
         message.parts.flatMap((part) =>
           (part.type === 'tool-image_gen' ||
+            part.type === 'tool-video_gen' ||
             part.type === 'tool-speech' ||
             (part.type === 'dynamic-tool' &&
-              (part.toolName === 'image_gen' || part.toolName === 'speech'))) &&
+              (part.toolName === 'image_gen' ||
+                part.toolName === 'video_gen' ||
+                part.toolName === 'speech'))) &&
           'state' in part &&
           part.state === 'output-available'
             ? [part.toolCallId]

@@ -105,7 +105,7 @@ export function summarizeTurn(
             state: part.state,
           });
         if (
-          (name === 'image_gen' || name === 'speech') &&
+          (name === 'image_gen' || name === 'video_gen' || name === 'speech') &&
           part.state === 'output-available'
         )
           assets.add(part.toolCallId);

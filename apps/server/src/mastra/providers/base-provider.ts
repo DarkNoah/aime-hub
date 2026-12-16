@@ -1,4 +1,5 @@
 import type { SpeechModelSettings } from './speech-model.js';
+import type { VideoModel } from './video-model.js';
 import type { Model3D } from './model3d.js';
 import type { ProviderConfiguration } from '@aime/shared/provider-configuration';
 import type { OpenAICompatibleConfig } from '@mastra/core/llm';
@@ -113,6 +114,10 @@ export abstract class BaseProvider {
     throw new Error(`3D model is not supported: ${this.type}/${modelId}`);
   }
 
+  videoModel(modelId: string): VideoModel {
+    throw new Error(`Video model is not supported: ${this.type}/${modelId}`);
+  }
+
   imageModel(modelId: string): ImageModel {
     throw new Error(`Image model is not supported: ${this.type}/${modelId}`);
   }
@@ -134,6 +139,10 @@ export abstract class BaseProvider {
   }
 
   getTranscriptionModelList(): Promise<ProviderModelInfo[]> {
+    return Promise.resolve([]);
+  }
+
+  getVideoModelList(): Promise<ProviderModelInfo[]> {
     return Promise.resolve([]);
   }
 

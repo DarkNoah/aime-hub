@@ -28,6 +28,7 @@ type ProjectionContext = TurnProjectionOptions & {
 // tool definitions, whose forceRender property is the authoritative policy.
 const historicalDisplayTools = new Set([
   'image_gen',
+  'video_gen',
   'speech',
   'ask_user',
   'intelligent_ui',
@@ -136,7 +137,13 @@ function mediaOutput(
     return [
       {
         type: name === 'image_gen' ? 'image' : 'file',
-        mimeType: mime ?? (name === 'image_gen' ? 'image/*' : 'audio/wav'),
+        mimeType:
+          mime ??
+          (name === 'image_gen'
+            ? 'image/*'
+            : name === 'video_gen'
+              ? 'video/mp4'
+              : 'audio/wav'),
         url,
         ...(typeof item.filename === 'string'
           ? { filename: item.filename }
@@ -185,7 +192,7 @@ function displayedTool(
     output = undefined;
     approval = { id: response.id, approved: false, reason: response.reason };
   }
-  if (name === 'image_gen') {
+  if (name === 'image_gen' || name === 'video_gen') {
     input = {};
     output = mediaOutput(part, messageId, context);
   } else if (name === 'speech') {

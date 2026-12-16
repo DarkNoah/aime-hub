@@ -549,3 +549,243 @@ test('upstream failures, malformed output and pre-abort are rejected without exp
     /upload host/,
   );
 });
+
+test('HappyWan discovery is regional, video-only and independent of chat credentials', async () => {
+  for (const type of ['alibaba-cn', 'alibaba']) {
+    assert.ok(providerModelTypes(type).includes('video'));
+    for (const region of [
+      'cn-beijing',
+      'ap-southeast-1',
+      'ap-northeast-1',
+      'eu-central-1',
+      'cn-hongkong',
+      'us-east-1',
+    ]) {
+      const provider = new AlibabaProvider({
+        ...config,
+        type,
+        metadata: { region },
+      });
+      const models = (await provider.getModelList()).filter((item) =>
+        item.id.startsWith('happywan'),
+      );
+      assert.deepEqual(
+        models.map((item) => item.id),
+        [
+          'happywan',
+          'happywan-prime',
+          ...(region === 'us-east-1' ? ['happywan-prime-us'] : []),
+        ],
+      );
+      for (const model of models) {
+        assert.equal(model.modelType, 'video');
+        assert.deepEqual(model.modalitiesInput, [
+          'text',
+          'image',
+          'video',
+          'audio',
+        ]);
+        assert.deepEqual(model.modalitiesOutput, ['video']);
+      }
+      assert.throws(() => provider.videoModel('happywan'), /Workspace/);
+    }
+  }
+  for (const type of ['openai', 'xinference', 'alibaba-cn-coding-plan'])
+    assert.ok(!providerModelTypes(type).includes('video'));
+  const provider = new AlibabaProvider(config);
+  assert.throws(
+    () => provider.videoModel('happywan-prime-us'),
+    /not supported/,
+  );
+  assert.throws(() => provider.videoModel('unknown'), /not supported/);
+});
+
+test('HappyWan posts text, frames, ordered references, edit and extend to the workspace API', async () => {
+  const calls: Parameters<typeof requestWebResource>[] = [];
+  const model = new AlibabaProvider(config, undefined, async (url, init) => {
+    calls.push([url, init]);
+    return json({ output: { task_id: 'task/123', task_status: 'PENDING' } });
+  }).videoModel('happywan-prime');
+  const text = await model.doGenerate({
+    prompt: 'city',
+    duration: 45,
+    ratio: '21:9',
+    resolution: '480P',
+    audio: false,
+    watermark: false,
+    returnLastFrame: true,
+    outputFormat: 'mov',
+  });
+  assert.deepEqual(text, { taskId: 'task/123', status: 'queued' });
+  const body = (index: number) => JSON.parse(String(calls[index][1].body));
+  assert.deepEqual(body(0), {
+    model: 'happywan-prime',
+    input: { prompt: 'city' },
+    parameters: {
+      reference_task_type: 'auto',
+      duration: 45,
+      ratio: '21:9',
+      resolution: '480P',
+      audio: false,
+      watermark: false,
+      return_last_frame: true,
+      output_format: 'mov',
+    },
+  });
+  const first = {
+    type: 'first_frame',
+    url: 'data:image/png;base64,YQ==',
+  } as const;
+  const last = { type: 'last_frame', url: 'oss://temporary/last.png' } as const;
+  await model.doGenerate({ media: [first, last] });
+  assert.deepEqual(body(1).input, { media: [first, last] });
+  assert.equal(
+    calls[1][1].headers?.['X-DashScope-OssResourceResolve'],
+    'enable',
+  );
+  assert.equal(
+    calls[0][1].headers?.['X-DashScope-OssResourceResolve'],
+    undefined,
+  );
+  const video = {
+    type: 'reference_video',
+    url: 'https://cdn.example.test/input.mov',
+  } as const;
+  const refs = [
+    video,
+    { type: 'reference_audio', url: 'data:audio/mp3;base64,YQ==' },
+    { type: 'reference_image', url: 'https://cdn.example.test/still.webp' },
+  ] as const;
+  await model.doGenerate({
+    referenceTaskType: 'reference',
+    media: [...refs],
+    duration: 2,
+  });
+  assert.deepEqual(body(2).input.media, refs);
+  await model.doGenerate({ referenceTaskType: 'edit', media: [...refs] });
+  assert.deepEqual(body(3).parameters, {
+    reference_task_type: 'edit',
+    ratio: 'adaptive',
+    duration: -1,
+  });
+  await model.doGenerate({
+    referenceTaskType: 'extend',
+    media: [video],
+    duration: 4,
+  });
+  assert.equal(body(4).parameters.reference_task_type, 'extend');
+  for (const [url, init] of calls) {
+    assert.equal(
+      url,
+      `${nativeBase}/services/aigc/video-generation/video-synthesis`,
+    );
+    assert.equal(init.method, 'POST');
+    assert.equal(init.headers?.authorization, `Bearer ${options.apiKey}`);
+    assert.equal(init.headers?.['X-DashScope-Async'], 'enable');
+  }
+});
+
+test('HappyWan rejects invalid inputs before upload or billing', async () => {
+  let calls = 0;
+  const model = new AlibabaProvider(config, undefined, async () => {
+    calls++;
+    return json({});
+  }).videoModel('happywan');
+  const first = {
+    type: 'first_frame',
+    url: 'https://cdn.example.test/first.png',
+  } as const;
+  const image = { ...first, type: 'reference_image' } as const;
+  const video = {
+    type: 'reference_video',
+    url: 'https://cdn.example.test/v.mp4',
+  } as const;
+  const invalid: Parameters<typeof model.doGenerate>[0][] = [
+    {},
+    { prompt: ' ' },
+    { prompt: '🌇'.repeat(25_001) },
+    ...[0, 1, 46, 4.5].map((duration) => ({ duration, prompt: 'city' })),
+    { media: [first, first] },
+    { media: [first, video] },
+    { media: Array(51).fill(image) },
+    { media: Array(11).fill(video) },
+    { media: [{ ...video, url: 'data:video/mp4;base64,YQ==' }] },
+    { media: [{ ...image, url: 'file:///tmp/a.jpg' }] },
+    { media: [{ ...image, url: 'https://key@cdn.example.test/a.jpg' }] },
+    {
+      media: [
+        {
+          type: 'reference_video',
+          fileName: 'big.mp4',
+          size: 201 * 1024 * 1024,
+          read: async () => Buffer.alloc(0),
+        },
+      ],
+    },
+    { prompt: 'extend', referenceTaskType: 'extend' },
+    { media: [image], referenceTaskType: 'edit' },
+    { media: [video], referenceTaskType: 'edit', duration: 5 },
+    { media: [video], referenceTaskType: 'extend', ratio: '1:1' },
+    { media: [video, image], referenceTaskType: 'extend' },
+    { media: [first], referenceTaskType: 'reference' },
+  ];
+  for (const input of invalid) await assert.rejects(model.doGenerate(input));
+  await assert.rejects(
+    model.doGenerate({ prompt: 'test', abortSignal: AbortSignal.abort() }),
+    { name: 'AbortError' },
+  );
+  assert.equal(calls, 0);
+});
+
+test('HappyWan task queries check identity, redact errors and return only safe result URLs', async () => {
+  const task = {
+    task_id: 'task/id',
+    task_status: 'SUCCEEDED',
+    video_url: 'https://cdn.example.test/output.mov',
+    last_frame_url: 'https://cdn.example.test/frame.jpg',
+    output_format: 'mov',
+  };
+  let output: Record<string, unknown> = task;
+  const model = new AlibabaProvider(config, undefined, async (url, init) => {
+    assert.equal(url, `${nativeBase}/tasks/task%2Fid`);
+    assert.equal(init.method, 'GET');
+    assert.equal(init.headers?.['X-DashScope-Async'], undefined);
+    assert.equal(init.headers?.authorization, `Bearer ${options.apiKey}`);
+    return json({
+      output,
+      usage: { duration: 12.7, output_video_duration: 6.3 },
+    });
+  }).videoModel('happywan');
+  assert.deepEqual(await model.getTask('task/id'), {
+    taskId: 'task/id',
+    status: 'succeeded',
+    videoUrl: task.video_url,
+    lastFrameUrl: task.last_frame_url,
+    format: 'mov',
+    duration: 6.3,
+  });
+  for (const [state, status] of [
+    ['RUNNING', 'running'],
+    ['CANCELED', 'cancelled'],
+    ['FAILED', 'failed'],
+    ['UNKNOWN', 'unknown'],
+  ]) {
+    output = {
+      task_id: 'task/id',
+      task_status: state,
+      message: options.apiKey,
+    };
+    const result = await model.getTask('task/id');
+    assert.equal(result.status, status);
+    assert.ok(!JSON.stringify(result).includes(options.apiKey));
+  }
+  for (const invalid of [
+    { task_id: 'unexpected' },
+    { video_url: undefined },
+    { video_url: 'file:///bad' },
+    { last_frame_url: 'https://key@example.test/' },
+  ]) {
+    output = { ...task, ...invalid };
+    await assert.rejects(model.getTask('task/id'));
+  }
+});

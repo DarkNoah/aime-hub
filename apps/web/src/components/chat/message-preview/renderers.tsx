@@ -24,7 +24,7 @@ import { ExtractPreview } from './extract';
 import { ViewFilePreview } from './view-file';
 import { WebSearchPreview } from './web-search';
 import { WebFetchPreview } from './web-fetch';
-import { ImageGenPreview } from './generated-media';
+import { ImageGenPreview, VideoGenPreview } from './generated-media';
 import { SpeechPreview } from './speech';
 import { VoicesPreview } from './audio';
 import { TranscriptionsPreview } from './transcriptions';
@@ -144,6 +144,7 @@ const previewRenderers: Partial<Record<string, ComponentType<PreviewProps>>> = {
   'tool:web_search': WebSearchPreview,
   'tool:web_fetch': WebFetchPreview,
   'tool:image_gen': ImageGenPreview,
+  'tool:video_gen': VideoGenPreview,
   'tool:speech': SpeechPreview,
   'tool:transcribe': TranscriptionsPreview,
   'tool:transcriptions': TranscriptionsPreview,

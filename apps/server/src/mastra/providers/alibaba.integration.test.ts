@@ -5,6 +5,7 @@ import { Pool } from 'pg';
 import { createDataSource, CreateProviderTables1780000001000 } from '@aime/db';
 import { ProviderModelType1780000013000 } from '../../../../../packages/db/src/migrations/1780000013000-provider-model-type.js';
 import { ProviderAsrModel1780000023000 } from '../../../../../packages/db/src/migrations/1780000023000-provider-asr-model.js';
+import { ProviderVideoModel1780000054000 } from '../../../../../packages/db/src/migrations/1780000054000-provider-video-model.js';
 import { ProviderModel3d1780000041000 } from '../../../../../packages/db/src/migrations/1780000041000-provider-model3d.js';
 import {
   emptyModelDefaults,
@@ -12,6 +13,7 @@ import {
   providerInputSchema,
 } from '@aime/shared/providers';
 import { ProviderService } from '../../modules/providers/service.js';
+import { ToolService } from '../../modules/tools/service.js';
 import { XinferenceProvider } from './xinference.js';
 import type { ProviderConfiguration } from '@aime/shared/provider-configuration';
 
@@ -31,6 +33,7 @@ test(
         ProviderModelType1780000013000,
         ProviderAsrModel1780000023000,
         ProviderModel3d1780000041000,
+        ProviderVideoModel1780000054000,
       ],
     });
     let created = false;
@@ -165,14 +168,63 @@ test(
       saved.models.find((model) => model.id === 'Tripo/Tripo-H3.1')?.modelType,
       'model3d',
     );
+    const video = saved.models.find((model) => model.id === 'happywan');
+    assert.equal(video?.modelType, 'video');
+    assert.deepEqual(video.modalitiesOutput, ['video']);
+    assert.ok(!saved.models.some((model) => model.id === 'happywan-prime-us'));
     assert.ok(!JSON.stringify(saved).includes(testKey));
     const defaults = {
       ...emptyModelDefaults,
       speechModel: modelReference(id, 'qwen3-tts-flash'),
       asrModel: modelReference(id, 'qwen3-asr-flash'),
       model3dModel: modelReference(id, 'Tripo/Tripo-H3.1'),
+      videoModel: modelReference(id, 'happywan'),
     };
     await service.setDefaults(defaults);
+    await t.test(
+      'video tool settings reject other model types and persist overrides',
+      async () => {
+        const tools = new ToolService(database, service);
+        assert.equal((await tools.get('video_gen')).config.enabled, false);
+        await assert.rejects(
+          tools.update('video_gen', {
+            enabled: true,
+            model: defaults.speechModel,
+          }),
+          { code: 'INVALID_VIDEO_MODEL' },
+        );
+        const selected = modelReference(id, 'happywan-prime');
+        await tools.update('video_gen', { enabled: true, model: selected });
+        const savedTool = await new ToolService(database, service).get(
+          'video_gen',
+        );
+        assert.deepEqual(savedTool.config, {
+          enabled: true,
+          model: selected,
+          timeoutMs: 1_800_000,
+        });
+        assert.ok((await tools.buildTools(['video_gen'])).video_gen);
+        await tools.setEnabled('video_gen', false);
+        assert.deepEqual(await tools.buildTools(['video_gen']), {});
+      },
+    );
+    assert.equal((await service.getVideoModel()).modelId, 'happywan');
+    assert.equal(
+      (await service.getVideoModel(modelReference(id, 'happywan-prime')))
+        .modelId,
+      'happywan-prime',
+    );
+    assert.equal(await service.resolveTextModel(defaults.videoModel), null);
+    await assert.rejects(service.getVideoModel(defaults.speechModel), {
+      code: 'INVALID_MODEL',
+    });
+    await assert.rejects(service.deleteModel(id, 'happywan'), {
+      code: 'MODEL_IN_USE',
+    });
+    await assert.rejects(
+      service.setDefaults({ ...defaults, imageModel: defaults.videoModel }),
+      { code: 'INVALID_MODEL' },
+    );
     assert.equal((await service.get3DModel()).modelId, 'Tripo/Tripo-H3.1');
     assert.equal(
       ((await service.getSpeechModel()) as { modelId: string }).modelId,
@@ -209,7 +261,31 @@ test(
       service.get3DModel(defaults.model3dModel),
       /not supported/,
     );
+    await service.updateProvider(id, { metadata: { region: 'us-east-1' } });
+    await service.syncModels(id);
+    const us = modelReference(id, 'happywan-prime-us');
+    assert.equal(
+      (await service.getVideoModel(us)).modelId,
+      'happywan-prime-us',
+    );
+    await service.updateProvider(id, { metadata: { region: 'cn-beijing' } });
+    await service.syncModels(id);
+    assert.equal((await service.getModel(us)).deprecated, true);
+    const available = await service.listAvailableModels();
+    assert.ok(
+      !available.providers
+        .find((item) => item.id === id)
+        ?.models.some((model) => model.id === 'happywan-prime-us'),
+    );
+    await assert.rejects(service.getVideoModel(us), { code: 'INVALID_MODEL' });
+    await assert.rejects(
+      service.setDefaults({ ...emptyModelDefaults, videoModel: us }),
+      { code: 'INVALID_MODEL' },
+    );
     await service.updateProvider(id, { enabled: false });
+    await assert.rejects(service.getVideoModel(defaults.videoModel), {
+      code: 'INVALID_MODEL',
+    });
     await assert.rejects(service.getTranscriptionModel(defaults.asrModel), {
       code: 'INVALID_MODEL',
     });

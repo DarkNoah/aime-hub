@@ -1,3 +1,4 @@
+import { ProviderVideoModel1780000054000 } from './migrations/1780000054000-provider-video-model.js';
 import { ChatSearchText1780000052000 } from './migrations/1780000052000-chat-search-text.js';
 import { PluginGroupChats1780000042000 } from './migrations/1780000042000-plugin-group-chats.js';
 import { GroupChatMemberRoles1780000043000 } from './migrations/1780000043000-group-chat-member-roles.js';
@@ -109,6 +110,7 @@ export function createDataSource(
       GeneratedAsset,
     ],
     migrations: [
+      ProviderVideoModel1780000054000,
       ChatSearchText1780000052000,
       ScopedChannels1780000046000,
       ChannelAdditionalPrompt1780000050000,

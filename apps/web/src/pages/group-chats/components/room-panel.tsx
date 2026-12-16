@@ -32,7 +32,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { cn } from '@/lib/utils';
 import { useRoom } from '../use-room';
 import { RoomComposer, type RoomComposerHandle } from './room-composer';
 import { RoomReadMarker } from './room-read-marker';
@@ -134,10 +133,11 @@ export function RoomPanel({
       </div>
     );
   const room = state.room;
-  const renderAgentAction = (agent: GroupChatAgent) =>
+  const renderAgentAction = (agent: GroupChatAgent, compact = false) =>
     room.canManage && (
       <AgentRunButton
         agent={agent}
+        compact={compact}
         pending={state.pendingAgentIds.has(agent.id)}
         onAction={state.controlAgent}
       />
@@ -271,7 +271,7 @@ function RoomContent({
   projectId?: string;
   userId: string;
   onEditAgent: (agent: GroupChatAgent) => void;
-  renderAgentAction: (agent: GroupChatAgent) => ReactNode;
+  renderAgentAction: (agent: GroupChatAgent, compact?: boolean) => ReactNode;
   roomSwitcher?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -331,7 +331,7 @@ function RoomContent({
     >
       <header
         data-chat-header
-        className="flex min-h-13 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b px-3 py-0.5 sm:min-h-16 sm:flex-nowrap sm:gap-3 sm:px-4 sm:py-3"
+        className="flex min-h-12 shrink-0 items-center gap-1 border-b px-2 sm:min-h-11 @[32rem]/chat:gap-2 @[32rem]/chat:px-4"
       >
         {projectId && (
           <Button
@@ -349,42 +349,30 @@ function RoomContent({
             </Link>
           </Button>
         )}
-        <div className="contents sm:block sm:min-w-0 sm:flex-1">
-          <div className="min-w-0 flex-1 sm:contents">
-            {roomSwitcher ?? (
-              <h1 className="truncate text-sm font-semibold">
-                {t('groupChat.heading')}
-              </h1>
-            )}
-          </div>
-          <div
-            className={cn(
-              'flex min-w-0 flex-wrap items-center gap-1.5 sm:mt-1',
-              workingAgents.length > 0 &&
-                'max-sm:order-last max-sm:basis-full max-sm:pb-1',
-            )}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          {roomSwitcher && (
+            <div className="min-w-0 max-w-[45%]">{roomSwitcher}</div>
+          )}
+          <Badge
+            variant="secondary"
+            className="hidden text-[11px] @[32rem]/chat:inline-flex"
           >
-            <Badge
-              variant="secondary"
-              className="hidden text-[10px] sm:inline-flex"
-            >
-              {t(
-                room.pluginId
-                  ? 'groupChat.plugin'
-                  : room.projectId
-                    ? 'groupChat.project'
-                    : 'groupChat.personal',
-              )}
-            </Badge>
-            {workingAgents.length > 0 ? (
-              <WorkingAgents
-                agents={workingAgents}
-                renderAction={renderAgentAction}
-              />
-            ) : (
-              bot && <AgentStatus agent={bot} />
+            {t(
+              room.pluginId
+                ? 'groupChat.plugin'
+                : room.projectId
+                  ? 'groupChat.project'
+                  : 'groupChat.personal',
             )}
-          </div>
+          </Badge>
+          {workingAgents.length > 0 ? (
+            <WorkingAgents
+              agents={workingAgents}
+              renderAction={renderAgentAction}
+            />
+          ) : (
+            bot && <AgentStatus agent={bot} />
+          )}
         </div>
         <button
           data-group-chat-members
@@ -394,7 +382,7 @@ function RoomContent({
           aria-label={t('groupChat.members', { count: members })}
         >
           {room.projectId && (
-            <AvatarGroup className="hidden sm:flex">
+            <AvatarGroup className="hidden @[32rem]/chat:flex">
               {room.memberIds.slice(0, 4).map((id) => (
                 <MemberAvatar
                   key={id}
@@ -410,14 +398,14 @@ function RoomContent({
               )}
             </AvatarGroup>
           )}
-          <Users className="size-4 sm:hidden" />
+          <Users className="size-4 @[32rem]/chat:hidden" />
           <span
-            className="text-xs text-muted-foreground sm:hidden"
+            className="text-xs text-muted-foreground @[32rem]/chat:hidden"
             aria-hidden="true"
           >
             {members}
           </span>
-          <span className="hidden text-xs text-muted-foreground sm:inline">
+          <span className="hidden text-xs text-muted-foreground @[32rem]/chat:inline">
             {t('groupChat.members', { count: members })}
           </span>
         </button>

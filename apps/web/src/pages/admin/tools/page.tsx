@@ -14,6 +14,7 @@ import { ToolCard } from './components/tool-card';
 import { ToolTestDialog } from './components/tool-test-dialog';
 import { WebToolDialog } from './components/web-tool-dialog';
 import { ModelToolDialog } from './components/model-tool-dialog';
+import { isModelTool } from './definitions';
 import { toolErrorKey } from './api';
 
 export function AdminToolsPage() {
@@ -161,11 +162,7 @@ export function AdminToolsPage() {
           restoreFocus={() => trigger.current?.focus()}
         />
       )}
-      {selected?.kind === 'image_gen' ||
-      selected?.kind === 'extract' ||
-      selected?.kind === 'read_file' ||
-      selected?.kind === 'speech' ||
-      selected?.kind === 'transcriptions' ? (
+      {selected && isModelTool(selected) ? (
         <ModelToolDialog
           tool={selected}
           onClose={() => setSelected(undefined)}

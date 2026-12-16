@@ -65,6 +65,10 @@ export function GeneratedMediaPreview({
   );
 }
 
+export function VideoGenPreview({ part }: { part: PreviewPart }) {
+  return <GeneratedMediaPreview part={part} title="tools.videoGen" />;
+}
+
 export function ImageGenPreview({ part }: { part: PreviewPart }) {
   return <GeneratedMediaPreview part={part} title="tools.imageGen" />;
 }

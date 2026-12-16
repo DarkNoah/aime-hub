@@ -223,7 +223,8 @@ export const ChatMessage = memo(function ChatMessage({
                     {item.tools
                       .filter(
                         (tool) =>
-                          getToolName(tool) === 'image_gen' &&
+                          (getToolName(tool) === 'image_gen' ||
+                            getToolName(tool) === 'video_gen') &&
                           getToolAttachments([tool], threadId).length === 0,
                       )
                       .map((tool) => (

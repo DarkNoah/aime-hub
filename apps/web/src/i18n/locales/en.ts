@@ -1514,6 +1514,21 @@ export const en = {
     'Audio is saved as WAV in the conversation workspace. Voice names, delivery instructions and reference audio depend on the selected model.',
   'tools.invalidSpeechModel':
     'Select an enabled speech model from an enabled provider.',
+  'agents.tool.video_gen': 'Video generation',
+  'tools.videoGen': 'Video generation',
+  'tools.videoDescription':
+    'Generate a video from text, frames or media references, or edit and extend a video.',
+  'tools.configureVideo': 'Configure video generation',
+  'tools.enableVideo': 'Enable video generation',
+  'tools.defaultVideoModel': 'Use the default video model',
+  'tools.videoModelHint':
+    'Leave blank to use the default video model in provider settings.',
+  'tools.invalidVideoModel':
+    'Select an enabled video model and check the provider workspace and region.',
+  'tools.videoTimeoutHint':
+    '1–3600 seconds, default 1800. The provider may continue processing and billing after timeout or cancellation.',
+  'tools.videoProviderHint':
+    'Activate HappyWan in Alibaba Model Studio and configure the matching Workspace ID and region. Generation and tests incur charges. Videos are saved to the conversation workspace.',
   'agents.tool.image_gen': 'Image generation',
   'tools.imageGen': 'Image generation',
   'tools.imageDescription':
@@ -3389,8 +3404,9 @@ export const en = {
   'defaults.webFetchProviderId': 'Web fetch',
   'defaults.group.conversation': 'Chat & reasoning',
   'defaults.group.conversationHint': 'Conversations, quick tasks and reasoning',
-  'defaults.group.media': 'Image & audio',
-  'defaults.group.mediaHint': 'Image generation, speech and transcription',
+  'defaults.group.media': 'Media',
+  'defaults.group.mediaHint':
+    'Image, video and 3D generation, speech and transcription',
   'defaults.group.knowledge': 'Knowledge & documents',
   'defaults.group.knowledgeHint':
     'Embeddings, reranking and document recognition',
@@ -3409,6 +3425,7 @@ export const en = {
   'defaults.defaultModel': 'Default model',
   'defaults.fastModel': 'Fast model',
   'defaults.imageModel': 'Image generation model',
+  'defaults.videoModel': 'Video generation model',
   'defaults.embeddingModel': 'Embedding model',
   'defaults.rerankModel': 'Rerank model',
   'defaults.speechModel': 'Speech model',
@@ -3421,6 +3438,7 @@ export const en = {
   'models.type.asr': 'Speech recognition (ASR)',
   'models.type.ocr': 'OCR / Document parsing',
   'models.type.image': 'Image generation',
+  'models.type.video': 'Video generation',
   'defaults.thinkingMode': 'Default reasoning effort',
   'defaults.auto': 'Automatic (auto)',
   'defaults.on': 'On (on)',

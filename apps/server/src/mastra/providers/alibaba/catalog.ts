@@ -122,3 +122,22 @@ export const ALIBABA_3D_MODELS = [
   { id: 'Tripo/Tripo-H3.1', name: 'Tripo H3.1' },
   { id: 'Tripo/Tripo-P1.0', name: 'Tripo P1.0' },
 ];
+
+export const ALIBABA_REGIONS = [
+  'cn-beijing',
+  'ap-southeast-1',
+  'ap-northeast-1',
+  'eu-central-1',
+  'us-east-1',
+  'cn-hongkong',
+];
+
+export const ALIBABA_VIDEO_MODELS = [
+  { id: 'happywan', name: 'HappyWan', regions: ALIBABA_REGIONS },
+  { id: 'happywan-prime', name: 'HappyWan Prime', regions: ALIBABA_REGIONS },
+  {
+    id: 'happywan-prime-us',
+    name: 'HappyWan Prime US',
+    regions: ['us-east-1'],
+  },
+];
