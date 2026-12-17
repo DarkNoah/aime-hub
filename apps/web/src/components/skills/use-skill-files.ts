@@ -12,6 +12,7 @@ export function useSkillFiles(client: SkillFileClient) {
     {},
   );
   const [expanded, setExpanded] = useState(new Set<string>());
+  const [treeOpen, setTreeOpen] = useState(false);
   const [file, setFile] = useState<FileTab>({ path: 'SKILL.md' });
   const [selectedDirectory, setSelectedDirectory] = useState<string>();
   const navigation = useRef<AbortController | null>(null);
@@ -64,6 +65,7 @@ export function useSkillFiles(client: SkillFileClient) {
   }
   function openFile(path: string, line?: number) {
     navigation.current?.abort();
+    setTreeOpen(false);
     setSelectedDirectory(undefined);
     setFile((previous) => ({
       path,
@@ -93,8 +95,10 @@ export function useSkillFiles(client: SkillFileClient) {
         directory = parentPath(directory);
       }
       changeExpanded(next);
-      if (kind === 'directory') setSelectedDirectory(path);
-      else openFile(path, line);
+      if (kind === 'directory') {
+        setSelectedDirectory(path);
+        setTreeOpen(true);
+      } else openFile(path, line);
     } catch (error) {
       if (!controller.signal.aborted) toast.error(t(fileErrorKey(error)));
     }
@@ -103,6 +107,8 @@ export function useSkillFiles(client: SkillFileClient) {
     client,
     directories,
     expanded,
+    treeOpen,
+    setTreeOpen,
     selected: selectedDirectory ?? file.path,
     file,
     openLink,

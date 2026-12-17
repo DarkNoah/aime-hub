@@ -39,6 +39,7 @@ import { EntryActions, type EntryAction } from './entry-actions';
 import { rootEntry } from './state';
 import { EntryDialog } from './entry-dialog';
 import { FileTree } from './file-tree';
+import { FileTreeSheet } from './file-tree-sheet';
 import { FilePreview } from './file-preview';
 import type { FileManagerState } from './use-file-manager';
 import { UploadDropZone } from './upload-drop-zone';
@@ -48,19 +49,24 @@ import { DiscardEditsDialog } from './discard-edits-dialog';
 export default function FileManager({
   state,
   sharedState,
+  compact = false,
   scope = 'thread',
   onScopeChange,
   onClose,
 }: {
   state: FileManagerState;
   sharedState?: FileManagerState;
+  compact?: boolean;
   scope?: FileScope;
   onScopeChange?: (scope: FileScope) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const scopeTrigger = useRef<HTMLButtonElement>(null);
-  if (!sharedState) return <FileManagerPane state={state} onClose={onClose} />;
+  if (!sharedState)
+    return (
+      <FileManagerPane compact={compact} state={state} onClose={onClose} />
+    );
   return (
     <>
       {(['thread', 'shared'] as const).map((location) => (
@@ -69,6 +75,7 @@ export default function FileManager({
           mode={scope === location ? 'visible' : 'hidden'}
         >
           <FileManagerPane
+            compact={compact}
             state={location === 'thread' ? state : sharedState}
             onClose={onClose}
             directoryMenu={
@@ -137,6 +144,7 @@ export default function FileManager({
 }
 
 function FileManagerPane({
+  compact,
   state,
   onClose,
   directoryMenu,
@@ -144,6 +152,7 @@ function FileManagerPane({
   state: FileManagerState;
   onClose: () => void;
   directoryMenu?: ReactNode;
+  compact: boolean;
 }) {
   const { t } = useTranslation();
   const openLink = useScopedWorkspaceFile(state.scope);
@@ -170,13 +179,13 @@ function FileManagerPane({
   const { client, available, revision } = state;
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (compact || !container) return;
     const observer = new ResizeObserver(([entry]) => {
       setStacked(entry.contentRect.width < 480);
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, []);
+  }, [compact]);
   useEffect(() => {
     if (!trimmed || !available) return;
     const controller = new AbortController();
@@ -210,6 +219,217 @@ function FileManagerPane({
       inline: 'nearest',
     });
   }, [state.selected]);
+  const tree = (
+    <>
+      <div className="shrink-0 space-y-2 border-b p-3">
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
+          <Input
+            className="h-9 pr-8 pl-8 text-xs"
+            value={query}
+            maxLength={200}
+            placeholder={t('files.searchPlaceholder')}
+            aria-label={t('files.search')}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {query && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="absolute top-1 right-1 size-7"
+              aria-label={t('files.clearSearch')}
+              onClick={() => setQuery('')}
+            >
+              <X className="size-3.5" />
+            </Button>
+          )}
+        </div>
+      </div>
+      <UploadDropZone
+        target={dropTarget}
+        onTargetChange={setDropTarget}
+        onFiles={state.uploads.enqueue}
+        onChoose={chooseUpload}
+      >
+        <ScrollArea
+          className="min-h-0 flex-1"
+          viewportProps={{ className: '[&>div]:!block' }}
+        >
+          {trimmed ? (
+            <div className="p-2" aria-live="polite">
+              {!result && (
+                <p role="status" className="p-2 text-xs text-muted-foreground">
+                  {t('files.searching')}
+                </p>
+              )}
+              {result?.error && (
+                <div role="alert" className="p-2 text-xs text-destructive">
+                  {t(result.error)}
+                  <Button variant="ghost" size="sm" onClick={state.refresh}>
+                    {t('files.retry')}
+                  </Button>
+                </div>
+              )}
+              {result?.data && (
+                <>
+                  <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
+                    <span>{t('files.results')}</span>
+                    <Badge variant="secondary">
+                      {result.data.matches.length}
+                    </Badge>
+                  </div>
+                  {!result.data.matches.length && (
+                    <p className="p-2 text-xs text-muted-foreground">
+                      {t('files.noResults')}
+                    </p>
+                  )}
+                  {[...groups].map(([path, matches]) => (
+                    <div key={path} className="mb-1">
+                      <EntryActions
+                        entry={matches[0]}
+                        scope={state.scope}
+                        downloadUrl={state.client.raw(path, true)}
+                        onAction={setAction}
+                        onUpload={chooseUpload}
+                      >
+                        <button
+                          type="button"
+                          className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-2 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          title={path}
+                          onClick={() => state.openFile(path)}
+                        >
+                          <File className="size-3.5 shrink-0" />
+                          <span className="truncate font-medium">
+                            {matches[0].name}
+                          </span>
+                          <span className="ml-1 truncate text-[11px] text-muted-foreground">
+                            {path.includes('/')
+                              ? path.slice(0, path.lastIndexOf('/'))
+                              : ''}
+                          </span>
+                          {matches[0].line && (
+                            <Badge
+                              variant="secondary"
+                              className="ml-auto shrink-0 text-[10px]"
+                            >
+                              {matches.length}
+                            </Badge>
+                          )}
+                        </button>
+                      </EntryActions>
+                      {matches
+                        .filter((match) => match.line !== undefined)
+                        .map((match) => (
+                          <button
+                            key={match.line}
+                            type="button"
+                            title={`${path}:${match.line}`}
+                            className="flex w-full min-w-0 items-baseline gap-2 rounded py-1 pr-2 pl-7 text-left font-mono text-xs hover:bg-muted/80 focus-visible:outline-ring"
+                            onClick={() => state.openFile(path, match.line)}
+                          >
+                            <span className="shrink-0 text-muted-foreground">
+                              {match.line}
+                            </span>
+                            <span className="truncate">{match.text}</span>
+                          </button>
+                        ))}
+                    </div>
+                  ))}
+                  {result.data.truncated && (
+                    <p className="p-2 text-xs text-muted-foreground">
+                      {t('files.searchLimit')}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          ) : (
+            <FileTree
+              state={state}
+              onAction={setAction}
+              onUpload={chooseUpload}
+              dropTarget={dropTarget}
+            />
+          )}
+        </ScrollArea>
+      </UploadDropZone>
+      <UploadList uploads={state.uploads} compact={compact || stacked} />
+    </>
+  );
+  const preview = activeTab ? (
+    <Tabs
+      value={state.selected}
+      onValueChange={state.setSelected}
+      className="h-full min-h-0 gap-0"
+    >
+      <ScrollArea className="w-full shrink-0 border-b bg-muted/30">
+        <TabsList
+          variant="line"
+          aria-label={t('files.openFiles')}
+          className="h-10 justify-start gap-0 p-0"
+        >
+          {state.tabs.map((tab) => (
+            <div
+              key={tab.path}
+              className="flex h-full max-w-56 items-center border-r"
+            >
+              <TabsTrigger
+                ref={tab.path === state.selected ? activeTabRef : undefined}
+                value={tab.path}
+                title={tab.path}
+                className="h-full min-w-0 rounded-none px-3 text-xs after:bottom-0"
+              >
+                <File className="size-3.5" />
+                <span className="truncate">{tab.path.split('/').at(-1)}</span>
+                {state.edits.isDirty(tab.path) && (
+                  <span
+                    className="size-1.5 shrink-0 rounded-full bg-primary"
+                    aria-label={t('files.unsaved')}
+                  />
+                )}
+              </TabsTrigger>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="mr-1 size-6 shrink-0"
+                aria-label={t('files.closeFile', { name: tab.path })}
+                disabled={state.edits.get(tab.path)?.saving}
+                onClick={() => {
+                  if (state.edits.isDirty(tab.path)) setClosing(tab.path);
+                  else state.closeTab(tab.path);
+                }}
+              >
+                <X className="size-3" />
+              </Button>
+            </div>
+          ))}
+        </TabsList>
+        <ScrollBar orientation="horizontal" />
+      </ScrollArea>
+      <TabsContent value={state.selected} className="min-h-0">
+        <FilePreview
+          key={activeTab.path}
+          client={client}
+          path={activeTab.path}
+          line={activeTab.line}
+          navigation={activeTab.navigation}
+          revision={revision}
+          edits={state.edits}
+          onOpenLink={openLink}
+        />
+      </TabsContent>
+    </Tabs>
+  ) : (
+    <div className="flex h-full items-center justify-center p-6">
+      <div className="max-w-xs text-center">
+        <Files className="mx-auto mb-3 size-8 text-muted-foreground" />
+        <p className="text-sm font-medium">{t('files.selectFile')}</p>
+        <p className="mt-2 text-xs leading-5 text-muted-foreground">
+          {t('files.previewHint')}
+        </p>
+      </div>
+    </div>
+  );
   return (
     <section
       ref={containerRef}
@@ -217,7 +437,21 @@ function FileManagerPane({
       aria-label={t('files.title')}
     >
       <header className="flex h-12 shrink-0 items-center gap-1 border-b px-3">
-        <Files className="size-4 shrink-0 text-primary" />
+        {compact && activeTab ? (
+          <FileTreeSheet
+            title={t(
+              state.scope === 'shared'
+                ? 'files.sharedDirectory'
+                : 'files.threadDirectory',
+            )}
+            open={state.treeOpen}
+            onOpenChange={state.setTreeOpen}
+          >
+            {tree}
+          </FileTreeSheet>
+        ) : (
+          <Files className="size-4 shrink-0 text-primary" />
+        )}
         <h2 className="min-w-0 flex-1 text-sm font-semibold">
           {directoryMenu ?? t('files.title')}
         </h2>
@@ -288,14 +522,20 @@ function FileManagerPane({
         onChange={(event) => {
           const files = Array.from(event.target.files ?? []);
           event.target.value = '';
-          if (files.length)
+          if (files.length) {
             state.uploads.enqueue(files, uploadDirectory.current);
+            if (compact && activeTab) state.setTreeOpen(true);
+          }
         }}
       />
       {!available ? (
         <div className="m-auto max-w-xs px-5 py-12 text-center text-sm text-muted-foreground">
           <Files className="mx-auto mb-3 size-8" />
           {t('files.startChat')}
+        </div>
+      ) : compact ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {activeTab ? preview : tree}
         </div>
       ) : (
         <ResizablePanelGroup
@@ -308,151 +548,7 @@ function FileManagerPane({
             maxSize="70%"
             className="flex min-h-0 min-w-0 flex-col"
           >
-            <div className="shrink-0 space-y-2 border-b p-3">
-              <div className="relative">
-                <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
-                <Input
-                  className="h-9 pr-8 pl-8 text-xs"
-                  value={query}
-                  maxLength={200}
-                  placeholder={t('files.searchPlaceholder')}
-                  aria-label={t('files.search')}
-                  onChange={(event) => setQuery(event.target.value)}
-                />
-                {query && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="absolute top-1 right-1 size-7"
-                    aria-label={t('files.clearSearch')}
-                    onClick={() => setQuery('')}
-                  >
-                    <X className="size-3.5" />
-                  </Button>
-                )}
-              </div>
-            </div>
-            <UploadDropZone
-              target={dropTarget}
-              onTargetChange={setDropTarget}
-              onFiles={state.uploads.enqueue}
-              onChoose={chooseUpload}
-            >
-              <ScrollArea
-                className="min-h-0 flex-1"
-                viewportProps={{ className: '[&>div]:!block' }}
-              >
-                {trimmed ? (
-                  <div className="p-2" aria-live="polite">
-                    {!result && (
-                      <p
-                        role="status"
-                        className="p-2 text-xs text-muted-foreground"
-                      >
-                        {t('files.searching')}
-                      </p>
-                    )}
-                    {result?.error && (
-                      <div
-                        role="alert"
-                        className="p-2 text-xs text-destructive"
-                      >
-                        {t(result.error)}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={state.refresh}
-                        >
-                          {t('files.retry')}
-                        </Button>
-                      </div>
-                    )}
-                    {result?.data && (
-                      <>
-                        <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
-                          <span>{t('files.results')}</span>
-                          <Badge variant="secondary">
-                            {result.data.matches.length}
-                          </Badge>
-                        </div>
-                        {!result.data.matches.length && (
-                          <p className="p-2 text-xs text-muted-foreground">
-                            {t('files.noResults')}
-                          </p>
-                        )}
-                        {[...groups].map(([path, matches]) => (
-                          <div key={path} className="mb-1">
-                            <EntryActions
-                              entry={matches[0]}
-                              scope={state.scope}
-                              downloadUrl={state.client.raw(path, true)}
-                              onAction={setAction}
-                              onUpload={chooseUpload}
-                            >
-                              <button
-                                type="button"
-                                className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-2 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                title={path}
-                                onClick={() => state.openFile(path)}
-                              >
-                                <File className="size-3.5 shrink-0" />
-                                <span className="truncate font-medium">
-                                  {matches[0].name}
-                                </span>
-                                <span className="ml-1 truncate text-[11px] text-muted-foreground">
-                                  {path.includes('/')
-                                    ? path.slice(0, path.lastIndexOf('/'))
-                                    : ''}
-                                </span>
-                                {matches[0].line && (
-                                  <Badge
-                                    variant="secondary"
-                                    className="ml-auto shrink-0 text-[10px]"
-                                  >
-                                    {matches.length}
-                                  </Badge>
-                                )}
-                              </button>
-                            </EntryActions>
-                            {matches
-                              .filter((match) => match.line !== undefined)
-                              .map((match) => (
-                                <button
-                                  key={match.line}
-                                  type="button"
-                                  title={`${path}:${match.line}`}
-                                  className="flex w-full min-w-0 items-baseline gap-2 rounded py-1 pr-2 pl-7 text-left font-mono text-xs hover:bg-muted/80 focus-visible:outline-ring"
-                                  onClick={() =>
-                                    state.openFile(path, match.line)
-                                  }
-                                >
-                                  <span className="shrink-0 text-muted-foreground">
-                                    {match.line}
-                                  </span>
-                                  <span className="truncate">{match.text}</span>
-                                </button>
-                              ))}
-                          </div>
-                        ))}
-                        {result.data.truncated && (
-                          <p className="p-2 text-xs text-muted-foreground">
-                            {t('files.searchLimit')}
-                          </p>
-                        )}
-                      </>
-                    )}
-                  </div>
-                ) : (
-                  <FileTree
-                    state={state}
-                    onAction={setAction}
-                    onUpload={chooseUpload}
-                    dropTarget={dropTarget}
-                  />
-                )}
-              </ScrollArea>
-            </UploadDropZone>
-            <UploadList uploads={state.uploads} compact={stacked} />
+            {tree}
           </ResizablePanel>
           <ResizableHandle
             aria-label={t(
@@ -466,87 +562,7 @@ function FileManagerPane({
             minSize={stacked ? 120 : 240}
             className="min-h-0 min-w-0"
           >
-            {activeTab ? (
-              <Tabs
-                value={state.selected}
-                onValueChange={state.setSelected}
-                className="h-full min-h-0 gap-0"
-              >
-                <ScrollArea className="w-full shrink-0 border-b bg-muted/30">
-                  <TabsList
-                    variant="line"
-                    aria-label={t('files.openFiles')}
-                    className="h-10 justify-start gap-0 p-0"
-                  >
-                    {state.tabs.map((tab) => (
-                      <div
-                        key={tab.path}
-                        className="flex h-full max-w-56 items-center border-r"
-                      >
-                        <TabsTrigger
-                          ref={
-                            tab.path === state.selected
-                              ? activeTabRef
-                              : undefined
-                          }
-                          value={tab.path}
-                          title={tab.path}
-                          className="h-full min-w-0 rounded-none px-3 text-xs after:bottom-0"
-                        >
-                          <File className="size-3.5" />
-                          <span className="truncate">
-                            {tab.path.split('/').at(-1)}
-                          </span>
-                          {state.edits.isDirty(tab.path) && (
-                            <span
-                              className="size-1.5 shrink-0 rounded-full bg-primary"
-                              aria-label={t('files.unsaved')}
-                            />
-                          )}
-                        </TabsTrigger>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          className="mr-1 size-6 shrink-0"
-                          aria-label={t('files.closeFile', { name: tab.path })}
-                          disabled={state.edits.get(tab.path)?.saving}
-                          onClick={() => {
-                            if (state.edits.isDirty(tab.path))
-                              setClosing(tab.path);
-                            else state.closeTab(tab.path);
-                          }}
-                        >
-                          <X className="size-3" />
-                        </Button>
-                      </div>
-                    ))}
-                  </TabsList>
-                  <ScrollBar orientation="horizontal" />
-                </ScrollArea>
-                <TabsContent value={state.selected} className="min-h-0">
-                  <FilePreview
-                    key={activeTab.path}
-                    client={client}
-                    path={activeTab.path}
-                    line={activeTab.line}
-                    navigation={activeTab.navigation}
-                    revision={revision}
-                    edits={state.edits}
-                    onOpenLink={openLink}
-                  />
-                </TabsContent>
-              </Tabs>
-            ) : (
-              <div className="flex h-full items-center justify-center p-6">
-                <div className="max-w-xs text-center">
-                  <Files className="mx-auto mb-3 size-8 text-muted-foreground" />
-                  <p className="text-sm font-medium">{t('files.selectFile')}</p>
-                  <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                    {t('files.previewHint')}
-                  </p>
-                </div>
-              </div>
-            )}
+            {preview}
           </ResizablePanel>
         </ResizablePanelGroup>
       )}

@@ -88,6 +88,7 @@ export class ContextBudget {
 class ContextObservationalMemory extends ObservationalMemory {
   private forcingObservation = false;
   private messageTokens: number | undefined;
+  lastObservedAt?: Date;
 
   constructor(
     config: ObservationalMemoryConfig,
@@ -107,6 +108,11 @@ class ContextObservationalMemory extends ObservationalMemory {
       ...opts,
       record: opts.record ? this.withThreshold(opts.record) : undefined,
     });
+    // OM checks status again after pruning, including on the first step after
+    // a manual compaction or a thread reopen.
+    this.lastObservedAt = status.record.activeObservations
+      ? status.record.lastObservedAt
+      : undefined;
     if (this.budget.shouldCompact && status.pendingTokens > 0)
       return { ...status, shouldObserve: true, threshold: 1 };
     return status;
@@ -152,6 +158,10 @@ class ContextObservationalMemory extends ObservationalMemory {
 
 export class ContextCompactionProcessor extends ObservationalMemoryProcessor {
   private readonly contextEngine: ContextObservationalMemory;
+
+  get lastObservedAt() {
+    return this.contextEngine.lastObservedAt;
+  }
 
   constructor(
     config: ObservationalMemoryConfig,

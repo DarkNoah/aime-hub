@@ -1,6 +1,12 @@
 import type { ThreadCommandSession } from '@aime/shared/threads';
 import { useRef, useState } from 'react';
-import { LoaderCircle, Square, TerminalSquare, Trash2 } from 'lucide-react';
+import {
+  ChevronRight,
+  LoaderCircle,
+  Square,
+  TerminalSquare,
+  Trash2,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -10,10 +16,12 @@ import { chatErrorKey } from './api';
 export function ChatCommandSessions({
   commands,
   disabled,
+  onPreview,
   onCleanup,
 }: {
   commands: ThreadCommandSession[];
   disabled: boolean;
+  onPreview: (sessionId: number) => void;
   onCleanup: (sessionId: number) => Promise<void>;
 }) {
   const { t } = useTranslation();
@@ -61,13 +69,27 @@ export function ChatCommandSessions({
               : 'chat.commandSessions.stop',
           );
           return (
-            <li key={command.sessionId} className="min-w-0 space-y-1.5 py-2">
-              <p
-                className="line-clamp-2 whitespace-pre-wrap break-all font-mono text-xs"
+            <li
+              key={command.sessionId}
+              className="relative min-w-0 space-y-1.5 py-2"
+            >
+              <button
+                type="button"
+                className="flex w-full items-start gap-2 text-left text-xs outline-none after:absolute after:inset-0 after:-mx-1.5 after:rounded-md hover:after:bg-muted/40 focus-visible:after:ring-2 focus-visible:after:ring-ring"
                 title={command.cmd}
+                aria-label={t('chat.backgroundTaskPreview', {
+                  name: command.cmd,
+                })}
+                onClick={() => onPreview(command.sessionId)}
               >
-                {command.cmd}
-              </p>
+                <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap break-all font-mono">
+                  {command.cmd}
+                </span>
+                <ChevronRight
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden
+                />
+              </button>
               <p
                 className="truncate text-[11px] text-muted-foreground"
                 title={command.workdir}
@@ -100,7 +122,7 @@ export function ChatCommandSessions({
                 <Button
                   variant="ghost"
                   size="xs"
-                  className="h-6 text-xs text-muted-foreground hover:text-destructive"
+                  className="relative h-6 text-xs text-muted-foreground hover:text-destructive"
                   disabled={disabled || busy}
                   aria-label={`${action} · ${command.sessionId}`}
                   onClick={() => void cleanup(command.sessionId)}

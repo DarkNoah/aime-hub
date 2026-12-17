@@ -13,6 +13,16 @@ export function threadRoutes(
   webOrigins: readonly string[] = [],
 ) {
   const router = new Hono<HttpEnv>();
+  const authorizeThreadStream =
+    (headers: Headers, userId: string, threadId: string) => async () => {
+      const session = await auth.api.getSession({ headers });
+      if (session?.user.id !== userId) return 'expired' as const;
+      try {
+        await service.getThreadSummary(userId, threadId);
+      } catch {
+        return 'revoked' as const;
+      }
+    };
   router.get('/events', requireSession(auth), (c) =>
     streamThreadNavigation(auth, service, c.req.raw, c.get('userId')),
   );
@@ -112,6 +122,43 @@ export function threadRoutes(
     response.headers.set('Cache-Control', 'no-store, no-transform');
     return response;
   });
+  router.get(
+    '/:threadId/command-output/:kind/:id',
+    requireSession(auth),
+    async (c) => {
+      const userId = c.get('userId');
+      const { threadId, kind, id } = c.req.param();
+      if (!/^(?:schedule:)?[a-zA-Z0-9_-]{16}$/.test(threadId))
+        throw new ThreadError('THREAD_NOT_FOUND', 404);
+      if (
+        !(kind === 'task' && /^[a-zA-Z0-9_-]{1,128}$/.test(id)) &&
+        !(
+          kind === 'session' &&
+          /^[1-9]\d{0,9}$/.test(id) &&
+          Number(id) <= 2_147_483_647
+        )
+      )
+        throw new ThreadError('VALIDATION_ERROR');
+      await service.getThreadSummary(userId, threadId);
+      const response = eventStream(
+        c.req.raw.signal,
+        (send, close) =>
+          service.subscribeCommandOutput(
+            userId,
+            threadId,
+            kind === 'session' ? Number(id) : id,
+            (frame) => send('output', frame),
+            () => {
+              send('revoked', {});
+              close();
+            },
+          ),
+        authorizeThreadStream(c.req.raw.headers, userId, threadId),
+      );
+      response.headers.set('Cache-Control', 'no-store, no-transform');
+      return response;
+    },
+  );
   router.get('/:threadId/messages', requireSession(auth), async (c) => {
     const userId = c.get('userId');
     const threadId = c.req.param('threadId');
@@ -138,17 +185,7 @@ export function threadRoutes(
                 send(initial ? 'snapshot' : 'update', snapshot)
             : undefined,
         ),
-      async () => {
-        const session = await auth.api.getSession({
-          headers: c.req.raw.headers,
-        });
-        if (!session || session.user.id !== userId) return 'expired';
-        try {
-          await service.getThreadSummary(userId, threadId);
-        } catch {
-          return 'revoked';
-        }
-      },
+      authorizeThreadStream(c.req.raw.headers, userId, threadId),
     );
   });
   return router;

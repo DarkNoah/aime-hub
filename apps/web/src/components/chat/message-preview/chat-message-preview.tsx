@@ -13,16 +13,19 @@ import {
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { CodeBlock } from '@/components/ai-elements/code-block';
 import { MessagePartPreview } from './renderers';
-import type { PreviewPart } from './selection';
+import type { PreviewPart, PreviewTask } from './selection';
+import { RunningTaskPreview } from './running-task-preview';
 import { getToolName } from '../tool-renderers/registry';
 
 export function ChatMessagePreview({
   part,
+  task,
   threadId,
   onClose,
   back = false,
 }: {
   part: PreviewPart | null;
+  task?: PreviewTask | null;
   threadId?: string;
   onClose: () => void;
   back?: boolean;
@@ -63,7 +66,14 @@ export function ChatMessagePreview({
           </Button>
         )}
       </header>
-      {part ? (
+      {task !== undefined && threadId ? (
+        <ScrollArea
+          className="min-h-0 flex-1"
+          viewportProps={{ className: '[&>div]:!block' }}
+        >
+          <RunningTaskPreview task={task} threadId={threadId} />
+        </ScrollArea>
+      ) : part ? (
         <ScrollArea
           className="min-h-0 flex-1"
           viewportProps={{ className: '[&>div]:!block' }}

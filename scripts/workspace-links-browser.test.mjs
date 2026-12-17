@@ -78,6 +78,7 @@ test(
       ].join('\n\n'),
       'docs/chapters/中文 说明.md': '# Chapter\n\n[Browse assets](assets)',
       'docs/guide/reports/季度 报告.md': '# Quarterly report',
+      'orders.CSV': '订单,商品,数量\n001,"咖啡, 牛奶",2\n002,果汁,1',
     };
     const entry = `import React from 'react';
 import {createRoot} from 'react-dom/client';
@@ -105,12 +106,14 @@ filesApi.resolve=async(threadId,path)=>{
   return {scope,kind:path.endsWith('/')||relative==='docs/chapters/assets'?'directory':'file',path:relative};
 };
 filesApi.list=async(_threadId,path,_signal,scope)=>({
-  entries:scope==='shared' && path==='docs/chapters/assets' ? [{path:path+'/image.png',name:'image.png',kind:'file'}] : [],
+  entries:scope==='shared' && path==='docs/chapters/assets' ? [{path:path+'/image.png',name:'image.png',kind:'file'}] :
+    !path ? [{path:'orders.CSV',name:'orders.CSV',kind:'file'}] : [],
   truncated:false,
 });
+filesApi.search=async()=>({matches:[{path:'src/app.ts',name:'app.ts',kind:'file',line:30,text:'line 30'}],truncated:false});
 filesApi.preview=async(threadId,path,_signal,scope)=>{
   window.fileCalls.push({operation:'preview',threadId,path,scope});
-  const text=(scope==='shared' && sharedDocuments[path]) || Array.from({length:180},(_,i)=>'line '+(i+1)).join('\\n');
+  const text=((scope==='shared' || path==='orders.CSV') && sharedDocuments[path]) || Array.from({length:180},(_,i)=>'line '+(i+1)).join('\\n');
   return {path,kind:'text',text,mime:path.endsWith('.html')?'text/html':'text/plain',size:text.length,modifiedAt:'fixture',version:'fixture'};
 };
 const group=new URLSearchParams(location.search).has('room');
@@ -447,6 +450,30 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><SessionContex
     await link('Code at 120').click();
     await assertLine(120);
     await page.screenshot({ path: '/tmp/workspace-file-links-mobile.png' });
+    const showTree = page.getByRole('button', { name: '打开文件目录' });
+    const tree = page.getByRole('dialog', { name: '当前线程', exact: true });
+    assert.equal(await page.getByRole('tree').count(), 0);
+    assert.equal(
+      await page.getByRole('textbox', { name: '搜索文件' }).count(),
+      0,
+    );
+    await showTree.click();
+    await tree.getByRole('treeitem', { name: 'orders.CSV' }).waitFor();
+    assert.equal(await tree.locator('input:focus').count(), 0);
+    await page.screenshot({ path: '/tmp/workspace-tree-mobile.png' });
+    await page.keyboard.press('Escape');
+    await tree.waitFor({ state: 'hidden' });
+    await assertLine(120);
+    await showTree.click();
+    await tree.getByRole('treeitem', { name: 'orders.CSV' }).click();
+    await tree.waitFor({ state: 'hidden' });
+    await page.getByRole('cell', { name: '咖啡, 牛奶' }).waitFor();
+    await page.screenshot({ path: '/tmp/workspace-csv-mobile.png' });
+    await showTree.click();
+    await tree.getByRole('textbox', { name: '搜索文件' }).fill('line 30');
+    await tree.getByTitle('src/app.ts:30').click();
+    await tree.waitFor({ state: 'hidden' });
+    await assertLine(30);
     assert.deepEqual(errors, []);
   },
 );

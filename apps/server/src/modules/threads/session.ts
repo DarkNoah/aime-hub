@@ -14,6 +14,7 @@ import type {
   QueuedMessageDetail,
   UpdateQueuedMessage,
   ThreadStreamStatus,
+  ThreadCommandOutput,
   ThreadCommandSession,
   ToolInteraction,
   ToolResponse,
@@ -68,6 +69,10 @@ export interface ChatSession {
   speech?: { readonly active: boolean; stop(): void };
   commands?: {
     list(): ThreadCommandSession[];
+    subscribeOutput(
+      id: number | string,
+      send: (frame: ThreadCommandOutput | null) => void,
+    ): () => void;
     cleanup(sessionId: number): Promise<void>;
   };
   send(input: RunInput, webhook?: ChannelWebhookEvent): Promise<void>;

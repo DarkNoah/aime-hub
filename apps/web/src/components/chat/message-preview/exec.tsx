@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { isToolUIPart } from 'ai';
 import { Code2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -22,7 +22,15 @@ import { readFileBlocks } from './read-file-output';
 import type { PreviewPart } from './selection';
 import { ToolMedia } from './tool-media';
 
-export function ExecPreview({ part }: { part: PreviewPart }) {
+export function ExecPreview({
+  part,
+  liveOutput,
+  background = false,
+}: {
+  part: PreviewPart;
+  liveOutput?: ReactNode;
+  background?: boolean;
+}) {
   const { t, i18n } = useTranslation();
   const output = isToolUIPart(part) ? part.output : undefined;
   const blocks = useMemo(() => readFileBlocks(output), [output]);
@@ -89,11 +97,15 @@ export function ExecPreview({ part }: { part: PreviewPart }) {
             </CodeBlockHeader>
           </CodeBlock>
           <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs leading-5 [&_dt]:text-muted-foreground [&_dd]:[overflow-wrap:anywhere]">
-            <dt>{t('chat.command.timeout')}</dt>
+            <dt>
+              {t(background ? 'chat.command.mode' : 'chat.command.timeout')}
+            </dt>
             <dd>
-              {t('chat.command.milliseconds', {
-                value: number(input?.yield_time_ms, 30000),
-              })}
+              {background
+                ? t('chat.command.background')
+                : t('chat.command.milliseconds', {
+                    value: number(input?.yield_time_ms, 30000),
+                  })}
             </dd>
             <dt>{t('chat.command.outputBudget')}</dt>
             <dd>
@@ -111,6 +123,7 @@ export function ExecPreview({ part }: { part: PreviewPart }) {
         aria-label={t('chat.toolResult')}
         className="min-w-0 space-y-3 border-t pt-4"
       >
+        {liveOutput}
         {result?.truncated === true && (
           <div className="space-y-2">
             <Badge variant="outline">{t('chat.command.truncated')}</Badge>
@@ -136,7 +149,8 @@ export function ExecPreview({ part }: { part: PreviewPart }) {
             <ToolOutput key={key} output={block.value} errorText={undefined} />
           );
         })}
-        {blocks.length === 0 &&
+        {!liveOutput &&
+          blocks.length === 0 &&
           !failed &&
           (pending || part.state === 'output-available') && (
             <p

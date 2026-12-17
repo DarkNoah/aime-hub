@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { createApp } from '../apps/server/src/app.ts';
 import { SkillService } from '../apps/server/src/modules/skills/service.ts';
+import { filePreviewAssets } from '../apps/web/build/file-preview-assets.ts';
 
 const webRoot = fileURLToPath(new URL('../apps/web/', import.meta.url));
 const webRequire = createRequire(
@@ -72,6 +73,20 @@ test(
     );
     await writeFile(path.join(root, 'scripts/run.py'), 'print("original")\n');
     await writeFile(path.join(root, 'sample.bin'), Buffer.from([0, 255, 1]));
+    const { PDFDocument } = serverRequire('pdf-lib');
+    const pdf = await PDFDocument.create();
+    for (const text of ['Page one', 'Page two']) {
+      pdf.addPage([400, 500]).drawText(text, { x: 30, y: 440 });
+    }
+    await writeFile(path.join(root, 'report.PDF'), await pdf.save());
+    await writeFile(
+      path.join(root, 'orders.CSV'),
+      '\uFEFFId,Name,Note,Amount,Status\r\n001,"Lee, Jo","a""b",12,Open\r\n' +
+        Array.from(
+          { length: 50 },
+          (_, i) => `${i + 2},Item ${i + 2},,4,Closed`,
+        ).join('\r\n'),
+    );
     await writeFile(
       path.join(root, 'image.png'),
       Buffer.from(
@@ -109,6 +124,7 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
       plugins: [
         react(),
         tailwindcss(),
+        filePreviewAssets(),
         {
           name: 'skill-files-browser-fixture',
           configureServer(server) {
@@ -261,10 +277,88 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
         'This file type has no inline preview. Download it to open locally.',
       )
       .waitFor();
+    const button = (name) => dialog.getByRole('button', { name, exact: true });
+    const openFile = (name) =>
+      dialog.getByRole('treeitem', { name, exact: true }).click();
+    await openFile('report.PDF');
+    await dialog.getByText('Page one', { exact: true }).waitFor();
+    const canvas = dialog.locator('canvas');
+    await canvas.waitFor();
+    assert.ok(
+      page
+        .workers()
+        .some((worker) => worker.url().endsWith('/pdf.worker.min.js')),
+    );
+    const { width } = await canvas.boundingBox();
+    assert.ok(width > 0);
+    await button('Next page').click();
+    await dialog.getByText('Page two', { exact: true }).waitFor();
+    assert.equal(await button('Next page').isDisabled(), true);
+    await button('Zoom in').click();
+    await page.waitForFunction(
+      (w) => document.querySelector('[role=dialog] canvas')?.clientWidth > w,
+      width,
+    );
+    await button('Fit width').click();
+    await page.waitForFunction(
+      (w) => document.querySelector('[role=dialog] canvas')?.clientWidth === w,
+      width,
+    );
+
     await page.setViewportSize({ width: 390, height: 844 });
-    await dialog
-      .getByRole('treeitem', { name: 'SKILL.md', exact: true })
-      .click();
+    const openMobileFile = async (name) => {
+      await button('Open file tree').click();
+      const tree = page.getByRole('dialog', { name: 'Package files' });
+      await tree.getByRole('treeitem', { name, exact: true }).click();
+      await tree.waitFor({ state: 'hidden' });
+    };
+    await button('Open file tree').waitFor();
+    assert.equal(await page.getByRole('tree').count(), 0);
+    await dialog.getByText('Page one', { exact: true }).waitFor();
+    await canvas.waitFor();
+    assert.ok((await canvas.boundingBox()).width <= 390);
+    await openMobileFile('orders.CSV');
+    const table = dialog.getByRole('table', {
+      name: 'CSV preview of orders.CSV',
+    });
+    await table
+      .getByRole('columnheader', { name: 'Id', exact: true })
+      .waitFor();
+    assert.deepEqual(
+      await table.locator('tbody tr').first().locator('td').allTextContents(),
+      ['001', 'Lee, Jo', 'a"b', '12', 'Open'],
+    );
+    assert.equal(
+      await dialog.evaluate((el) => el.scrollWidth > el.clientWidth),
+      false,
+    );
+    assert.ok(
+      await table.evaluate((element) => {
+        const viewport = element.closest('[data-slot="scroll-area-viewport"]');
+        viewport.scrollTo({ top: 300, left: 120 });
+        return viewport.scrollTop > 0 && viewport.scrollLeft > 0;
+      }),
+    );
+    await button('Next page').click();
+    await table.getByRole('cell', { name: 'Item 51' }).waitFor();
+    assert.equal(await table.locator('tbody tr').count(), 1);
+    await dialog.getByRole('tab', { name: 'Source' }).click();
+    await dialog.getByText('Id,Name,Note,Amount,Status').waitFor();
+    await dialog.getByRole('tab', { name: 'Edit' }).click();
+    await editor.fill('Name,Note\nTest,"中文, CSV"');
+    await dialog.getByRole('tab', { name: 'Table' }).click();
+    await table.getByRole('cell', { name: '中文, CSV' }).waitFor();
+    await button('Save').click();
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('button')].some(
+        (el) => el.textContent.trim() === 'Save' && el.disabled,
+      ),
+    );
+    assert.equal(
+      await readFile(path.join(root, 'orders.CSV'), 'utf8'),
+      'Name,Note\r\nTest,"中文, CSV"',
+    );
+    await openMobileFile('SKILL.md');
     await editor.waitFor();
     await page.screenshot({ path: '/tmp/skill-files-mobile.png' });
     const bounds = await dialog.boundingBox();

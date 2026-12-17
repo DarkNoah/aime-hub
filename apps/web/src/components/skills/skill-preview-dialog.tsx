@@ -16,6 +16,7 @@ import {
   ResizablePanelGroup,
 } from '@/components/ui/resizable';
 import { FileTree } from '@/components/file-manager/file-tree';
+import { FileTreeSheet } from '@/components/file-manager/file-tree-sheet';
 import { FilePreview } from '@/components/file-manager/file-preview';
 import { DiscardEditsDialog } from '@/components/file-manager/discard-edits-dialog';
 import { useFileEdits } from '@/components/file-manager/use-file-edits';
@@ -43,12 +44,12 @@ export function SkillPreviewDialog({
   const state = useSkillFiles(client);
   const edits = useFileEdits(client);
   const [closing, setClosing] = useState(false);
-  const [stacked, setStacked] = useState(
+  const [compact, setCompact] = useState(
     () => window.matchMedia('(max-width: 639px)').matches,
   );
   useEffect(() => {
     const media = window.matchMedia('(max-width: 639px)');
-    const update = () => setStacked(media.matches);
+    const update = () => setCompact(media.matches);
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
@@ -59,6 +60,28 @@ export function SkillPreviewDialog({
     if (dirtyCount) setClosing(true);
     else onClose();
   }
+  const tree = (
+    <ScrollArea
+      className="min-h-0 flex-1"
+      viewportProps={{ className: '[&>div]:!block' }}
+    >
+      <FileTree state={state} />
+      <ScrollBar orientation="horizontal" />
+    </ScrollArea>
+  );
+  const preview = (
+    <FilePreview
+      key={state.file.path}
+      client={client}
+      path={state.file.path}
+      line={state.file.line}
+      navigation={state.file.navigation}
+      onOpenLink={state.openLink}
+      revision={0}
+      edits={edits}
+      readOnly={!!skill.sharing && !skill.sharing.legacyMoved}
+    />
+  );
   return (
     <>
       <Dialog
@@ -73,7 +96,18 @@ export function SkillPreviewDialog({
         >
           <DialogHeader className="shrink-0 border-b px-5 py-4 pr-14 text-left">
             <div className="flex flex-wrap items-center gap-2">
-              <DialogTitle className="break-all">{skill.name}</DialogTitle>
+              {compact && (
+                <FileTreeSheet
+                  title={t('skills.packageFiles')}
+                  open={state.treeOpen}
+                  onOpenChange={state.setTreeOpen}
+                >
+                  {tree}
+                </FileTreeSheet>
+              )}
+              <DialogTitle className="min-w-0 flex-1 break-all">
+                {skill.name}
+              </DialogTitle>
               {dirtyCount > 0 && (
                 <Badge variant="outline">
                   {t('skills.unsavedFiles', { count: dirtyCount })}
@@ -84,49 +118,27 @@ export function SkillPreviewDialog({
               {root}/{skill.path ? `${skill.path}/` : ''}
             </DialogDescription>
           </DialogHeader>
-          <ResizablePanelGroup
-            orientation={stacked ? 'vertical' : 'horizontal'}
-            className="flex-1"
-          >
-            <ResizablePanel
-              defaultSize={stacked ? '28%' : '24%'}
-              minSize={stacked ? 80 : 180}
-              maxSize="55%"
-              className="flex min-h-0 min-w-0 flex-col bg-muted/20"
-            >
-              <div className="flex h-10 shrink-0 items-center border-b px-4 text-xs font-medium">
-                {t('skills.packageFiles')}
-              </div>
-              <ScrollArea
-                className="min-h-0 flex-1"
-                viewportProps={{ className: '[&>div]:!block' }}
+          {compact ? (
+            <div className="min-h-0 min-w-0 flex-1">{preview}</div>
+          ) : (
+            <ResizablePanelGroup orientation="horizontal" className="flex-1">
+              <ResizablePanel
+                defaultSize="24%"
+                minSize={180}
+                maxSize="55%"
+                className="flex min-h-0 min-w-0 flex-col bg-muted/20"
               >
-                <FileTree state={state} />
-                <ScrollBar orientation="horizontal" />
-              </ScrollArea>
-            </ResizablePanel>
-            <ResizableHandle
-              aria-label={t(
-                stacked ? 'files.resizeTreeHeight' : 'files.resizeTreeWidth',
-              )}
-            />
-            <ResizablePanel
-              minSize={stacked ? 180 : 320}
-              className="min-h-0 min-w-0"
-            >
-              <FilePreview
-                key={state.file.path}
-                client={client}
-                path={state.file.path}
-                line={state.file.line}
-                navigation={state.file.navigation}
-                onOpenLink={state.openLink}
-                revision={0}
-                edits={edits}
-                readOnly={!!skill.sharing && !skill.sharing.legacyMoved}
-              />
-            </ResizablePanel>
-          </ResizablePanelGroup>
+                <div className="flex h-10 shrink-0 items-center border-b px-4 text-xs font-medium">
+                  {t('skills.packageFiles')}
+                </div>
+                {tree}
+              </ResizablePanel>
+              <ResizableHandle aria-label={t('files.resizeTreeWidth')} />
+              <ResizablePanel minSize={320} className="min-h-0 min-w-0">
+                {preview}
+              </ResizablePanel>
+            </ResizablePanelGroup>
+          )}
         </DialogContent>
       </Dialog>
       <DiscardEditsDialog

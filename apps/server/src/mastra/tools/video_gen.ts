@@ -22,7 +22,7 @@ const inputSchema = z.object({
     .string()
     .optional()
     .describe(
-      'Describe the video or changes. Use 图1, 视频1 and 音频1 to refer to the ordered references.',
+      'Describe the video or changes. Use Image 1, Video 1 and Audio 1 to refer to the ordered references.',
     ),
   media: z
     .array(

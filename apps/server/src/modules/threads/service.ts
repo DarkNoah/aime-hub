@@ -87,6 +87,7 @@ import type {
   ToolResponse,
   ThreadStatus,
   ThreadBackgroundTask,
+  ThreadCommandOutput,
   ThreadGoal,
 } from '@aime/shared/threads';
 import {
@@ -181,6 +182,7 @@ type Runtime = {
   broadcast?: ReturnType<typeof setTimeout>;
   navigationSignature?: string;
   backgroundTasks: ThreadBackgroundTask[];
+  commandObservers?: Map<() => void, string>;
   backgroundObserver?: ThreadBackgroundTasks;
   backgroundTasksError: 'BACKGROUND_TASKS_UNAVAILABLE' | null;
   rejectedRoomRunId?: string;
@@ -3120,6 +3122,45 @@ export class ThreadService {
     });
   }
 
+  async subscribeCommandOutput(
+    userId: string,
+    id: string,
+    commandId: number | string,
+    send: (frame: ThreadCommandOutput | null) => void,
+    revoked?: () => void,
+  ) {
+    await this.accessible(userId, id);
+    const runtime = this.runtimes.get(id);
+    const commands = runtime?.session?.commands;
+    if (
+      !runtime ||
+      !commands ||
+      (typeof commandId === 'string' &&
+        !runtime.backgroundTasks.some(
+          (task) =>
+            task.id === commandId &&
+            (task.toolName === 'exec_command' || task.toolName === 'exec') &&
+            isBackgroundTaskActive(task),
+        ))
+    ) {
+      send(null);
+      return () => {};
+    }
+    const detach = commands.subscribeOutput(commandId, send);
+    // Project membership changes must also close the separate output feed.
+    if (!threadScope(runtime.thread.resourceId).projectId) return detach;
+    const observers = (runtime.commandObservers ??= new Map());
+    const unsubscribe = () => {
+      if (observers.delete(revoke)) detach();
+    };
+    const revoke = () => {
+      unsubscribe();
+      revoked?.();
+    };
+    observers.set(revoke, userId);
+    return unsubscribe;
+  }
+
   cleanupCommandSession(userId: string, id: string, sessionId: number) {
     return this.scopeLocked(userId, id, async () => {
       await this.accessible(userId, id);
@@ -3441,6 +3482,8 @@ export class ThreadService {
     this.refreshNavigation(userId);
     for (const runtime of this.runtimes.values()) {
       if (runtime.thread.resourceId !== `project:${projectId}`) continue;
+      for (const [revoke, observerId] of runtime.commandObservers ?? [])
+        if (!userId || observerId === userId) revoke();
       for (const subscription of runtime.listeners) {
         if (userId && subscription.userId !== userId) continue;
         subscription.active = false;

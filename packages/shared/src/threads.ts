@@ -248,9 +248,21 @@ export type ThreadCommandSession = {
   cmd: string;
   workdir: string;
   tty: boolean;
+  shell?: string;
+  login?: boolean;
+  yield_time_ms?: number;
+  max_output_tokens?: number;
   pid?: string;
   status: 'starting' | 'running' | 'stopping' | 'exited';
   createdAt: string;
+  exitCode?: number;
+};
+/** Keep this many UTF-16 units from the previous tail, then append output.
+ * The first frame (including after reconnect) always replaces the entire tail. */
+export type ThreadCommandOutput = {
+  keep: number;
+  output: string;
+  truncated: boolean;
   exitCode?: number;
 };
 /** Public projection of Mastra's durable thread objective. */

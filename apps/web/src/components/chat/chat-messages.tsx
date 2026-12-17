@@ -469,6 +469,13 @@ export const ChatMessage = memo(function ChatMessage({
                   key={index}
                   toolName={data.toolName}
                   result={'result' in data ? data.result : undefined}
+                  onPreview={
+                    openPreview &&
+                    'taskId' in data &&
+                    typeof data.taskId === 'string'
+                      ? () => openPreview(part)
+                      : undefined
+                  }
                 />
               );
             }

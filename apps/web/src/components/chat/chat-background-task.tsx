@@ -1,7 +1,7 @@
 import { ChevronDown, Wrench } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { CodeBlock } from '@/components/ai-elements/code-block';
-import { Tool, ToolContent } from '@/components/ai-elements/tool';
+import { Tool, ToolContent, ToolHeader } from '@/components/ai-elements/tool';
 import { Badge } from '@/components/ui/badge';
 import { CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Item, ItemContent, ItemMedia, ItemTitle } from '@/components/ui/item';
@@ -10,11 +10,26 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 export function ChatBackgroundTask({
   toolName,
   result,
+  onPreview,
 }: {
   toolName: string;
   result: unknown;
+  onPreview?: () => void;
 }) {
   const { t } = useTranslation();
+  if (onPreview)
+    return (
+      <Tool className="mb-0">
+        <ToolHeader
+          type="dynamic-tool"
+          toolName={toolName}
+          title={t('chat.backgroundTask', { toolName })}
+          state="output-available"
+          output={result}
+          onPreview={onPreview}
+        />
+      </Tool>
+    );
   return (
     <Tool defaultOpen={false} className="mb-0">
       <Item

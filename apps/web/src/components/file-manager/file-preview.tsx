@@ -107,10 +107,13 @@ export function FilePreview({
   if (!data) return <PreviewLoading />;
   const editable =
     !readOnly && data.kind === 'text' && !data.truncated && !!data.version;
-  const markdown = getPreviewKind(data) === 'markdown';
+  const kind = getPreviewKind(data);
+  const hasPreviewTabs = kind === 'markdown' || kind === 'csv';
   // A search result or message link should reveal its source on every click.
   const mode =
-    markdown && line && (line !== view.line || navigation !== view.navigation)
+    hasPreviewTabs &&
+    line &&
+    (line !== view.line || navigation !== view.navigation)
       ? 'source'
       : view.mode;
   const editing = mode === 'edit';
@@ -138,7 +141,7 @@ export function FilePreview({
         line={line}
         navigation={navigation}
         wrap={wrap}
-        source={markdown && mode === 'source'}
+        source={hasPreviewTabs && mode === 'source'}
       />
     );
   return (
@@ -174,7 +177,7 @@ export function FilePreview({
             {t('files.unsaved')}
           </Badge>
         )}
-        {data.kind === 'text' && (!markdown || mode !== 'rendered') && (
+        {data.kind === 'text' && (!hasPreviewTabs || mode !== 'rendered') && (
           <label className="mx-1 inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
             <Switch
               size="sm"
@@ -187,7 +190,7 @@ export function FilePreview({
         )}
         {editable && (
           <>
-            {!markdown && (
+            {!hasPreviewTabs && (
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -260,7 +263,7 @@ export function FilePreview({
           </a>
         </Button>
       </div>
-      {data.truncated && (
+      {data.truncated && !(kind === 'csv' && mode === 'rendered') && (
         <p className="border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
           {t('files.previewLimit')}
         </p>
@@ -274,7 +277,7 @@ export function FilePreview({
         </p>
       )}
       <div className="min-h-0 min-w-0 flex-1">
-        {markdown ? (
+        {hasPreviewTabs ? (
           <Tabs
             value={mode}
             onValueChange={(value) => {
@@ -295,10 +298,12 @@ export function FilePreview({
             <div className="shrink-0 border-b px-3 py-2">
               <TabsList aria-label={t('files.previewMode')} className="h-8">
                 <TabsTrigger value="rendered" className="text-xs">
-                  {t('files.renderedPreview')}
+                  {t(
+                    kind === 'csv' ? 'files.csvTable' : 'files.renderedPreview',
+                  )}
                 </TabsTrigger>
                 <TabsTrigger value="source" className="text-xs">
-                  {t('files.markdownSource')}
+                  {t('files.originalText')}
                 </TabsTrigger>
                 {!readOnly && (
                   <TabsTrigger

@@ -38,11 +38,10 @@ export class ExecOutput {
     }
     let end = Math.min(bytes.length, this.remaining);
     while (end > 0 && end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--;
-    this.result.content.push({
-      type: 'text',
-      text: bytes.subarray(0, end).toString(),
-    });
+    const emitted = bytes.subarray(0, end).toString();
+    this.result.content.push({ type: 'text', text: emitted });
     this.remaining -= end;
+    return emitted;
   }
 
   image(value: unknown) {

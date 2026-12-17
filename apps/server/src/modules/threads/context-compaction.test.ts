@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Mastra } from '@mastra/core/mastra';
 import { InMemoryStore } from '@mastra/core/storage';
-import { MastraLanguageModelV2Mock } from '@mastra/core/test-utils/llm-mock';
+import {
+  createMockModel,
+  MastraLanguageModelV2Mock,
+} from '@mastra/core/test-utils/llm-mock';
 import { Memory } from '@mastra/memory';
 import type { ChatSettings, ChatUsage } from '@aime/shared/threads';
 import type { LanguageModelService } from '../models/language-model.js';
@@ -89,8 +92,194 @@ async function until(check: () => boolean) {
   assert.fail('context compaction did not settle');
 }
 
+test('manual compaction restores five distinct successful activations across reopens', async (t) => {
+  const root = await mkdtemp('/tmp/compacted-skills-');
+  const directory = (name: string) => `${root}/.agents/skills/${name}`;
+  const install = async (name: string, body = `BODY_${name}`) => {
+    await mkdir(directory(name), { recursive: true });
+    await writeFile(
+      `${directory(name)}/SKILL.md`,
+      `---\nname: ${name}\ndescription: Test skill\n---\n${body}`,
+    );
+  };
+  const names = ['one', 'two', 'three', 'four', 'five', 'six', 'seven'];
+  await Promise.all(names.map((name) => install(name)));
+  const storage = new InMemoryStore();
+  const mastra = new Mastra({ storage, logger: false });
+  const memory = new Memory({ storage, options: { generateTitle: false } });
+  const prompts: string[] = [];
+  const model = createMockModel({
+    mockText:
+      '<observations>\nDate: Oct 16, 2026\n- SUMMARY_FOR_SKILLS\n</observations>',
+    spyStream: ({ prompt }) => {
+      const text = JSON.stringify(prompt);
+      if (!text.includes('You are the memory consciousness'))
+        prompts.push(text);
+    },
+  });
+  const runner = createChatRunner(
+    mastra,
+    {
+      getLanguageModel: async () => ({
+        model,
+        reference: 'mock/skills',
+        providerOptions: {},
+        supportsImages: false,
+        toolCall: true,
+      }),
+    } as unknown as LanguageModelService,
+    root,
+  );
+  const thread = await memory.createThread({
+    resourceId: 'user:alice',
+    metadata: {
+      createdBy: 'alice',
+      workspace: await runner.createWorkspace('alice'),
+    },
+  });
+  const target = { threadId: thread.id, resourceId: thread.resourceId };
+  const settings = { model: 'mock/skills', reasoningEffort: 'auto' } as const;
+  let calls = 0;
+  const activation = (
+    name: string,
+    toolName = 'skill',
+    result = 'OLD_SKILL_TEXT',
+    isError = false,
+  ) => ({
+    type: 'tool-invocation' as const,
+    toolInvocation: {
+      state: 'result' as const,
+      toolName,
+      toolCallId: `call-${++calls}`,
+      args: { name },
+      result,
+      isError,
+    },
+  });
+  await memory.saveMessages({
+    messages: [
+      {
+        id: 'old-tools',
+        ...target,
+        role: 'assistant',
+        createdAt: new Date('2026-10-01'),
+        content: {
+          format: 2,
+          parts: [
+            ...names.slice(0, 5).map((name) => activation(name)),
+            activation(`${directory('one')}/SKILL.md`),
+            activation('six'),
+            activation('seven', 'skill_read'),
+            activation('seven', 'skill_search'),
+            activation(
+              'seven',
+              'skill',
+              'Skill "seven" not found. Available skills: one',
+            ),
+            activation('seven', 'skill', 'Failed', true),
+          ],
+        },
+      },
+      // The skill can predate the page that the UI loads when opening a thread.
+      ...Array.from({ length: 81 }, (_, index) => ({
+        ...target,
+        id: `later-${index}`,
+        createdAt: new Date(Date.parse('2026-10-02') + index),
+        role: 'user' as const,
+        content: {
+          format: 2 as const,
+          parts: [{ type: 'text' as const, text: 'Continue' }],
+        },
+      })),
+    ],
+  });
+  const errors: unknown[] = [];
+  let finished = 0;
+  const open = () =>
+    runner.open({
+      thread,
+      settings,
+      onEvent(event) {
+        if (event.type === 'error') errors.push(event.error);
+        if (event.type === 'status' && event.status === 'success') finished++;
+      },
+    });
+  let session = await open();
+  t.after(async () => {
+    await session.close();
+    await mastra.shutdown();
+    await rm(root, { recursive: true, force: true });
+  });
+  async function send(id: string) {
+    const before = finished;
+    await session.send({
+      ...settings,
+      id,
+      createdBy: 'alice',
+      isImmediate: false,
+      parts: [{ type: 'text', text: id }],
+    });
+    await until(() => finished > before || errors.length > 0);
+    assert.deepEqual(errors, []);
+    const prompt = prompts.at(-1)!;
+    assert.match(prompt, /SUMMARY_FOR_SKILLS/);
+    assert.doesNotMatch(prompt, /OLD_SKILL_TEXT/);
+    assert.ok(prompt.indexOf('BODY_') < prompt.indexOf(id));
+    return prompt.match(/BODY_\w+/g);
+  }
+  assert.deepEqual(await session.compact(), { observed: true });
+  assert.deepEqual(await send('continue01'), [
+    'BODY_three',
+    'BODY_four',
+    'BODY_five',
+    'BODY_one',
+    'BODY_six',
+  ]);
+  await session.close();
+  await install('one', 'BODY_updated');
+  await rm(directory('six'), { recursive: true });
+  session = await open();
+  assert.deepEqual(await send('continue02'), [
+    'BODY_three',
+    'BODY_four',
+    'BODY_five',
+    'BODY_updated',
+  ]);
+  await memory.saveMessages({
+    messages: [
+      {
+        ...target,
+        id: 'recent-tools',
+        role: 'assistant',
+        createdAt: new Date(),
+        content: {
+          format: 2,
+          parts: [
+            activation('four', 'skill', 'LIVE_four'),
+            activation('seven', 'skill', 'LIVE_seven'),
+          ],
+        },
+      },
+    ],
+  });
+  // The live results already supply four and seven. Seven evicts three.
+  assert.deepEqual(await send('continue03'), ['BODY_five', 'BODY_updated']);
+  assert.match(prompts.at(-1)!, /LIVE_four.*LIVE_seven/);
+  assert.deepEqual(await session.compact(), { observed: true });
+  assert.deepEqual(await send('continue04'), [
+    'BODY_five',
+    'BODY_updated',
+    'BODY_four',
+    'BODY_seven',
+  ]);
+  assert.doesNotMatch(prompts.at(-1)!, /LIVE_/);
+  const stored = await memory.recall({ ...target, perPage: false });
+  assert.doesNotMatch(JSON.stringify(stored.messages), /BODY_/);
+});
+
 for (const scenario of [
   'tool-loop',
+  'skill-loop',
   'model-change',
   'below-limit',
   'observer-failure',
@@ -107,6 +296,15 @@ for (const scenario of [
     { timeout: 25000 },
     async (t) => {
       const root = await mkdtemp('/tmp/context-compaction-');
+      if (scenario === 'skill-loop') {
+        const directory = `${root}/.agents/skills/workflow`;
+        await mkdir(`${directory}/references`, { recursive: true });
+        await writeFile(
+          `${directory}/SKILL.md`,
+          '---\nname: workflow\ndescription: Test workflow\n---\nWORKFLOW_INSTRUCTIONS',
+        );
+        await writeFile(`${directory}/references/guide.md`, 'GUIDE_CONTENT');
+      }
       const storage = new InMemoryStore();
       const mastra = new Mastra({ storage, logger: false });
       const memory = new Memory({ storage, options: { generateTitle: false } });
@@ -161,7 +359,14 @@ for (const scenario of [
           return {
             stream: new ReadableStream({
               async start(controller) {
-                if (tool)
+                if (scenario === 'skill-loop' && tool && actors === 1)
+                  controller.enqueue({
+                    type: 'tool-call',
+                    toolCallId: 'activate-workflow',
+                    toolName: 'skill',
+                    input: JSON.stringify({ name: 'workflow' }),
+                  });
+                else if (tool)
                   controller.enqueue({
                     type: 'tool-call',
                     toolCallId: `clock-${actors}`,
@@ -360,6 +565,7 @@ for (const scenario of [
           assert.deepEqual(order, ['actor-1', 'actor-2', 'actor-3']);
         else if (
           scenario === 'tool-loop' ||
+          scenario === 'skill-loop' ||
           scenario === 'model-change' ||
           scenario === 'threshold-change'
         ) {
@@ -385,6 +591,19 @@ for (const scenario of [
             /clock-1/,
             'observed tool results do not return',
           );
+          if (scenario === 'skill-loop') {
+            assert.doesNotMatch(prompts[0], /WORKFLOW_INSTRUCTIONS/);
+            for (const prompt of prompts.slice(1)) {
+              assert.equal(prompt.split('WORKFLOW_INSTRUCTIONS').length - 1, 1);
+              assert.match(prompt, /references\/guide.md/);
+              assert.doesNotMatch(prompt, /GUIDE_CONTENT/);
+            }
+            assert.doesNotMatch(prompts[2], /activate-workflow/);
+            assert.ok(
+              prompts[2].indexOf('SUMMARY_AFTER_COMPACTION') <
+                prompts[2].indexOf('WORKFLOW_INSTRUCTIONS'),
+            );
+          }
           if (scenario === 'model-change') {
             assert.deepEqual(modelReferences, [
               'provider/model',

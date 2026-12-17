@@ -31,6 +31,7 @@ export function useFileManager(
   }, [client, threadId]);
   const [directories, setDirectories] = useState<Record<string, Directory>>({});
   const [expanded, setExpanded] = useState(new Set<string>());
+  const [treeOpen, setTreeOpen] = useState(false);
   const [tabs, setTabs] = useState<FileTab[]>([]);
   const [selected, setSelected] = useState('');
   const [currentDirectory, setCurrentDirectory] = useState('');
@@ -79,6 +80,7 @@ export function useFileManager(
   }, [visible, loadDirectory]);
 
   const openFile = useCallback((path: string, line?: number) => {
+    setTreeOpen(false);
     setCurrentDirectory(parentPath(path));
     setTabs((previous) => {
       const existing = previous.find((tab) => tab.path === path);
@@ -124,6 +126,7 @@ export function useFileManager(
   );
   const revealDirectory = useCallback(
     (path: string) => {
+      setTreeOpen(false);
       const relativePath = path.replace(/^(\.\/)+/, '');
       const directories: string[] = [];
       let directory = relativePath;
@@ -251,6 +254,8 @@ export function useFileManager(
     available,
     directories,
     expanded,
+    treeOpen,
+    setTreeOpen,
     tabs,
     selected,
     currentDirectory,

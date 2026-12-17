@@ -4,8 +4,12 @@ import { userInfo } from 'node:os';
 import { resolve } from 'node:path';
 import { LocalSandbox, type LocalSandboxOptions } from '@mastra/core/workspace';
 import type { ToolExecutionContext } from '@mastra/core/tools';
-import type { ThreadCommandSession } from '@aime/shared/threads';
+import type {
+  ThreadCommandOutput,
+  ThreadCommandSession,
+} from '@aime/shared/threads';
 import { withAbortSignal } from '../../../lib/abort.js';
+import { CommandOutputPreview } from './output-preview.js';
 import { spawnPty, type CommandHandle } from './pty.js';
 import type { CommandInput } from './schema.js';
 
@@ -34,6 +38,7 @@ class CommandSession {
   expiry?: ReturnType<typeof setTimeout>;
   busy = false;
   readonly events = new EventEmitter();
+  readonly preview = new CommandOutputPreview();
   private readOffset = 0;
 
   constructor(
@@ -43,6 +48,7 @@ class CommandSession {
   ) {}
 
   append = (data: string) => {
+    this.preview.append(data);
     this.output += data;
     this.bytes += Buffer.byteLength(data);
     if (this.bytes > MAX_BUFFER_BYTES) {
@@ -88,6 +94,7 @@ class CommandSession {
 /** Sessions belong to this Workspace instance, never a global PID registry. */
 export class CommandSandbox extends LocalSandbox {
   private sessions = new Map<number | string, CommandSession>();
+  private scripts = new Map<string, CommandOutputPreview>();
   private starting = new Set<Promise<unknown>>();
   private closing = false;
   private listeners = new Set<() => void>();
@@ -110,6 +117,10 @@ export class CommandSandbox extends LocalSandbox {
         cmd: session.input.cmd,
         workdir: session.workdir,
         tty: session.input.tty,
+        shell: session.input.shell,
+        login: session.input.login,
+        yield_time_ms: session.input.yield_time_ms,
+        max_output_tokens: session.input.max_output_tokens,
         pid: session.handle?.pid,
         status: session.stopping
           ? 'stopping'
@@ -128,6 +139,43 @@ export class CommandSandbox extends LocalSandbox {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  /** A background exec script can emit text without owning a shell session. */
+  startScriptPreview(taskId: string) {
+    const preview = new CommandOutputPreview();
+    this.scripts.set(taskId, preview);
+    this.changed();
+    return {
+      text: (text: string) => preview.append(text + '\n'),
+      close: () => {
+        preview.finish();
+        this.scripts.delete(taskId);
+      },
+    };
+  }
+
+  subscribeCommandOutput(
+    id: number | string,
+    send: (frame: ThreadCommandOutput | null) => void,
+  ) {
+    const lookup = () =>
+      this.sessions.get(id)?.preview ??
+      (typeof id === 'string' ? this.scripts.get(id) : undefined);
+    const preview = lookup();
+    if (preview) return preview.subscribe(send);
+    if (typeof id === 'number') {
+      send(null);
+      return () => {};
+    }
+    // Mastra can announce a running task just before its process is registered.
+    let stop = this.onCommandSessionsChanged(() => {
+      const started = lookup();
+      if (!started) return;
+      stop();
+      stop = started.subscribe(send);
+    });
+    return () => stop();
   }
 
   private changed() {
@@ -200,6 +248,7 @@ export class CommandSandbox extends LocalSandbox {
       session.handle = await startup;
       session.handle.done.then((code) => {
         session.exitCode = code;
+        session.preview.finish(code);
         session.events.emit('exit');
         if (this.sessions.get(id) === session) {
           if (!backgroundTask && input.yield_time_ms !== undefined) {

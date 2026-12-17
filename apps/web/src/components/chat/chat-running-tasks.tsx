@@ -5,6 +5,7 @@ import type {
 import { useRef, useState } from 'react';
 import {
   AlertCircle,
+  ChevronRight,
   LoaderCircle,
   Square,
   TerminalSquare,
@@ -21,6 +22,7 @@ import {
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { chatErrorKey } from './api';
 import { ChatCommandSessions } from './chat-command-sessions';
+import { useMessagePreview } from './message-preview/context';
 
 const noCommands: ThreadCommandSession[] = [];
 
@@ -40,6 +42,12 @@ export function ChatRunningTasks({
   onCleanup?: (sessionId: number) => Promise<void>;
 }) {
   const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const preview = useMessagePreview();
+  function showTask(id: string | number) {
+    setOpen(false);
+    preview?.({ kind: 'task', id });
+  }
   const pending = useRef(new Set<string>());
   const [stopping, setStopping] = useState<Set<string>>(new Set());
   const running = tasks.filter((task) => task.status === 'running');
@@ -76,7 +84,7 @@ export function ChatRunningTasks({
   if (!count && !unavailable) return null;
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
@@ -145,25 +153,35 @@ export function ChatRunningTasks({
                     typeof task.args.label === 'string'
                       ? task.args.label.trim()
                       : '';
+                  const cmd =
+                    typeof task.args.cmd === 'string' ? task.args.cmd : '';
+                  const name = label || cmd || task.toolName;
                   return (
-                    <li
-                      key={task.id}
-                      className="flex items-center gap-2 py-1.5"
-                    >
-                      <p
-                        className="min-w-0 flex-1 truncate text-xs"
+                    <li key={task.id} className="flex items-center gap-1 py-1">
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        className="h-auto min-w-0 flex-1 gap-2 py-1.5 text-left"
                         title={
-                          label ? `${label} · ${task.toolName}` : task.toolName
+                          name === task.toolName
+                            ? name
+                            : `${name} · ${task.toolName}`
                         }
+                        aria-label={t('chat.backgroundTaskPreview', { name })}
+                        onClick={() => showTask(task.id)}
                       >
-                        {label || task.toolName}
-                      </p>
-                      <Badge
-                        variant="secondary"
-                        className="px-1 py-0 text-[10px]"
-                      >
-                        {t('chat.toolRunning')}
-                      </Badge>
+                        <span className="min-w-0 flex-1 truncate">{name}</span>
+                        <Badge
+                          variant="secondary"
+                          className="px-1 py-0 text-[10px]"
+                        >
+                          {t('chat.toolRunning')}
+                        </Badge>
+                        <ChevronRight
+                          className="size-3 text-muted-foreground"
+                          aria-hidden
+                        />
+                      </Button>
                       <Button
                         variant="ghost"
                         size="icon-xs"
@@ -194,6 +212,7 @@ export function ChatRunningTasks({
             {!!commands.length && (
               <ChatCommandSessions
                 commands={commands}
+                onPreview={showTask}
                 disabled={disabled || !onCleanup}
                 onCleanup={onCleanup ?? (async () => {})}
               />

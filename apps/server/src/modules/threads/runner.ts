@@ -63,6 +63,7 @@ import {
 } from './workspace.js';
 import { threadScope } from './scope.js';
 import { listChatSkills, resolveAgentSkillPaths } from './skills.js';
+import { compactedSkillContext } from './compacted-skills.js';
 import { getChatUsage } from './usage.js';
 import { ThreadBrowsers } from './browser/registry.js';
 import type { NetworkCaptureStore } from './browser/network-store.js';
@@ -390,8 +391,9 @@ export function createChatRunner(
           });
         },
       );
+      const threadState = await storage.getStore('threadState');
       const budget = await ContextBudget.load(
-        await storage.getStore('threadState'),
+        threadState,
         thread.id,
         thread.metadata?.usage,
         async () => usage?.latestThreadUsage?.(thread.id, config.id),
@@ -504,6 +506,12 @@ export function createChatRunner(
             inputModalities(resolved),
           ),
           new MemoryMDProcessor(memoryDirectory),
+          compactedSkillContext(
+            target,
+            nativeEngine.getStorage(),
+            threadState,
+            () => compaction.lastObservedAt,
+          ),
         ];
         const runOptions = new WeakMap<
           RequestContext,
@@ -1095,6 +1103,8 @@ export function createChatRunner(
           speech: speechPlayback,
           commands: {
             list: () => commands.listCommandSessions(),
+            subscribeOutput: (id, send) =>
+              commands.subscribeCommandOutput(id, send),
             cleanup: (sessionId) => commands.cleanupCommandSession(sessionId),
           },
           async generateTitle(input) {

@@ -176,6 +176,7 @@ test(
     const storage = new InMemoryStore();
     const mastra = new Mastra({ storage, logger: false });
     const memory = new Memory({ storage, options: { generateTitle: false } });
+    const descriptionPrefix = `${'文'.repeat(198)}👩‍💻`;
     const runner = createChatRunner(
       mastra,
       {
@@ -204,6 +205,9 @@ test(
             : [
                 { id: 'mcp__plain', description: undefined },
                 { id: 'mcp__wechat_mcp', description: '微信多账号消息服务。' },
+                { id: 'mcp__exact', description: `${descriptionPrefix}尾` },
+                { id: 'mcp__long', description: `${descriptionPrefix}超长` },
+                { id: 'mcp__escaped', description: '  A\n  & <B>  ' },
               ];
         },
       },
@@ -261,8 +265,16 @@ test(
       assert.deepEqual(namespaceMessages, [
         {
           role: 'system',
-          content:
-            '<tools>\nAdded deferred tool namespaces:\n- mcp__plain\n- mcp__wechat_mcp 微信多账号消息服务。\n</tools>',
+          content: [
+            '<tools>',
+            'Added deferred tool namespaces:',
+            '- mcp__plain',
+            '- mcp__wechat_mcp 微信多账号消息服务。',
+            `- mcp__exact ${descriptionPrefix}尾`,
+            `- mcp__long ${descriptionPrefix}…`,
+            '- mcp__escaped A &amp; &lt;B&gt;',
+            '</tools>',
+          ].join('\n'),
         },
       ]);
       assert.equal(call.prompt[firstConversation - 1], namespaceMessages[0]);

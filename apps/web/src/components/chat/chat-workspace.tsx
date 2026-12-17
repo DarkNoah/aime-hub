@@ -55,7 +55,7 @@ import { ChatRawMessages } from './chat-raw-messages';
 import { WorkspaceManagementPanel } from './workspace-management-panel';
 import { ChatMessagePreview } from './message-preview/chat-message-preview';
 import { MessagePreviewContext } from './message-preview/context';
-import type { PreviewPart } from './message-preview/selection';
+import type { PreviewTask, PreviewTarget } from './message-preview/selection';
 import { useMessagePreviewController } from './message-preview/use-message-preview';
 import { cn } from '@/lib/utils';
 import { useFileManager } from '@/components/file-manager/use-file-manager';
@@ -138,6 +138,7 @@ type WorkspaceView =
 export function ChatWorkspace({
   children,
   messages = EMPTY_MESSAGES,
+  tasks,
   loading = false,
   hasEarlier = false,
   assetRevision: turnAssetRevision,
@@ -150,6 +151,7 @@ export function ChatWorkspace({
 }: {
   children: ReactNode;
   messages?: UIMessage[];
+  tasks?: PreviewTask[];
   loading?: boolean;
   hasEarlier?: boolean;
   assetRevision?: string;
@@ -224,8 +226,9 @@ export function ChatWorkspace({
   const {
     selection,
     part: previewPart,
+    task: previewTask,
     open: selectPreview,
-  } = useMessagePreviewController(messages);
+  } = useMessagePreviewController(messages, threadId, tasks);
   useEffect(() => saveWorkspaceLayout(layout), [layout]);
   const expandInspector = useCallback(() => {
     if (!panelRef.current?.isCollapsed()) return;
@@ -263,7 +266,7 @@ export function ChatWorkspace({
     return () => cancelAnimationFrame(frame);
   }, [requestedPanel, threadId, compact, expandInspector]);
   const openPreview = useCallback(
-    (part: PreviewPart) => {
+    (part: PreviewTarget) => {
       if (!selectPreview(part)) return;
       setView('preview');
       if (compact) setDrawerOpen(true);
@@ -493,6 +496,7 @@ export function ChatWorkspace({
       }
     >
       <FileManager
+        compact={compact}
         state={files}
         sharedState={projectId || !allowSharedFiles ? undefined : sharedFiles}
         scope={fileScope}
@@ -530,6 +534,7 @@ export function ChatWorkspace({
       key={JSON.stringify(selection)}
       threadId={threadId}
       part={previewPart}
+      task={previewTask}
       onClose={close}
     />
   ) : (

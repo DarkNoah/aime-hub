@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -27,6 +28,7 @@ import { LoadingState } from '@/components/loading-state';
 import { ChatErrorCard } from './chat-error-card';
 import { ChatContinueButton } from './chat-continue-button';
 import { ChatRunningTasks } from './chat-running-tasks';
+import type { PreviewTask } from './message-preview/selection';
 import { useThreadChat } from './use-thread-chat';
 import { PersonalChatSettingsProvider } from './personal-chat-settings-provider';
 import { ChatWorkspaceMenuContext } from './layout-context';
@@ -49,6 +51,7 @@ export type ChatPanelProps = {
 type WorkspaceSnapshot = {
   threadId?: string;
   messages?: UIMessage[];
+  tasks?: PreviewTask[];
   loading?: boolean;
   hasEarlier?: boolean;
   assetRevision?: string;
@@ -112,10 +115,11 @@ function WorkspaceMessages({
 }: WorkspaceSnapshot & {
   onChange: (snapshot: WorkspaceSnapshot) => void;
 }) {
-  const { threadId, messages, loading, hasEarlier, assetRevision } = snapshot;
+  const { threadId, messages, tasks, loading, hasEarlier, assetRevision } =
+    snapshot;
   useLayoutEffect(() => {
-    onChange({ threadId, messages, loading, hasEarlier, assetRevision });
-  }, [onChange, threadId, messages, loading, hasEarlier, assetRevision]);
+    onChange({ threadId, messages, tasks, loading, hasEarlier, assetRevision });
+  }, [onChange, threadId, messages, tasks, loading, hasEarlier, assetRevision]);
   return null;
 }
 
@@ -337,6 +341,10 @@ function ExistingChat({
 }: SessionProps & { threadId: string; onRetry: () => void }) {
   const { t } = useTranslation();
   const chat = useThreadChat(threadId, onThreadUpdated);
+  const tasks = useMemo(
+    () => [...chat.backgroundTasks, ...chat.commandSessions],
+    [chat.backgroundTasks, chat.commandSessions],
+  );
   const running = isThreadActive(chat.thread?.status);
   const [stopping, setStopping] = useState(false);
   const canContinue = chat.canContinue;
@@ -347,6 +355,7 @@ function ExistingChat({
         onChange={onWorkspaceChange}
         threadId={threadId}
         messages={chat.messages}
+        tasks={chat.thread ? tasks : undefined}
         loading={!chat.thread && !chat.error}
         hasEarlier={chat.hasEarlier}
         assetRevision={chat.turns

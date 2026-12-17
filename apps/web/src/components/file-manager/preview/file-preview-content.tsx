@@ -11,6 +11,7 @@ const renderers: Record<PreviewKind, ComponentType<PreviewRendererProps>> = {
   text: lazy(() => import('./text-preview')),
   html: lazy(() => import('./html-preview')),
   markdown: lazy(() => import('./markdown-preview')),
+  csv: lazy(() => import('./csv-preview')),
   pdf: lazy(() => import('./pdf-preview')),
   model: lazy(() => import('./model-preview')),
   image: ImagePreview,

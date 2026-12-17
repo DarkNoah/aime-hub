@@ -8,15 +8,22 @@ export function filePreviewAssets() {
   const pdfPackage = require.resolve('pdfjs-dist/package.json');
   const pdfDirectory = dirname(pdfPackage);
   const pdfVersion: string = require(pdfPackage).version;
+  const pdfDest = `file-preview/pdfjs/${pdfVersion}`;
   const modelDirectory = dirname(
     require.resolve('three/examples/jsm/libs/meshopt_decoder.module.js'),
   );
 
   return viteStaticCopy({
     targets: [
+      // Serve the module worker as JavaScript even on hosts without a .mjs MIME mapping.
+      {
+        src: normalizePath(join(pdfDirectory, 'build/pdf.worker.min.mjs')),
+        dest: pdfDest,
+        rename: { stripBase: true, name: 'pdf.worker.min.js' },
+      },
       ...['cmaps', 'standard_fonts', 'wasm'].map((directory) => ({
         src: normalizePath(join(pdfDirectory, directory, '*')),
-        dest: `file-preview/pdfjs/${pdfVersion}/${directory}`,
+        dest: `${pdfDest}/${directory}`,
         rename: { stripBase: true as const },
       })),
       {

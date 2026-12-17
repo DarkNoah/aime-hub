@@ -9,7 +9,7 @@ import { RealtimeConnection } from './connection.js';
 const idSchema = z.string().uuid();
 // Never turn the multiplex endpoint into a general-purpose authenticated proxy.
 const feedUrl =
-  /^(?:\/api\/threads\/events|\/api\/notifications\/events(?:\?after=\d{1,18})?|\/api\/threads\/(?:schedule(?::|%3A))?[a-zA-Z0-9_-]{16}\/(?:messages\?view=summary|browser\/events))$/;
+  /^(?:\/api\/threads\/events|\/api\/notifications\/events(?:\?after=\d{1,18})?|\/api\/threads\/(?:schedule(?::|%3A))?[a-zA-Z0-9_-]{16}\/(?:messages\?view=summary|browser\/events|command-output\/(?:task\/[a-zA-Z0-9_-]{1,128}|session\/[1-9]\d{0,9})))$/;
 const configurationSchema = z
   .object({
     generation: idSchema,

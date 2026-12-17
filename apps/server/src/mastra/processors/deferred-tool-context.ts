@@ -67,6 +67,23 @@ type NamespaceSource = (
 ) => Promise<readonly { id: string; description?: string }[]> | undefined;
 
 const namespaceHeader = '<tools>\nAdded deferred tool namespaces:';
+const namespaceDescriptionLimit = 200;
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function namespaceSummary(description = '') {
+  const text = description.trim().replace(/\s+/g, ' ');
+  if (text.length <= namespaceDescriptionLimit) return text;
+
+  let count = 0;
+  for (const { index, segment } of graphemes.segment(text)) {
+    if (++count === namespaceDescriptionLimit) {
+      return index + segment.length < text.length
+        ? text.slice(0, index).trimEnd() + '…'
+        : text;
+    }
+  }
+  return text;
+}
 
 export function isMcpNamespacePrompt(content: unknown) {
   return (
@@ -84,9 +101,7 @@ async function namespacePrompt(
     const namespaces = await source(context);
     if (!namespaces?.length) return;
     const lines = namespaces.map(({ id, description }) => {
-      const summary = description
-        ?.trim()
-        .replace(/\s+/g, ' ')
+      const summary = namespaceSummary(description)
         .replaceAll('&', '&amp;')
         .replaceAll('<', '&lt;')
         .replaceAll('>', '&gt;');

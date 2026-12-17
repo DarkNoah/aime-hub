@@ -28,8 +28,10 @@ coverage/
 apps/server/src/modules/plugins/bundled-skills/
 
 !scripts/chat-image-edit-browser.test.mjs
+!scripts/chat-running-tasks-browser.test.mjs
 !scripts/skill-files.test.ts
 !scripts/skill-files-browser.test.mjs
+!scripts/csv-preview.test.ts
 !scripts/github-skills-download.test.ts
 !scripts/skill-installer.test.ts
 !scripts/skill-archives.test.ts

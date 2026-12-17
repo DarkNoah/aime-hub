@@ -50,7 +50,11 @@ export function RoomAgentThreadDrawer({
   const chat = useThreadChat(agent.threadId, undefined, {
     receiveSpeech: false,
   });
-  const preview = useMessagePreviewController(chat.messages);
+  const preview = useMessagePreviewController(
+    chat.messages,
+    agent.threadId,
+    chat.backgroundTasks,
+  );
   const [file, setFile] = useState<{ path: string; line?: number } | null>(
     null,
   );
@@ -201,6 +205,7 @@ export function RoomAgentThreadDrawer({
                     <ChatMessagePreview
                       key={JSON.stringify(preview.selection)}
                       part={preview.part}
+                      task={preview.task}
                       threadId={agent.threadId}
                       onClose={preview.close}
                       back

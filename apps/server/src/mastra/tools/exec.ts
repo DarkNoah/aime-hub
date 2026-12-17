@@ -24,6 +24,7 @@ import {
 import { WORKSPACE_TOOLS } from '@mastra/core/workspace';
 import { z } from 'zod';
 import { ExecOutput, execOutputSchema } from './exec/output.js';
+import { CommandSandbox } from './command/sandbox.js';
 import { runExec } from './exec/runtime.js';
 import { createExecModules } from './exec/modules.js';
 import { createExecBrowserModule } from './exec/browser.js';
@@ -87,6 +88,14 @@ Examples: import { writeFile } from 'node:fs/promises'; await writeFile('output.
         Math.min(10_000, Math.floor(max_output_tokens)),
       );
       const output = new ExecOutput(max_output_tokens);
+      const preview =
+        background &&
+        context.background?.taskId &&
+        context.workspace?.sandbox instanceof CommandSandbox
+          ? context.workspace.sandbox.startScriptPreview(
+              context.background.taskId,
+            )
+          : undefined;
       const controller = new AbortController();
       const signal = context.abortSignal
         ? AbortSignal.any([context.abortSignal, controller.signal])
@@ -168,8 +177,11 @@ Examples: import { writeFile } from 'node:fs/promises'; await writeFile('output.
               inputSchema,
             };
           }),
-          emit: (kind, value) =>
-            kind === 'text' ? output.text(value) : output.image(value),
+          emit: (kind, value) => {
+            if (kind === 'image') return output.image(value);
+            const emitted = output.text(value);
+            if (emitted !== undefined) preview?.text(emitted);
+          },
           dispatch: async (name, input) => {
             signal.throwIfAborted();
             const tool = catalog.get(name);
@@ -247,6 +259,7 @@ Examples: import { writeFile } from 'node:fs/promises'; await writeFile('output.
         if (background) throw error;
         output.error(context.abortSignal?.aborted ? '用户中止了操作' : error);
       } finally {
+        preview?.close();
         clearTimeout(timer);
         controller.abort(new Error('exec execution finished'));
       }

@@ -1,29 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Maximize, Minus, Plus } from 'lucide-react';
+import { Maximize, Minus, Plus } from 'lucide-react';
 import { Document, Page, pdfjs } from 'react-pdf';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { PreviewFallback, PreviewFrame } from './preview-frame';
 import { PreviewLoading } from './preview-loading';
+import { PreviewPagination } from './preview-pagination';
 import type { PreviewRendererProps } from './types';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
 
-pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.min.mjs',
-  import.meta.url,
-).toString();
-
 const assetRoot = `${import.meta.env.BASE_URL}file-preview/pdfjs/${pdfjs.version}/`;
+pdfjs.GlobalWorkerOptions.workerSrc = `${assetRoot}pdf.worker.min.js`;
+
 const options = {
   cMapUrl: `${assetRoot}cmaps/`,
   standardFontDataUrl: `${assetRoot}standard_fonts/`,
   wasmUrl: `${assetRoot}wasm/`,
 };
 
-export default function PdfPreview({ url, downloadUrl }: PreviewRendererProps) {
+export default function PdfPreview({
+  data,
+  url,
+  downloadUrl,
+}: PreviewRendererProps) {
   const { t } = useTranslation();
   const container = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -71,56 +72,11 @@ export default function PdfPreview({ url, downloadUrl }: PreviewRendererProps) {
       ) : (
         <>
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b px-3 py-1.5">
-            <div className="flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title={t('files.previousPage')}
-                aria-label={t('files.previousPage')}
-                disabled={page <= 1 || !pages}
-                onClick={() => goToPage(page - 1)}
-              >
-                <ChevronLeft />
-              </Button>
-              <Input
-                key={page}
-                type="number"
-                min={1}
-                max={pages || 1}
-                defaultValue={page}
-                disabled={!pages}
-                aria-label={t('files.pageNumber')}
-                className="h-8 w-14 px-1 text-center text-xs tabular-nums"
-                onBlur={(event) => {
-                  const next = event.currentTarget.valueAsNumber;
-                  goToPage(next);
-                  event.currentTarget.value = String(
-                    Number.isFinite(next)
-                      ? Math.max(1, Math.min(pages, Math.trunc(next)))
-                      : page,
-                  );
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.currentTarget.blur();
-                }}
-              />
-              <span
-                className="px-1 text-xs text-muted-foreground tabular-nums"
-                aria-live="polite"
-              >
-                / {pages || '—'}
-              </span>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title={t('files.nextPage')}
-                aria-label={t('files.nextPage')}
-                disabled={!pages || page >= pages}
-                onClick={() => goToPage(page + 1)}
-              >
-                <ChevronRight />
-              </Button>
-            </div>
+            <PreviewPagination
+              page={page}
+              pages={pages}
+              onPageChange={goToPage}
+            />
             <div className="flex items-center gap-1">
               <Button
                 variant="ghost"
@@ -159,7 +115,11 @@ export default function PdfPreview({ url, downloadUrl }: PreviewRendererProps) {
           </div>
           <ScrollArea
             className="min-h-0 flex-1 bg-muted/30"
-            viewportProps={{ ref: viewport }}
+            viewportProps={{
+              ref: viewport,
+              tabIndex: 0,
+              'aria-label': t('files.pdfPreview', { name: data.path }),
+            }}
           >
             <Document
               file={url}

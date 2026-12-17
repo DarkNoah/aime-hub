@@ -1,8 +1,8 @@
 import { createContext, useContext } from 'react';
-import type { PreviewPart } from './selection';
+import type { PreviewTarget } from './selection';
 
 export const MessagePreviewContext = createContext<
-  ((part: PreviewPart) => void) | null
+  ((part: PreviewTarget) => void) | null
 >(null);
 
 export function useMessagePreview() {
