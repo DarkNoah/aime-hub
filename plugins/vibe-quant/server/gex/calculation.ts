@@ -342,10 +342,14 @@ export function calculateGex(
       });
     }
   }
+  const covered = legs.filter(
+    (l): l is Leg & { exposure: number } => l.exposure !== null,
+  );
+  const positive = covered.filter((l) => l.exposure > 0);
   function side(right: 'C' | 'P') {
     const strikes = new Map<number, number>();
-    for (const { mark, exposure } of legs)
-      if (mark.right === right && exposure !== null)
+    for (const { mark, exposure } of covered)
+      if (mark.right === right)
         strikes.set(mark.strike, (strikes.get(mark.strike) ?? 0) + exposure);
     const ranked = [...strikes].sort(
       (a, b) =>
@@ -353,11 +357,22 @@ export function calculateGex(
         Math.abs(a[0] - spot) - Math.abs(b[0] - spot) ||
         a[0] - b[0],
     );
+    const wall = ranked[0]?.[1] > 0 ? ranked[0][0] : null;
+    // A combined wall can have contributions from both expiries. Keep the
+    // actual legs at the winning strike, even when both sides pick that strike.
+    const contracts = positive
+      .filter(({ mark }) => mark.right === right && mark.strike === wall)
+      .map(({ mark, exposure }) => ({
+        symbol: mark.symbol,
+        expiry: mark.expiry,
+        exposure: right === 'C' ? exposure : -exposure,
+      }));
     return {
       sum: ranked.length
         ? ranked.reduce((total, [, size]) => total + size, 0)
         : null,
-      wall: ranked[0]?.[1] > 0 ? ranked[0][0] : null,
+      wall,
+      contracts,
     };
   }
   const call = side('C'),
@@ -375,8 +390,6 @@ export function calculateGex(
   const nearAtmIv = atmIv(tenor);
   const callIv25 = wingIv(tenor, 'C'),
     putIv25 = wingIv(tenor, 'P');
-  const covered = legs.filter((l) => l.exposure !== null);
-  const positive = covered.filter((l) => l.exposure! > 0);
   const strikes = positive.map((l) => l.mark.strike);
   return {
     asOf,
@@ -390,6 +403,8 @@ export function calculateGex(
     put: put.sum === null ? null : -put.sum,
     callWall: call.wall,
     putWall: put.wall,
+    callWallContracts: call.contracts,
+    putWallContracts: put.contracts,
     flip:
       call.wall && put.wall && positive.every((l) => Number.isFinite(l.width))
         ? nearestFlip(

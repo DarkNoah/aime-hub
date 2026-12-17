@@ -1,7 +1,7 @@
 import type { Bar } from '../../shared.js';
 import type { VolumeProfileData } from '../../volume-profile.js';
 import type { BasisMinute } from '../../rolling-basis.js';
-import type { AtmIvPoint, GexResult } from '../../gex.js';
+import type { AtmIvPoint, GexResult, GexSnapshot } from '../../gex.js';
 
 export interface IndicatorContext {
   pricePrecision?: number;
@@ -133,28 +133,13 @@ export interface IndicatorOverlay {
   dashboards?: IndicatorDashboard[];
 }
 
-export interface GexSummary {
+export interface GexSummary extends Omit<GexSnapshot, 'asOf' | 'strikes'> {
   tenor: string;
   time: string;
-  currency?: 'USDT';
   futureProduct?: string;
   net: number | null;
   gross: number | null;
-  call: number | null;
-  put: number | null;
-  spot: number;
-  future: number;
   basis: number;
-  callWall: number | null;
-  putWall: number | null;
-  flip: number | null;
-  atmIv: number | null;
-  skew: number | null;
-  atmGamma: number | null;
-  atmContract: string | null;
-  covered: number;
-  contracts: number;
-  expiries: string[];
   showDetails: boolean;
   digits: number;
 }

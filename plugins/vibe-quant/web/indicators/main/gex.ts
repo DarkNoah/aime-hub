@@ -1,4 +1,5 @@
 import type {
+  GexSummary,
   IndicatorDefinition,
   IndicatorDashboard,
   IndicatorDrawing,
@@ -21,6 +22,33 @@ const clock = new Intl.DateTimeFormat('zh-CN', {
   minute: '2-digit',
   hour12: false,
 });
+
+export function gexLevels(s: GexSummary) {
+  return [
+    {
+      name: 'Call Wall',
+      value: s.callWall,
+      contracts: s.callWallContracts,
+      color: '#2886bb',
+      style: 'solid',
+    },
+    {
+      name: 'Gamma Flip',
+      value: s.flip,
+      contracts: undefined,
+      color: '#9364bc',
+      style: 'dashed',
+    },
+    {
+      name: 'Put Wall',
+      value: s.putWall,
+      contracts: s.putWallContracts,
+      color: '#bd772b',
+      style: 'dotted',
+    },
+  ] as const;
+}
+
 export const gexIndicator: IndicatorDefinition = {
   id: 'gex',
   type: 'main',
@@ -119,6 +147,8 @@ export const gexIndicator: IndicatorDefinition = {
       basis,
       callWall: s.callWall,
       putWall: s.putWall,
+      callWallContracts: s.callWallContracts,
+      putWallContracts: s.putWallContracts,
       flip: s.flip,
       atmIv: s.atmIv,
       skew: s.skew,
@@ -167,13 +197,18 @@ export const gexIndicator: IndicatorDefinition = {
     while (index >= 0 && bars[index].time >= s.asOf) index--;
     const hasAnchor =
       index >= 0 && s.asOf <= replayBarEnd(bars[index].time, duration);
-    for (const [name, value, color, style] of [
-      ['Call Wall', s.callWall, '#2886bb', 'solid'],
-      ['Gamma Flip', s.flip, '#9364bc', 'dashed'],
-      ['Put Wall', s.putWall, '#bd772b', 'dotted'],
-    ] as const) {
+    for (const { name, value, color, style, contracts } of gexLevels(
+      panel.gexSummary,
+    )) {
       const price = value === null ? null : value + basis;
       panel.rows.push({ label: name, value: fmt(price, digits) });
+      if (contracts?.length)
+        panel.rows.push({
+          label: name + ' 合约',
+          value: contracts
+            .map((c) => c.symbol.replace('CFFEX.', ''))
+            .join(' / '),
+        });
       if (params.details && family?.future && value !== null)
         panel.rows.push({ label: name + ' 指数位', value: fmt(value, 1) });
       if (hasAnchor && params.showLevels && price !== null)

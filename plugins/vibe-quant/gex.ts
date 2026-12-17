@@ -47,6 +47,9 @@ export interface GexSnapshot {
   callWall: number | null;
   putWall: number | null;
   flip: number | null;
+  /** Contributing options at each winning strike, in expiry order. */
+  callWallContracts: GexWallContract[];
+  putWallContracts: GexWallContract[];
   /** Near-tenor ATM IV in percent, distance-weighted across the two strikes bracketing forward. */
   atmIv: number | null;
   /** +25Δ call IV minus −25Δ put IV, in volatility percentage points. */
@@ -54,6 +57,13 @@ export interface GexSnapshot {
   atmGamma: number | null;
   atmContract: string | null;
   strikes: GexStrike[];
+}
+
+export interface GexWallContract {
+  symbol: string;
+  expiry: string;
+  /** Signed contribution per 1% move, in the snapshot currency. */
+  exposure: number;
 }
 
 export interface GexStrike {

@@ -103,14 +103,6 @@ export function ChartReadout({
       ? gexByStrike.get(hoveredGexStrike)
       : undefined;
   const gexBasis = gexSnapshot ? gexSnapshot.future - gexSnapshot.spot : 0;
-  const gexWallTag =
-    gexSnapshot && gexRow
-      ? gexRow.strike === gexSnapshot.callWall
-        ? 'Call Wall'
-        : gexRow.strike === gexSnapshot.putWall
-          ? 'Put Wall'
-          : null
-      : null;
   const atmIvPoint = atmIv && bar ? atmIv.points.get(bar.time) : undefined;
   const atmIvTenor = useMemo(() => {
     if (!atmIvPoint || !bar) return '';
@@ -299,9 +291,14 @@ export function ChartReadout({
               净敞口 {formatGexAmount(gexRow.net)}
               {gexSnapshot.currency ?? '元'}
             </span>
-            {gexWallTag && (
+            {gexRow.strike === gexSnapshot.callWall && (
               <Badge variant="outline" className="px-1 py-0 text-[10px]">
-                {gexWallTag}
+                Call Wall
+              </Badge>
+            )}
+            {gexRow.strike === gexSnapshot.putWall && (
+              <Badge variant="outline" className="px-1 py-0 text-[10px]">
+                Put Wall
               </Badge>
             )}
             <span className="text-muted-foreground">

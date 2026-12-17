@@ -126,6 +126,95 @@ test('GEX inverts reference marks, aggregates each side, reprices Flip, and proj
 function expirySeconds() {
   return Date.parse(expiry + 'T15:00:00+08:00') / 1000 - asOf;
 }
+test('coincident walls keep their own options and signed GEX before IM basis mapping', () => {
+  // MO2612, 2026-12-17 close. C-6300 has more OI, but lower Gamma than C-6200.
+  const marks = (
+    [
+      ['C', 6100, 120.4, 3882],
+      ['C', 6200, 49.3, 7698],
+      ['C', 6300, 16.3, 10363],
+      ['P', 6100, 13.1, 6613],
+      ['P', 6200, 42.5, 6554],
+      ['P', 6300, 106.5, 2676],
+    ] as const
+  ).map(([right, strike, price, oi]) => ({
+    ...chain[0],
+    symbol: `CFFEX.MO2612-${right}-${strike}`,
+    right,
+    strike,
+    price,
+    oi,
+  }));
+  const end = Date.parse('2026-12-17T15:00:00+08:00') / 1000;
+  const snapshot = calculateGex(marks, [expiry], end, 6203.24, 6210);
+  assert.equal(snapshot.callWall, 6200);
+  assert.equal(snapshot.putWall, 6200);
+  const panel = gexIndicator.renderOverlay!(
+    [{ ...bar, time: end - 60, close: 6210 }],
+    params,
+    60,
+    { gex: { snapshot } },
+  ).dashboards![0];
+  for (const [name, contracts, code, amount] of [
+    [
+      'Call Wall',
+      panel.gexSummary!.callWallContracts,
+      'MO2612-C-6200',
+      1032823297,
+    ],
+    [
+      'Put Wall',
+      panel.gexSummary!.putWallContracts,
+      'MO2612-P-6200',
+      -869807523,
+    ],
+  ] as const) {
+    assert.equal(contracts.length, 1);
+    assert.equal(contracts[0].symbol, 'CFFEX.' + code);
+    assert.equal(contracts[0].expiry, expiry);
+    assert.equal(Math.round(contracts[0].exposure), amount);
+    assert.equal(panel.rows.find((r) => r.label === name)?.value, '6,206.8');
+    assert.equal(
+      panel.rows.find((r) => r.label === name + ' 合约')?.value,
+      code,
+    );
+  }
+});
+
+test('two-expiry walls include only contributing contracts at the aggregate winning strike', () => {
+  const next = '2027-01-15';
+  // Each month has a different call peak. Together the 6400 calls win.
+  function openInterest(o: OptionMark, day: string) {
+    if (o.right === 'P')
+      return day === next ? null : o.strike === 6200 ? 100 : 0;
+    if (o.strike === 6400) return 50;
+    return o.strike === (day === next ? 6600 : 6200) ? 100 : 0;
+  }
+  const options = [expiry, next].flatMap((day) =>
+    chain.map((o) => ({
+      ...o,
+      expiry: day,
+      symbol: day === next ? o.symbol.replace('2612', '2701') : o.symbol,
+      oi: openInterest(o, day),
+    })),
+  );
+  const s = calculateGex(options, [expiry, next], asOf, 6400, 6384);
+  assert.equal(s.callWall, 6400);
+  assert.equal(s.putWall, 6200);
+  assert.deepEqual(
+    s.callWallContracts.map((c) => c.symbol),
+    ['CFFEX.MO2612-C-6400', 'CFFEX.MO2701-C-6400'],
+  );
+  assert.deepEqual(
+    s.putWallContracts.map((c) => c.symbol),
+    ['CFFEX.MO2612-P-6200'],
+  );
+  assert.equal(
+    s.callWallContracts.reduce((sum, c) => sum + c.exposure, 0),
+    s.strikes.find((r) => r.strike === 6400)!.net,
+  );
+});
+
 test('25Δ skew subtracts put IV from call IV after interpolating each wing', () => {
   // MO2612 closing wing prices with a synthetic ATM pair fixing F at 5950.5.
   const marks = (
@@ -483,6 +572,8 @@ test('missing OI or prices stay unavailable, balanced books have no flip, sparse
     6384,
   );
   assert.equal(missing.call, null);
+  assert.deepEqual(missing.callWallContracts, []);
+  assert.deepEqual(missing.putWallContracts, []);
   assert.equal(missing.flip, null);
   assert.equal(missing.covered, 0);
   assert.ok(
@@ -499,6 +590,8 @@ test('missing OI or prices stay unavailable, balanced books have no flip, sparse
   assert.equal(equal.call, 0);
   assert.ok(equal.strikes.every((row) => row.net === 0));
   assert.equal(equal.callWall, null);
+  assert.deepEqual(equal.callWallContracts, []);
+  assert.deepEqual(equal.putWallContracts, []);
   assert.equal(equal.flip, null);
   const atmOnly = calculateGex(
     chain.filter((o) => o.strike === 6400),
@@ -589,6 +682,14 @@ test('snapshot bounds all history reads, uses archived OI or contemporaneous quo
     );
     assert.ok('snapshot' in result);
     assert.deepEqual(result.snapshot.expiries, expiries);
+    assert.deepEqual(
+      result.snapshot.callWallContracts.map((c) => c.expiry),
+      expiries,
+    );
+    assert.deepEqual(
+      result.snapshot.putWallContracts.map((c) => c.expiry),
+      expiries,
+    );
     assert.equal(result.snapshot.covered, 10 * expiries.length);
     assert.equal(result.snapshot.strikes.length, 5);
     assert.ok(

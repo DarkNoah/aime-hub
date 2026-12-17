@@ -1,5 +1,6 @@
 import { Badge, ScrollArea } from '@app/plugin-ui';
 import type { GexSummary } from '../../types';
+import { gexLevels } from '../gex';
 import { formatGexAmount } from './draw';
 
 const positiveText = 'text-emerald-700 dark:text-emerald-400';
@@ -52,11 +53,7 @@ export function GexSummaryPanel({
   const putAbs = s.put !== null ? Math.abs(s.put) : 0;
   const sideTotal = callAbs + putAbs;
   const callShare = sideTotal > 0 ? (callAbs / sideTotal) * 100 : 0;
-  const levels = [
-    { label: 'Call Wall', indexPrice: s.callWall, dot: '#2886bb' },
-    { label: 'Gamma Flip', indexPrice: s.flip, dot: '#9364bc' },
-    { label: 'Put Wall', indexPrice: s.putWall, dot: '#bd772b' },
-  ] as const;
+  const sameStrike = s.callWall !== null && s.callWall === s.putWall;
 
   return (
     <ScrollArea
@@ -78,7 +75,7 @@ export function GexSummaryPanel({
           </div>
 
           <div className="mt-1.5 flex items-baseline justify-between gap-2">
-            <div className="min-w-0">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-1">
               <span
                 className={
                   'text-lg font-semibold tracking-tight ' +
@@ -91,7 +88,7 @@ export function GexSummaryPanel({
               >
                 {formatGexAmount(s.net)}
               </span>
-              <span className="ml-1 text-[10px] text-muted-foreground">
+              <span className="whitespace-nowrap text-[10px] text-muted-foreground">
                 {unit} / 1%
               </span>
             </div>
@@ -135,39 +132,69 @@ export function GexSummaryPanel({
 
         {/* Key levels matching K-line overlay colors */}
         <div className="rounded-md border border-border/60 bg-muted/20 px-2.5 py-1.5">
-          <div className="mb-1 text-[10px] font-medium text-muted-foreground">
-            关键价位{s.futureProduct ? `（${s.futureProduct} 映射）` : ''}
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-1 text-[10px] font-medium text-muted-foreground">
+            <span>
+              {s.expiries.length > 1 ? '两期合计' : '关键价位'}
+              {s.futureProduct ? ` · ${s.futureProduct} 映射` : ''}
+            </span>
+            {sameStrike && (
+              <Badge
+                variant="outline"
+                className="px-1.5 py-0 text-[10px]"
+                title="看涨和看跌的绝对 Gamma 敞口在同一行权价达到各自峰值"
+              >
+                行权价相同
+              </Badge>
+            )}
           </div>
           <dl className="divide-y divide-border/40">
-            {levels.map(({ label, indexPrice, dot }) => {
-              const chartPrice =
-                indexPrice === null ? null : indexPrice + s.basis;
-              return (
-                <div
-                  key={label}
-                  className="flex items-center justify-between gap-2 py-1 first:pt-0.5 last:pb-0.5"
-                >
-                  <dt className="flex items-center gap-1.5 text-muted-foreground">
-                    <span
-                      aria-hidden
-                      className="size-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: dot }}
-                    />
-                    <span>{label}</span>
-                  </dt>
-                  <dd className="text-right font-medium text-foreground">
-                    <span>{fmtNumber(chartPrice, s.digits)}</span>
-                    {s.showDetails &&
-                      s.futureProduct &&
-                      indexPrice !== null && (
-                        <span className="ml-1 text-[10px] font-normal text-muted-foreground">
-                          (指 {fmtNumber(indexPrice, 1)})
+            {gexLevels(s).map(
+              ({ name, value: indexPrice, color, contracts }) => {
+                const chartPrice =
+                  indexPrice === null ? null : indexPrice + s.basis;
+                return (
+                  <div
+                    key={name}
+                    className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-0.5 py-1 first:pt-0.5 last:pb-0.5"
+                  >
+                    <dt className="flex items-center gap-1.5 text-muted-foreground">
+                      <span
+                        aria-hidden
+                        className="size-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: color }}
+                      />
+                      <span>{name}</span>
+                    </dt>
+                    <dd className="text-right font-medium text-foreground">
+                      <span>{fmtNumber(chartPrice, s.digits)}</span>
+                      {s.showDetails &&
+                        s.futureProduct &&
+                        indexPrice !== null && (
+                          <span className="ml-1 inline-block whitespace-nowrap text-[10px] font-normal text-muted-foreground">
+                            (指 {fmtNumber(indexPrice, 1)})
+                          </span>
+                        )}
+                    </dd>
+                    {contracts?.map(({ symbol, expiry, exposure }) => (
+                      <dd
+                        key={symbol}
+                        className="col-span-2 flex flex-wrap items-baseline justify-between gap-x-1 pl-3.5 text-[10px] text-muted-foreground"
+                        title={`${symbol} · ${expiry.slice(0, 10)} 到期 · ${formatGexAmount(exposure)} ${unit} / 1%`}
+                      >
+                        <span className="break-all font-mono">
+                          {symbol.replace('CFFEX.', '')}
                         </span>
-                      )}
-                  </dd>
-                </div>
-              );
-            })}
+                        <span
+                          className={exposure > 0 ? positiveText : negativeText}
+                        >
+                          {formatGexAmount(exposure)}
+                        </span>
+                      </dd>
+                    ))}
+                  </div>
+                );
+              },
+            )}
           </dl>
         </div>
 
