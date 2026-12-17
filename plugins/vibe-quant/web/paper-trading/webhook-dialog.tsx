@@ -47,7 +47,7 @@ const examples = {
     side: 'short',
     quantity: 1,
     contract: 'option',
-    hint: '从已同步的 MO 合约中按三分之一时间价值规则选约。long 买入看涨期权，short 买入看跌期权，数量单位为手。',
+    hint: '从已同步的 MO 合约中按三分之一时间价值规则选约。long 买入看涨期权，short 买入看跌期权，数量单位为手。开仓时若行情不满足条件，每 3 秒重试，最多等待 30 秒。请将请求超时设为 30 秒以上。',
   },
   spot: {
     label: 'Binance 现货',

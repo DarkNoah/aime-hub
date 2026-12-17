@@ -46,6 +46,7 @@ import {
   paperWebhookReceiver,
   type SelectPaperOption,
 } from './paper-trading/webhook.js';
+import { selectedOption } from './paper-trading/webhook-option.js';
 import { webhookResultWorker } from './paper-trading/webhook-notifications.js';
 import { paperTradingRoutes } from './paper-trading/routes.js';
 import { marketViewRoutes } from './market-view.js';
@@ -214,7 +215,7 @@ export default function createServer(context: PluginContext): PluginServer {
       signal,
       { time, quantity },
     );
-    return (direction === 'long' ? picked.call : picked.put) ?? null;
+    return selectedOption(picked, source, direction, quantity, time);
   };
   const webhookNotifications = webhookResultWorker(context);
   api.route(

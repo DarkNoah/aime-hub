@@ -13,6 +13,7 @@ import type { Instrument, Quote } from '../shared.js';
 import database from '../server/database.js';
 import { paperTradingRoutes } from '../server/paper-trading/routes.js';
 import { paperWebhookReceiver } from '../server/paper-trading/webhook.js';
+import { selectedOption } from '../server/paper-trading/webhook-option.js';
 import { publishWebhookResults } from '../server/paper-trading/webhook-notifications.js';
 import {
   groups,
@@ -114,16 +115,27 @@ test(
         assert.equal(owner, 'alice');
         if (!enabled) throw new PluginError('PLUGIN_DISABLED', 409);
       },
-    } as PluginContext;
+    } satisfies Omit<PluginContext, 'runtime'>;
     let selections = 0;
+    let noTrades = false;
+    let onSelect: (() => void) | undefined;
     const receive = paperWebhookReceiver(
       context,
       () => market,
-      async (owner, source, side) => {
+      async (owner, source, side, quantity, time) => {
         assert.equal(owner, 'alice');
         assert.equal(source, future);
         assert.equal(side, 'short');
         selections++;
+        onSelect?.();
+        if (noTrades)
+          return selectedOption(
+            { available: true, rejections: { put: { NO_TRADES: 2 } } },
+            source,
+            side,
+            quantity,
+            time,
+          );
         return option;
       },
     );
@@ -413,6 +425,108 @@ test(
     assert.equal(
       (await send(account, key, open)).body.code,
       'WEBHOOK_RECORD_CLEARED',
+    );
+    await t.test(
+      'an option timeout records no fill or event and returns the exact reason',
+      async (t) => {
+        t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+        const event = { ...open, eventId: 'late' };
+        noTrades = true;
+        onSelect = () => t.mock.timers.tick(30000);
+        const failure = await send(account, key, event);
+        assert.equal(failure.status, 409);
+        assert.equal(failure.body.code, 'WEBHOOK_OPTION_UNAVAILABLE');
+        assert.equal(failure.body.reason, 'NO_TRADES');
+        assert.deepEqual(failure.body.rejections, { NO_TRADES: 2 });
+        assert.match(failure.body.message, /30 秒.*IM2612.*看跌.*无成交/);
+        assert.deepEqual(
+          await db.query(`SELECT id FROM ${fills} WHERE group_id=$1`, [
+            account,
+          ]),
+          [],
+        );
+        assert.deepEqual(
+          await db.query(
+            `SELECT order_id FROM ${webhookEvents} WHERE group_id=$1 AND event_id=$2`,
+            [account, event.eventId],
+          ),
+          [],
+        );
+        onSelect = undefined;
+        noTrades = false;
+      },
+    );
+    await t.test(
+      'the account is unlocked between attempts and a concurrent replay fills only once',
+      async () => {
+        const event = { ...open, eventId: 'late' };
+        const before = selections;
+        noTrades = true;
+        const selected = new Promise<void>((resolve) => {
+          onSelect = resolve;
+        });
+        const waiting = send(account, key, event);
+        await selected;
+        // A separate transaction must be able to lock this same account before the next poll.
+        await db.transaction(async (tx) => {
+          await tx.query("SET LOCAL lock_timeout='1s'");
+          await tx.query(`SELECT id FROM ${groups} WHERE id=$1 FOR UPDATE`, [
+            account,
+          ]);
+        });
+        noTrades = false;
+        onSelect = undefined;
+        const replay = await send(account, key, event);
+        assert.equal(replay.status, 200);
+        assert.deepEqual(await waiting, replay);
+        assert.equal(selections, before + 2);
+        assert.equal(
+          (
+            await db.query(`SELECT id FROM ${fills} WHERE group_id=$1`, [
+              account,
+            ])
+          ).length,
+          1,
+        );
+      },
+    );
+    await t.test(
+      'rechecks both main and execution quotes before filling an option',
+      async (t) => {
+        t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+        const before = selections;
+        const quotes = market.store.quotes;
+        const missing = [main, option];
+        t.mock.method(
+          market.store,
+          'quotes',
+          async (...args: Parameters<typeof quotes>) => {
+            if (args[1][0] === missing[0]) {
+              missing.shift();
+              t.mock.timers.tick(3000);
+              return [];
+            }
+            return quotes(...args);
+          },
+        );
+        const event = { ...open, eventId: 'quotes' };
+        assert.equal(
+          (await send(account, key, { ...event, quantity: 0.5 })).body.code,
+          'PAPER_INVALID_ORDER',
+        );
+        assert.equal(
+          (await send(account, key, { ...event, contract: 'future' })).body
+            .code,
+          'PAPER_UNTRADEABLE',
+        );
+        missing.unshift(main);
+        const filled = await send(account, key, event);
+        assert.equal(filled.body.symbol, option);
+        assert.equal(filled.body.status, 'filled');
+        assert.deepEqual(missing, []);
+        assert.equal(selections, before + 2);
+        assert.deepEqual(await send(account, key, event), filled);
+      },
     );
     await db.query("UPDATE users SET banned=true WHERE id='alice'");
     assert.equal((await send(account, key, open)).status, 401);

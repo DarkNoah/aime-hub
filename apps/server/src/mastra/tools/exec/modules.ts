@@ -29,6 +29,19 @@ const filePath = z
   .min(1)
   .refine((value) => !value.includes('\0'));
 const readInput = z.object({ path: filePath, encoding: encodings.nullish() });
+const statInput = z.object({
+  path: filePath,
+  bigint: z.literal(false).optional(),
+});
+const readdirInput = z.object({
+  path: filePath,
+  encoding: z.enum(['utf8', 'utf-8']).optional(),
+  withFileTypes: z.boolean().default(false),
+});
+const mkdirInput = z.object({
+  path: filePath,
+  recursive: z.boolean().default(false),
+});
 const writeInput = z.object({
   path: filePath,
   data: z.union([z.string(), z.array(z.number().int().min(0).max(255))]),
@@ -36,11 +49,17 @@ const writeInput = z.object({
   flag: z.enum(['w', 'wx', 'a']),
 });
 const fsOperations = {
-  readFile: WORKSPACE_TOOLS.FILESYSTEM.READ_FILE,
-  writeFile: WORKSPACE_TOOLS.FILESYSTEM.WRITE_FILE,
-  appendFile: WORKSPACE_TOOLS.FILESYSTEM.WRITE_FILE,
-  mkdir: WORKSPACE_TOOLS.FILESYSTEM.MKDIR,
+  readFile: { tool: WORKSPACE_TOOLS.FILESYSTEM.READ_FILE, input: readInput },
+  stat: { tool: WORKSPACE_TOOLS.FILESYSTEM.FILE_STAT, input: statInput },
+  readdir: { tool: WORKSPACE_TOOLS.FILESYSTEM.LIST_FILES, input: readdirInput },
+  writeFile: { tool: WORKSPACE_TOOLS.FILESYSTEM.WRITE_FILE, input: writeInput },
+  appendFile: {
+    tool: WORKSPACE_TOOLS.FILESYSTEM.WRITE_FILE,
+    input: writeInput,
+  },
+  mkdir: { tool: WORKSPACE_TOOLS.FILESYSTEM.MKDIR, input: mkdirInput },
 } as const;
+const fsMethods = Object.keys(fsOperations);
 const pathMethods = [
   'join',
   'resolve',
@@ -60,7 +79,7 @@ export type ExecModules = ReturnType<typeof createExecModules>;
 export function createExecModules(
   context: ToolExecutionContext,
   options: {
-    readFileEnabled?: boolean;
+    disabledTools?: ReadonlySet<string>;
     availableTools?: ReadonlySet<string>;
     browser?: ReturnType<typeof createExecBrowserModule>;
   } = {},
@@ -81,18 +100,16 @@ export function createExecModules(
               if (typeof done !== 'function') throw new TypeError('Callback required; use fs.promises for await');
               operation(...args).then(value => done(null, value), error => done(error));
             };
-            export const readFile = (...args) => callback(promises.readFile, args);
-            export const writeFile = (...args) => callback(promises.writeFile, args);
-            export const appendFile = (...args) => callback(promises.appendFile, args);
-            export const mkdir = (...args) => callback(promises.mkdir, args);
-            export default Object.freeze({ promises, readFile, writeFile, appendFile, mkdir });
+            ${fsMethods.map((method) => `export const ${method} = (...args) => callback(promises.${method}, args);`).join('\n')}
+            export default Object.freeze({ promises, ${fsMethods.join(', ')} });
           `;
         case 'fs/promises':
         case 'node:fs/promises':
           return `
+            import { join, sep } from 'node:path';
             const call = globalThis.__execModuleCall;
             const options = (value, allowed) => {
-              if (typeof value === 'string') return { encoding: value };
+              if (typeof value === 'string' && allowed.includes('encoding')) return { encoding: value };
               if (value == null) return {};
               if (typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid fs options');
               for (const key of Object.keys(value)) {
@@ -109,6 +126,38 @@ export function createExecModules(
               const result = await call('readFile', { path, ...options(value, ['encoding']) });
               return Array.isArray(result) ? new Uint8Array(result) : result;
             }
+            class Entry {
+              #type;
+              constructor(type) { this.#type = type; }
+              isFile() { return this.#type === 'file'; }
+              isDirectory() { return this.#type === 'directory'; }
+              isSymbolicLink() { return this.#type === 'symlink'; }
+            }
+            export async function stat(path, config) {
+              const { type, size, mtimeMs, birthtimeMs } = await call('stat', { path, ...options(config, ['bigint']) });
+              return Object.assign(new Entry(type), {
+                size, mtimeMs, birthtimeMs, mtime: new Date(mtimeMs), birthtime: new Date(birthtimeMs)
+              });
+            }
+            export async function readdir(path, config) {
+              const { encoding, recursive = false, withFileTypes = false } =
+                options(config, ['encoding', 'recursive', 'withFileTypes']);
+              if (typeof recursive !== 'boolean' || typeof withFileTypes !== 'boolean')
+                throw new TypeError('recursive and withFileTypes must be booleans');
+              if (!recursive && !withFileTypes) return call('readdir', { path, encoding });
+              // Each subdirectory must pass the same path, policy and call-limit checks.
+              const result = [], directories = [''];
+              for (const dir of directories) {
+                const parentPath = dir ? join(path, dir) : path;
+                const entries = await call('readdir', { path: parentPath, encoding, withFileTypes: true });
+                for (const { name, type } of entries) {
+                  const relative = dir ? dir + sep + name : name;
+                  if (recursive && type === 'directory') directories.push(relative);
+                  result.push(withFileTypes ? Object.assign(new Entry(type), { name, parentPath }) : relative);
+                }
+              }
+              return result;
+            }
             export async function writeFile(path, value, config) {
               await call('writeFile', { path, data: data(value), flag: 'w', ...options(config, ['encoding', 'flag']) });
             }
@@ -118,7 +167,7 @@ export function createExecModules(
             export async function mkdir(path, config) {
               await call('mkdir', { path, ...options(config, ['recursive']) });
             }
-            export default Object.freeze({ readFile, writeFile, appendFile, mkdir });
+            export default Object.freeze({ ${fsMethods.join(', ')} });
           `;
         case 'path':
         case 'node:path':
@@ -200,39 +249,36 @@ export function createExecModules(
         throw new Error(
           'Filesystem imports require an active workspace filesystem',
         );
-      const workspaceToolName =
+      const { tool: workspaceToolName, input: schema } =
         fsOperations[operation as keyof typeof fsOperations];
-      const writing = operation !== 'readFile';
-      const config = await resolveToolConfig(
-        workspace.getToolsConfig(),
-        workspaceToolName,
-        {
-          workspace,
-          requestContext: context.requestContext?.all ?? {},
-        },
-      );
-      const enabled =
-        operation === 'readFile' && options.readFileEnabled !== undefined
-          ? options.readFileEnabled
-          : config.enabled;
-      const inCatalog =
-        !options.availableTools ||
-        options.availableTools.has(config.name ?? workspaceToolName);
-      if (!enabled || !inCatalog || (writing && filesystem.readOnly))
+      const writing =
+        workspaceToolName === WORKSPACE_TOOLS.FILESYSTEM.WRITE_FILE ||
+        workspaceToolName === WORKSPACE_TOOLS.FILESYSTEM.MKDIR;
+      const toolsConfig = workspace.getToolsConfig();
+      const native = toolsConfig?.[workspaceToolName];
+      const config = await resolveToolConfig(toolsConfig, workspaceToolName, {
+        workspace,
+        requestContext: context.requestContext?.all ?? {},
+      });
+      const toolName = config.name ?? workspaceToolName;
+      const permitted =
+        native &&
+        'execPermission' in native &&
+        native.execPermission === 'read_file'
+          ? options.availableTools?.has('read_file') &&
+            !options.disabledTools?.has('read_file')
+          : config.enabled &&
+            (!options.availableTools || options.availableTools.has(toolName));
+      if (
+        !permitted ||
+        options.disabledTools?.has(toolName) ||
+        options.disabledTools?.has(workspaceToolName) ||
+        (writing && filesystem.readOnly)
+      )
         throw new Error(
           `Filesystem operation unavailable: ${operation} (disabled or read-only)`,
         );
-      const args =
-        operation === 'readFile'
-          ? readInput.parse(input)
-          : operation === 'mkdir'
-            ? z
-                .object({
-                  path: filePath,
-                  recursive: z.boolean().default(false),
-                })
-                .parse(input)
-            : writeInput.parse(input);
+      const args = schema.parse(input);
       // Policy functions and hooks expect workspace-tool inputs, including content/overwrite.
       const writeArgs =
         operation === 'writeFile' || operation === 'appendFile'
@@ -247,7 +293,16 @@ export function createExecModules(
             ).toString('utf8'),
             overwrite: writeArgs.flag !== 'wx',
           }
-        : args;
+        : operation === 'readdir'
+          ? {
+              path: args.path,
+              maxDepth: 1,
+              showHidden: true,
+              respectGitignore: false,
+            }
+          : operation === 'stat'
+            ? { path: args.path }
+            : args;
       const policyContext = {
         workspace,
         requestContext: context.requestContext?.all ?? {},
@@ -271,7 +326,7 @@ export function createExecModules(
           `${operation} requires read-before-write tracking; use the workspace tools`,
         );
       const hookContext = {
-        toolName: config.name ?? workspaceToolName,
+        toolName,
         workspaceToolName,
         input: toolInput,
         context,
@@ -299,11 +354,25 @@ export function createExecModules(
           if (bytes.length > 8 * 1024 * 1024)
             throw new Error('exec file read exceeds 8 MiB');
           output = encoding ? bytes.toString(encoding) : Array.from(bytes);
-        } else if (operation === 'mkdir') {
-          const { path: directory, recursive } = args as {
-            path: string;
-            recursive: boolean;
+        } else if (operation === 'stat') {
+          const info = await filesystem.stat(args.path);
+          output = {
+            type: info.type,
+            size: info.size,
+            mtimeMs: info.modifiedAt.getTime(),
+            birthtimeMs: info.createdAt.getTime(),
           };
+        } else if (operation === 'readdir') {
+          const entries = await filesystem.readdir(args.path);
+          output =
+            'withFileTypes' in args && args.withFileTypes
+              ? entries.map(({ name, type, isSymlink }) => ({
+                  name,
+                  type: isSymlink ? 'symlink' : type,
+                }))
+              : entries.map(({ name }) => name);
+        } else if (operation === 'mkdir') {
+          const { path: directory, recursive } = mkdirInput.parse(args);
           await filesystem.mkdir(directory, { recursive });
         } else {
           const {

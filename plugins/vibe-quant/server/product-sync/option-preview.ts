@@ -10,9 +10,13 @@ import type { MarketStore } from '../clickhouse.js';
 import { optionVolumePrefix } from '../strategies/option-chain.js';
 import type { ProductSyncStore } from './store.js';
 
+export interface SelectionPreview extends OptionPreview {
+  rejections?: Partial<Record<'call' | 'put', Record<string, number>>>;
+  participationRate?: number;
+}
 type Picks = Pick<
-  OptionPreview,
-  'call' | 'put' | 'fallback' | 'waitingForTrade'
+  SelectionPreview,
+  'call' | 'put' | 'fallback' | 'waitingForTrade' | 'rejections'
 >;
 const previewMinutes = 5;
 interface PreviewInput {
@@ -80,8 +84,9 @@ export async function readOptionPreview(
   mode: typeof optionMode | undefined,
   signal: AbortSignal,
   execution?: { time: number; quantity: number },
-): Promise<OptionPreview> {
+): Promise<SelectionPreview> {
   const contracts = await products.syncedOptions(userId, symbol, !mode);
+  signal.throwIfAborted();
   if (!contracts.length || !mode) return { available: !!contracts.length };
   const underlying = indexOptionSeries(symbol)?.underlying ?? symbol;
   const before = Math.floor((execution?.time ?? Date.now() / 1000) / 60) * 60;
@@ -99,6 +104,7 @@ export async function readOptionPreview(
     underlying === symbol ? previewMinutes : 1,
   );
   const latest = futures.at(-1);
+  signal.throwIfAborted();
   if (execution && latest?.time !== before - 60)
     return { available: true, waitingFor: symbol };
   const spotBars =
@@ -113,6 +119,8 @@ export async function readOptionPreview(
   if (!source) return { available: true, waitingFor: underlying };
   const since = source.time - (previewMinutes - 1) * 60;
   const spots = spotBars.filter((bar) => bar.time >= since);
+  if (execution && spots.at(-1)?.time !== source.time)
+    return { available: true, waitingFor: underlying };
 
   const bars: Bar[] = [];
   const prefix: PreviewInput['prefix'] = [];
@@ -127,7 +135,12 @@ export async function readOptionPreview(
       source.time,
       since,
     );
-    bars.push(...batch.filter((bar) => bar.volume > 0));
+    signal.throwIfAborted();
+    bars.push(
+      ...batch.filter(
+        (bar) => bar.volume > 0 || (execution && bar.time === source.time),
+      ),
+    );
     prefix.push(...(await optionVolumePrefix(market, 'tqsdk', symbols, since)));
   }
   const { participation_rate } = monitorFillSettings({
@@ -135,21 +148,23 @@ export async function readOptionPreview(
     execution_model: 'actual_contract',
     option_execution: { mode },
   });
+  const picked = await calculate(
+    {
+      source,
+      spots,
+      contracts,
+      bars,
+      prefix,
+      participationRate: participation_rate,
+      mode,
+      executionQuantity: execution?.quantity,
+    },
+    signal,
+  );
   return {
     available: true,
     asOf: source.time + 60,
-    ...(await calculate(
-      {
-        source,
-        spots,
-        contracts,
-        bars,
-        prefix,
-        participationRate: participation_rate,
-        mode,
-        executionQuantity: execution?.quantity,
-      },
-      signal,
-    )),
+    ...picked,
+    ...(picked.rejections && { participationRate: participation_rate }),
   };
 }

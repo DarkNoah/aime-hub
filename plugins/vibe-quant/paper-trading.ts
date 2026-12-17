@@ -79,7 +79,10 @@ export function paperExecutionFee(
     };
   return closing ? settings.exitFee : settings.entryFee;
 }
-export function validPaperSize(item: Instrument, quantity: number) {
+export function validPaperSize(
+  item: Pick<Instrument, 'kind' | 'symbol' | 'cryptoRules'>,
+  quantity: number,
+) {
   if (!(quantity > 0) || !Number.isFinite(quantity)) return false;
   if (item.kind !== 'crypto')
     return (

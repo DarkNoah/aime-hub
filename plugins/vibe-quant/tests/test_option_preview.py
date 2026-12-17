@@ -34,10 +34,25 @@ class OptionPreviewTest(unittest.TestCase):
 
     def test_execution_uses_sdk_eligibility_for_requested_lots_without_indicative_fallbacks(self):
         bars = [bar(CALL, 75, 20), bar(PUT, 75, 1)]
-        self.assertEqual(pick([CALL, PUT], bars, quantity=2), dict(call=CALL, put=None))
-        self.assertEqual(pick([CALL, PUT], bars, quantity=3), dict(call=None, put=None))
-        self.assertIsNone(pick([CALL], bars, spots=[bar(INDEX, 5050, time=TIME-60)], quantity=1)['call'])
-        self.assertIsNone(pick([CALL], [bar(CALL, 10)], quantity=1)['call'])
+        thin = {'INSUFFICIENT_VOLUME': 1}
+        self.assertEqual(pick([CALL, PUT], bars, quantity=2),
+                         dict(call=CALL, put=None, rejections=dict(put=thin)))
+        self.assertEqual(pick([CALL, PUT], bars, quantity=3),
+                         dict(call=None, put=None, rejections=dict(call=thin, put=thin)))
+        missing = pick([CALL], bars, spots=[bar(INDEX, 5050, time=TIME-60)], quantity=1)
+        self.assertEqual(missing['rejections']['call'], {'UNDERLYING_MINUTE_MISSING': 1})
+        self.assertEqual(pick([CALL], [bar(CALL, 10)], quantity=1)['rejections']['call'], {'BELOW_INTRINSIC': 1})
+
+    def test_execution_reports_each_rejected_contract_once_on_the_requested_side(self):
+        symbols = [CALL.replace('5000', str(strike)) for strike in range(5000, 5006)]
+        bars = [bar(symbols[0], 75, 0), bar(symbols[1], 75, 9), bar(symbols[2], 0),
+                bar(symbols[3], 2), bar(symbols[4], 75, time=TIME-60), bar(PUT, 75)]
+        result = pick([*symbols, PUT], bars, quantity=1)
+        self.assertEqual(result, dict(call=None, put=PUT, rejections={'call': {
+            'NO_TRADES': 1, 'INSUFFICIENT_VOLUME': 1, 'INVALID_PREMIUM': 1,
+            'BELOW_INTRINSIC': 1, 'OPTION_MINUTE_MISSING': 2,
+        }}))
+        self.assertEqual(pick([CALL], [bar(CALL, 75)], quantity=1)['rejections'], {'put': {}})
 
     def test_low_volume_ranks_by_ratio_then_cumulative_volume_including_unpaired_minutes(self):
         other = CALL.replace('5000', '4950')

@@ -1,5 +1,5 @@
-"""Rank synchronized options for display using only the local, closed-minute snapshot."""
-from collections import defaultdict
+"""Rank synchronized options for display or execution using the local, closed-minute snapshot."""
+from collections import Counter, defaultdict
 import json
 import re
 import sys
@@ -66,17 +66,21 @@ def minute_bar(row, trading_day, day_volume=None):
 
 def preview(snapshot, calendar):
     source = snapshot['source']
+    quantity = snapshot.get('executionQuantity')
     futures = not source['symbol'].startswith(('SSE.', 'SZSE.', 'BSE.'))
     day = calendar.trading_day(source['time'], futures=futures)
     totals = trading_day_volumes(snapshot['prefix'], calendar)
     minutes = defaultdict(dict)
     for row in sorted(snapshot['bars'], key=lambda row: row['time']):
         stamp = row['time']
-        if stamp > source['time'] or row['duration'] != 60 or row['volume'] <= 0:
+        if stamp > source['time'] or row['duration'] != 60:
+            continue
+        # Keep zero-volume execution bars so the SDK can distinguish them from missing data.
+        if row['volume'] <= 0 and not (quantity and stamp == source['time']):
             continue
         bar_day = calendar.trading_day(stamp, futures=True)
         key = row['symbol'], bar_day
-        totals[key] += row['volume']
+        totals[key] += max(0, row['volume'])
         minutes[stamp][row['symbol']] = minute_bar(row, bar_day, totals[key])
 
     series = []
@@ -91,18 +95,25 @@ def preview(snapshot, calendar):
         item = preview_terms(meta, source['symbol'], calendar)
         if item and not meta.get('expired') and (not item.expiry_day or item.expiry_day >= day):
             sides[item.option_right].append(item)
-    if quantity := snapshot.get('executionQuantity'):
+    if quantity:
         # Executable orders use SDK eligibility on the exact completed minute.
         # The chart may display indicative alternatives on older or thinner data.
         picks = dict(call=None, put=None)
-        for spot, quotes in series:
-            if spot.time != source['time']:
+        for right, key in [('C', 'call'), ('P', 'put')]:
+            if not sides[right]:
+                picks.setdefault('rejections', {})[key] = {}
                 continue
-            for right, key in [('C', 'call'), ('P', 'put')]:
-                choice, _ = choose_option(sides[right], right, spot, quotes.get,
-                                          snapshot['participationRate'], snapshot['mode'], quantity=quantity)
-                picks[key] = choice['symbol'] if choice else None
-            break
+            if not series or series[0][0].time != source['time']:
+                picks.setdefault('rejections', {})[key] = {'UNDERLYING_MINUTE_MISSING': len(sides[right])}
+                continue
+            spot, quotes = series[0]
+            reasons = Counter()
+            choice, _ = choose_option(sides[right], right, spot, quotes.get, snapshot['participationRate'],
+                                      snapshot['mode'], quantity=quantity, rejections=reasons)
+            if choice:
+                picks[key] = choice['symbol']
+            else:
+                picks.setdefault('rejections', {})[key] = reasons
         return picks
     picks, fallback, waiting = {}, {}, []
     for right, key in [('C', 'call'), ('P', 'put')]:

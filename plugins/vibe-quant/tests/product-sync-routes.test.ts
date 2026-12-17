@@ -195,6 +195,16 @@ test(
       asOf: time + 60,
       call: null,
       put: null,
+      participationRate: 0.1,
+      rejections: {
+        call: { INSUFFICIENT_VOLUME: 1 },
+        put: { OPTION_MINUTE_MISSING: 1 },
+      },
+    });
+    optionBars = [bar(call, 75, time, 0), bar(put, 10, time, 100)];
+    assert.deepEqual((await read(signal)).rejections, {
+      call: { NO_TRADES: 1 },
+      put: { BELOW_INTRINSIC: 1 },
     });
     optionBars = [bar(call, 75, time, 100), bar(put, 75, time, 100)];
     assert.deepEqual(await read(signal), {
@@ -213,6 +223,10 @@ test(
       asOf: time + 60,
     });
     spotBars = [];
+    assert.deepEqual(await read(signal), {
+      available: true,
+      waitingFor: index,
+    });
     assert.deepEqual((await read()).fallback?.call, {
       basis: 'futures_strike',
       asOf: time + 60,
@@ -563,6 +577,27 @@ test(
           put,
           fallback: { put: { basis: 'futures_strike', asOf: minute + 660 } },
         });
+        const execution = (quantity: number) =>
+          readOptionPreview(
+            products,
+            store,
+            calculate,
+            'reader',
+            source,
+            'time_value_third',
+            new AbortController().signal,
+            { time: minute + 665, quantity },
+          );
+        assert.equal((await execution(2)).waitingFor, 'SSE.000852');
+        await store.write('tqsdk', [], [bar('SSE.000852', 5050, minute + 600)]);
+        assert.deepEqual((await execution(2)).rejections?.put, {
+          OPTION_MINUTE_MISSING: 1,
+        });
+        await store.write('tqsdk', [], [bar(put, 75, minute + 600)]);
+        assert.deepEqual((await execution(3)).rejections?.put, {
+          INSUFFICIENT_VOLUME: 1,
+        });
+        assert.equal((await execution(2)).put, put);
         const commodity = {
           ...live,
           symbol: 'SHFE.au2612C700',

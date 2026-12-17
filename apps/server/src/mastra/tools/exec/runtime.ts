@@ -1,4 +1,5 @@
 import { setImmediate as yieldLoop } from 'node:timers/promises';
+import { FilesystemError } from '@mastra/core/workspace';
 import {
   getQuickJS,
   type QuickJSDeferredPromise,
@@ -104,8 +105,17 @@ export async function runExec(options: Options) {
                   )
                 : deserialize(value);
               try {
-                if (rejected) deferred.reject(handle);
-                else deferred.resolve(handle);
+                if (rejected) {
+                  if (value instanceof FilesystemError) {
+                    const code = vm.newString(value.code);
+                    try {
+                      vm.setProp(handle, 'code', code);
+                    } finally {
+                      code.dispose();
+                    }
+                  }
+                  deferred.reject(handle);
+                } else deferred.resolve(handle);
               } finally {
                 handle.dispose();
               }

@@ -66,8 +66,13 @@ def catalog_option(meta, source, fees, calendar):
     return Instrument(kind='option', price_tick=meta['priceTick'], multiplier=multiple, fees=fees, **asdict(terms))
 
 
-def choose_option(instruments, right, reference, minute, participation_rate, mode, *, indicative=False, quantity=1):
+def choose_option(instruments, right, reference, minute, participation_rate, mode, *, indicative=False, quantity=1,
+                  rejections=None):
     """Rank one side of a chain using only bars from the reference's completed minute."""
+    def reject(reason):
+        if rejections is not None:
+            rejections[reason] += 1
+
     candidates = []
     spots = {reference.symbol: reference}
     for item in instruments:
@@ -75,20 +80,33 @@ def choose_option(instruments, right, reference, minute, participation_rate, mod
         if not item.tradable or item.option_right != right or (item.expiry_day and item.expiry_day < reference.trading_day):
             continue
         bar = minute(symbol)
-        if not bar or bar.close <= 0 or bar.volume <= 0 or bar.day_volume is None:
+        if not bar:
+            reject('OPTION_MINUTE_MISSING')
+            continue
+        if bar.volume <= 0:
+            reject('NO_TRADES')
+            continue
+        if bar.close <= 0:
+            reject('INVALID_PREMIUM')
+            continue
+        if bar.day_volume is None:
+            reject('DAY_VOLUME_MISSING')
             continue
         low_volume = floor(bar.volume * participation_rate) < quantity
         if low_volume and not indicative:
+            reject('INSUFFICIENT_VOLUME')
             continue
         underlying = item.option_underlying
         if underlying not in spots:
             spots[underlying] = minute(underlying)
         spot = spots[underlying]
         if not spot or spot.close <= 0:
+            reject('UNDERLYING_MINUTE_MISSING')
             continue
         intrinsic = max(0., (spot.close - item.strike) * (1 if right == 'C' else -1))
         below_intrinsic = intrinsic > bar.close
         if below_intrinsic and not indicative:
+            reject('BELOW_INTRINSIC')
             continue
         share = (bar.close - intrinsic) / bar.close
         expiry_week = bool(item.expiry_day and

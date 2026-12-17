@@ -5,6 +5,7 @@ import type { EntityManager } from 'typeorm';
 import type { PluginContext } from '@app/plugin-sdk/server';
 import type { DemoPending, PaperFill, PaperSide } from '../../paper-trading.js';
 import {
+  paperFutureProduct,
   paperLedger,
   paperMaxLeverage,
   paperPosition,
@@ -20,10 +21,16 @@ import {
   fills,
   groups,
   lockPaperAccount,
+  paperOrderQuote,
   TradeError,
   type PaperMarket,
 } from './orders.js';
 import { mainFutureSymbol } from './main-future.js';
+import {
+  readOptionMarket,
+  waitForWebhookOption,
+  WebhookOptionError,
+} from './webhook-option.js';
 import { paperOrderMessages } from '../../paper-order-messages.js';
 
 const eventId = z.string().trim().min(1).max(128);
@@ -117,6 +124,58 @@ async function closingPosition(
   return paperPosition([lot]);
 }
 
+async function prepareOption(
+  market: PaperMarket,
+  select: SelectPaperOption,
+  owner: string,
+  event: Extract<Event, { action: 'open' }>,
+  signal: AbortSignal,
+) {
+  if (
+    !paperFutureProduct(event.symbol) ||
+    event.leverage !== undefined ||
+    !validPaperSize({ kind: 'option', symbol: event.symbol }, event.quantity)
+  )
+    throw new TradeError('PAPER_INVALID_ORDER');
+  const time = Date.now() / 1000;
+  const source = await mainFutureSymbol(market, event.symbol, time).catch(
+    (error) => {
+      if (
+        !(error instanceof TradeError) ||
+        error.message !== 'PAPER_UNTRADEABLE'
+      )
+        throw error;
+      throw new WebhookOptionError(
+        'MAIN_CONTRACT_UNAVAILABLE',
+        `${event.symbol} 缺少有效的主力合约映射或最新报价。`,
+        undefined,
+        error.message,
+      );
+    },
+  );
+  signal.throwIfAborted();
+  const symbol = await select(
+    owner,
+    source,
+    event.side,
+    event.quantity,
+    time,
+    signal,
+  );
+  signal.throwIfAborted();
+  if (!symbol)
+    throw new WebhookOptionError(
+      'NO_VALID_CONTRACTS',
+      `${source} 没有符合选约条件的期权。`,
+    );
+  const observation = await paperOrderQuote(
+    market,
+    marketEngine(market.config, symbol),
+    symbol,
+  );
+  return { symbol, observation };
+}
+
 async function submit(
   tx: EntityManager,
   market: PaperMarket,
@@ -157,6 +216,18 @@ async function submit(
     !event.symbol.startsWith('KQ.m@')
   )
     throw new TradeError('PAPER_INVALID_ORDER');
+  if (
+    event.action === 'open' &&
+    event.symbol.startsWith('BINANCE.') !==
+      (owned.settings.accountType === 'crypto')
+  )
+    throw new TradeError('PAPER_ACCOUNT_TYPE_MISMATCH');
+  const option =
+    event.action === 'open' && event.contract === 'option'
+      ? await readOptionMarket(signal, () =>
+          prepareOption(market, select, owner, event, signal),
+        )
+      : undefined;
   const ledger = paperLedger(await accountFills(tx, group));
   const id = randomUUID();
   const order = { tx, market, groupId: group, owned, ledger };
@@ -170,35 +241,34 @@ async function submit(
       input: { id, entryId: position.entry.id, quantity: event.quantity },
     });
   } else {
-    const crypto = event.symbol.startsWith('BINANCE.');
-    if (crypto !== (owned.settings.accountType === 'crypto'))
-      throw new TradeError('PAPER_ACCOUNT_TYPE_MISMATCH');
-    const time = Date.now() / 1000;
-    symbol = await mainFutureSymbol(market, event.symbol, time);
-    let side = event.side;
-    if (event.contract === 'option') {
-      const option = await select(
-        owner,
-        symbol,
-        side,
-        event.quantity,
-        time,
-        signal,
-      );
-      if (!option) throw new TradeError('WEBHOOK_OPTION_UNAVAILABLE');
-      symbol = option;
-      side = 'long';
-    }
+    symbol =
+      option?.symbol ??
+      (await mainFutureSymbol(market, event.symbol, Date.now() / 1000));
+    if (option) signal.throwIfAborted();
     result = await executePaperOrder({
       ...order,
+      observation: option?.observation,
       input: {
         id,
         symbol,
-        side,
+        side: option ? 'long' : event.side,
         quantity: event.quantity,
         leverage: event.leverage,
         engine: marketEngine(market.config, symbol),
       },
+    }).catch((error) => {
+      if (
+        !option ||
+        !(error instanceof TradeError) ||
+        error.message !== 'PAPER_QUOTE_UNAVAILABLE'
+      )
+        throw error;
+      throw new WebhookOptionError(
+        'OPTION_QUOTE_UNAVAILABLE',
+        `已选中 ${symbol}，但没有可成交的实时报价。`,
+        undefined,
+        error.message,
+      );
     });
   }
   if ('pending' in result && event.quantity !== undefined) {
@@ -261,17 +331,15 @@ export function paperWebhookReceiver(
       );
     try {
       const market = get();
-      const { result, symbol } = await context.database.transaction((tx) =>
-        submit(
-          tx,
-          market,
-          select,
-          account.owner,
-          group,
-          parsed.data,
-          request.signal,
-        ),
-      );
+      const event = parsed.data;
+      const attempt = (signal: AbortSignal) =>
+        context.database.transaction((tx) =>
+          submit(tx, market, select, account.owner, group, event, signal),
+        );
+      const { result, symbol } =
+        event.action === 'open' && event.contract === 'option'
+          ? await waitForWebhookOption(request.signal, attempt)
+          : await attempt(request.signal);
       const receipt =
         'pending' in result ? await market.demo!.finish(result) : result;
       const info = {
@@ -288,6 +356,8 @@ export function paperWebhookReceiver(
             price: receipt.price,
           });
     } catch (error) {
+      if (error instanceof WebhookOptionError)
+        return Response.json(error.response(), { status: error.status });
       if (!(error instanceof TradeError)) throw error;
       return Response.json(
         { code: error.message, message: paperOrderMessages[error.message] },

@@ -83,6 +83,7 @@ plugins/vibe-quant/**/__pycache__/
 !plugins/vibe-quant/tests/market-positions.test.ts
 !plugins/vibe-quant/tests/paper-trading.test.ts
 !plugins/vibe-quant/tests/paper-webhook.test.ts
+!plugins/vibe-quant/tests/webhook-option.test.ts
 !plugins/vibe-quant/tests/position-valuation.test.ts
 !scripts/quant-market-positions-browser.test.mjs
 
@@ -134,6 +135,7 @@ plugins/vibe-quant/**/__pycache__/
 !scripts/transcription.test.ts
 !scripts/web-fetch-lifecycle.test.ts
 !apps/server/src/modules/tools/exec-background.test.ts
+!apps/server/src/modules/tools/exec-filesystem.test.ts
 !apps/server/src/modules/tools/exec-command-background.test.ts
 !apps/server/src/modules/threads/browser-proxy.test.ts
 !apps/server/src/modules/threads/browser-close.test.ts

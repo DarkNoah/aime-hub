@@ -109,6 +109,12 @@ export async function removePersonalWorkspace(
   await rm(directory, { recursive: true, force: true });
 }
 
+// Keep these native Mastra tools out of the catalog. In exec, the application's
+// read_file permission covers both file contents and filesystem metadata.
+function workspaceReadTool(name: string) {
+  return { name, enabled: false, execPermission: 'read_file' } as const;
+}
+
 export function getWorkspace(
   root: string,
   userId: string,
@@ -232,11 +238,7 @@ export function getWorkspace(
           // enabled: false,
           name: 'write_file',
         },
-        [WORKSPACE_TOOLS.FILESYSTEM.READ_FILE]: {
-          // The application read_file combines native text reads with OCR.
-          enabled: false,
-          name: 'read_file',
-        },
+        [WORKSPACE_TOOLS.FILESYSTEM.READ_FILE]: workspaceReadTool('read_file'),
         [WORKSPACE_TOOLS.FILESYSTEM.EDIT_FILE]: {
           // enabled: false,
           name: 'edit_file',
@@ -245,14 +247,9 @@ export function getWorkspace(
           // enabled: false,
           name: 'grep',
         },
-        [WORKSPACE_TOOLS.FILESYSTEM.LIST_FILES]: {
-          enabled: false,
-          name: 'list_files',
-        },
-        [WORKSPACE_TOOLS.FILESYSTEM.FILE_STAT]: {
-          enabled: false,
-          name: 'file_stat',
-        },
+        [WORKSPACE_TOOLS.FILESYSTEM.LIST_FILES]:
+          workspaceReadTool('list_files'),
+        [WORKSPACE_TOOLS.FILESYSTEM.FILE_STAT]: workspaceReadTool('file_stat'),
         [WORKSPACE_TOOLS.FILESYSTEM.MKDIR]: {
           enabled: false,
           name: 'mkdir',
