@@ -162,6 +162,18 @@ test('a model with toolCall=false can read files and publish a live command that
   assert.equal(announced, true);
   assert.deepEqual(snapshot.backgroundTasks, []);
   const command = snapshot.commandSessions![0];
+  const overview = await service.getThreadOverview('alice', thread.id);
+  assert.ok(overview.commandSessions?.length);
+  assert.equal('cmd' in overview.commandSessions[0], false);
+  assert.deepEqual(
+    await service.taskDetail(
+      'alice',
+      thread.id,
+      'command',
+      String(command.sessionId),
+    ),
+    command,
+  );
   const output: string[] = [];
   const detach = await service.subscribeCommandOutput(
     'alice',
@@ -258,7 +270,22 @@ test(
       task = await read();
     }
     assert.equal(task?.status, 'running');
-    assert.equal(task.args.cmd, cmd);
+    assert.equal('args' in task, false);
+    const detail = async () => {
+      const value = await service.taskDetail(
+        'alice',
+        thread.id,
+        'background',
+        task.id,
+      );
+      assert.ok('args' in value);
+      return value;
+    };
+    assert.equal((await detail()).args.cmd, cmd);
+    await assert.rejects(
+      service.taskDetail('bob', thread.id, 'background', task.id),
+      /THREAD_NOT_FOUND/,
+    );
     await assert.rejects(
       service.subscribeCommandOutput('bob', thread.id, task.id, () => {}),
       { code: 'THREAD_NOT_FOUND' },
@@ -285,7 +312,7 @@ test(
     assert.equal(output, '开始结束');
     assert.equal(exitCode, 0);
     assert.equal(
-      commandOutputSchema.parse((await read())?.result).output,
+      commandOutputSchema.parse((await detail()).result).output,
       output,
     );
   },

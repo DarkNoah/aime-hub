@@ -1,3 +1,4 @@
+import type { ToolDisplayConfig } from '@app/plugin-sdk/tools';
 import type { ToolsInput } from '@mastra/core/agent';
 import {
   normalizeToolId,
@@ -29,10 +30,11 @@ export type {
   ToolBuilder,
 } from './types.js';
 
-type ToolDefinition = BaseTool<ToolDependencies> & {
-  readonly id: string;
-  parseConfig(input: unknown): ToolConfig;
-};
+type ToolDefinition = BaseTool<ToolDependencies> &
+  ToolDisplayConfig & {
+    readonly id: string;
+    parseConfig(input: unknown): ToolConfig;
+  };
 
 /** Application registrations must inherit the common construction contract. */
 export function registerTools(tools: Record<string, ToolDefinition>) {
@@ -47,6 +49,10 @@ export function registerTools(tools: Record<string, ToolDefinition>) {
   return registry;
 }
 const registry = registerTools(applicationTools);
+
+export function registeredToolDisplay(name: string) {
+  return registry.get(normalizeToolId(name));
+}
 
 /** Display policy applies to persisted calls even when execution is disabled. */
 export function isToolForceRendered(name: string): boolean {

@@ -1,3 +1,9 @@
+import { defaultToolDisplay, type ToolDisplayConfig } from './tool-display.js';
+export {
+  defaultToolDisplay,
+  displayFields,
+  type ToolDisplayConfig,
+} from './tool-display.js';
 import type { ToolsInput } from '@mastra/core/agent';
 import type { ToolExecutionContext } from '@mastra/core/tools';
 import { z } from 'zod';
@@ -157,15 +163,20 @@ export abstract class ConfiguredTool<
   readonly id: string;
   readonly ids: readonly string[];
   readonly description: string;
+  readonly category: ToolDisplayConfig['category'];
+  readonly displayDescription: ToolDisplayConfig['displayDescription'];
 
   constructor(
     protected readonly tool: RegisteredTool,
     readonly kind: K = 'builtin' as K,
+    display: ToolDisplayConfig = defaultToolDisplay(tool.id),
   ) {
     super();
     if (kind !== 'builtin' && tool.id !== kind)
       throw new Error(`Invalid tool configuration kind: ${tool.id} (${kind})`);
     this.id = tool.id;
+    this.category = display.category;
+    this.displayDescription = display.displayDescription;
     this.ids = [tool.id];
     this.description =
       ('description' in tool ? tool.description?.split('\n')[0] : undefined) ??

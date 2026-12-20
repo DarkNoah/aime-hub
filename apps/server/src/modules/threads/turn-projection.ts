@@ -1,9 +1,7 @@
-import { createHash } from 'node:crypto';
 import { isToolUIPart, type UIMessage } from 'ai';
-import {
-  TOOL_GROUP_PAGE_SIZE,
-  type ChatToolGroup,
-} from '@aime/shared/chat-turns';
+import type { ChatToolSummaryPart } from '@aime/shared/chat-turns';
+import type { ToolDisplayConfig } from '@app/plugin-sdk/tools';
+import { toolDisplay, toolDisplayConfig } from '../tools/display.js';
 import type { ToolResponse } from '@aime/shared/threads';
 import { getToolDisplayState } from '@aime/shared/tool-status';
 import { getMessageCompression } from '@aime/shared/message-compression';
@@ -14,6 +12,7 @@ type Part = UIMessage['parts'][number];
 type ToolPart = Extract<Part, { toolCallId: string }>;
 
 export type TurnProjectionOptions = {
+  toolDisplay?: (name: string) => ToolDisplayConfig | undefined;
   forceRender?: (toolName: string) => boolean;
   threadId?: string;
   askUserResponses?: ReadonlyMap<string, ToolResponse>;
@@ -31,6 +30,7 @@ const historicalDisplayTools = new Set([
   'video_gen',
   'speech',
   'ask_user',
+  'submit_plan',
   'intelligent_ui',
   'request_authorization',
 ]);
@@ -82,10 +82,7 @@ function mediaOutput(
   context: ProjectionContext,
 ) {
   const output = record(part.output);
-  if (!output)
-    return typeof part.output === 'string' && part.output.startsWith('data:')
-      ? undefined
-      : part.output;
+  if (!output) return undefined;
   const name = toolName(part);
   const path =
     typeof output.file_path === 'string' ? output.file_path : undefined;
@@ -105,13 +102,20 @@ function mediaOutput(
     'status',
     'playback_id',
   ]);
+  if (
+    name === 'speech' &&
+    output.status === 'queued' &&
+    typeof output.text === 'string'
+  )
+    result.text = output.text;
   if (!Array.isArray(output.content)) return result;
   result.content = output.content.flatMap((value, index) => {
     const item = record(value);
     if (!item) return [];
     if (item.type === 'text') {
       // Successful generated-media cards already show the file and metadata.
-      return output.ok === false || output.isError === true
+      return name === 'speech' &&
+        (output.ok === false || output.isError === true)
         ? [pick(item, ['type', 'text'])]
         : [];
     }
@@ -136,10 +140,10 @@ function mediaOutput(
     if (!url) return context.threadId ? [] : [item];
     return [
       {
-        type: name === 'image_gen' ? 'image' : 'file',
+        type: name === 'image_gen' || item.type === 'image' ? 'image' : 'file',
         mimeType:
           mime ??
-          (name === 'image_gen'
+          (name === 'image_gen' || item.type === 'image'
             ? 'image/*'
             : name === 'video_gen'
               ? 'video/mp4'
@@ -192,8 +196,14 @@ function displayedTool(
     output = undefined;
     approval = { id: response.id, approved: false, reason: response.reason };
   }
-  if (name === 'image_gen' || name === 'video_gen') {
-    input = {};
+  const config = context.toolDisplay?.(name) ?? toolDisplayConfig(name);
+  // A plugin can also opt into a non-media card that needs its own fields.
+  const media =
+    name === 'image_gen' ||
+    name === 'video_gen' ||
+    (name.startsWith('plugin_') && config.category === 'generate');
+  if (media) {
+    input = undefined;
     output = mediaOutput(part, messageId, context);
   } else if (name === 'speech') {
     input = pick(record(input), [
@@ -204,27 +214,6 @@ function displayedTool(
       'speed',
     ]);
     output = mediaOutput(part, messageId, context);
-  } else if (name.startsWith('plugin_') && context.threadId) {
-    const result = record(output);
-    if (Array.isArray(result?.content)) {
-      output = {
-        ...result,
-        content: result.content.map((value, index) => {
-          const item = record(value);
-          if (!item || !inlineToolMedia(item)) return value;
-          return {
-            ...pick(item, [
-              'type',
-              'mimeType',
-              'mediaType',
-              'filename',
-              'text',
-            ]),
-            url: mediaUrl(context, messageId, part.toolCallId, index),
-          };
-        }),
-      };
-    }
   } else if (name === 'intelligent_ui') {
     input = Object.fromEntries(
       Object.entries(
@@ -238,9 +227,17 @@ function displayedTool(
     toolCallId: part.toolCallId,
     state,
     forceRender: true,
+    ...(media
+      ? {
+          ...toolDisplay(name, part.input, config),
+          revision: partRevision(part).slice(0, 16),
+        }
+      : {}),
     ...(input !== undefined ? { input } : {}),
     ...(output !== undefined ? { output } : {}),
-    ...(part.errorText !== undefined ? { errorText: part.errorText } : {}),
+    ...(!media && part.errorText !== undefined
+      ? { errorText: part.errorText }
+      : {}),
     ...(approval ? { approval } : {}),
   } as ToolPart;
   let contexts = displayParts.get(part);
@@ -249,111 +246,54 @@ function displayedTool(
   return displayed;
 }
 
-type HiddenPart = { message: UIMessage; part: Part; index: number };
-export type ProjectedToolGroup = {
-  summary: ChatToolGroup & { pageRevisions: string[] };
-  messages: UIMessage[];
-};
-
-function groupId(first: HiddenPart) {
-  return isToolUIPart(first.part)
-    ? first.part.toolCallId
-    : `${first.message.id}:${first.index}`;
-}
-
-function toolGroup(parts: HiddenPart[], page?: number): ProjectedToolGroup {
-  const start = page === undefined ? 0 : page * TOOL_GROUP_PAGE_SIZE;
-  const end = page === undefined ? parts.length : start + TOOL_GROUP_PAGE_SIZE;
-  const calls = new Map<string, keyof ChatToolGroup['statusCounts']>();
-  const messages: UIMessage[] = [];
-  const pageRevisions: string[] = [];
-  let hash = createHash('sha256');
-  for (const [index, { message, part }] of parts.entries()) {
-    hash.update(JSON.stringify([message.id, partRevision(part)]));
-    if (
-      (index + 1) % TOOL_GROUP_PAGE_SIZE === 0 ||
-      index === parts.length - 1
-    ) {
-      pageRevisions.push(hash.digest('hex'));
-      if (index < parts.length - 1) hash = createHash('sha256');
-    }
-    if (isToolUIPart(part)) {
-      const state = getToolDisplayState(part.state, part.output);
-      const failed = state === 'output-error' || state === 'output-denied';
-      // Repeated snapshots of a call contribute only its latest state.
-      calls.set(
-        part.toolCallId,
-        failed
-          ? 'failed'
-          : part.state === 'output-available'
-            ? 'success'
-            : 'running',
-      );
-    }
-    if (index < start || index >= end) continue;
-    if (messages.at(-1)?.id === message.id) messages.at(-1)!.parts.push(part);
-    else messages.push({ ...message, parts: [part] });
-  }
-  const statusCounts = { success: 0, failed: 0, running: 0 };
-  for (const state of calls.values()) statusCounts[state]++;
+function toolSummary(
+  part: ToolPart,
+  options: TurnProjectionOptions,
+): ChatToolSummaryPart {
+  const name = toolName(part);
   return {
-    summary: {
-      id: groupId(parts[0]),
-      count: calls.size,
-      statusCounts,
-      revision:
-        pageRevisions.length === 1
-          ? pageRevisions[0]
-          : createHash('sha256').update(pageRevisions.join('')).digest('hex'),
-      pageRevisions,
-      state:
-        statusCounts.running > 0
-          ? 'running'
-          : statusCounts.failed > 0
-            ? 'failed'
-            : 'completed',
+    type: 'data-tool-summary',
+    data: {
+      name,
+      toolCallId: part.toolCallId,
+      ...toolDisplay(name, part.input, options.toolDisplay?.(name)),
+      state: getToolDisplayState(part.state, part.output, name),
+      revision: partRevision(part).slice(0, 16),
     },
-    messages,
   };
 }
 
-type VisiblePart = {
-  messageId: string;
-  part: Extract<Part, { type: 'text' }> | ToolPart;
-};
+function taskCompletion(part: Extract<Part, { type: `data-${string}` }>) {
+  const data = record(part.data);
+  if (typeof data?.toolName !== 'string') return;
+  return {
+    type: part.type,
+    data: {
+      toolName: data.toolName,
+      taskId: typeof data.taskId === 'string' ? data.taskId : undefined,
+      state: getToolDisplayState(
+        'output-available',
+        data.result,
+        data.toolName,
+      ),
+    },
+  };
+}
 
-/** The overview and detail locators must split groups at exactly the same boundaries. */
-function* turnSegments(
+/** Legacy message views keep their page boundaries but never preload call payloads. */
+export function summarizeMessageTools(
   messages: readonly UIMessage[],
-  forceRender = (name: string) => historicalDisplayTools.has(name),
-): Generator<HiddenPart[] | VisiblePart> {
-  let hidden: HiddenPart[] = [];
-  for (const message of messages) {
-    if (message.role !== 'assistant') {
-      if (hidden.length) yield hidden;
-      hidden = [];
-      continue;
-    }
-    for (const [index, part] of message.parts.entries()) {
-      if (part.type === 'text' && !part.text.trim()) continue;
-      if (
-        part.type === 'text' ||
-        (isToolUIPart(part) && forceRender(toolName(part)))
-      ) {
-        if (hidden.length) yield hidden;
-        hidden = [];
-        yield { messageId: message.id, part };
-      } else if (
-        isToolUIPart(part) ||
-        (part.type === 'file' && part.mediaType.startsWith('image/')) ||
-        getMessageCompression(part) !== null ||
-        (part.type === 'data-background-task-completed' &&
-          typeof record(part.data)?.toolName === 'string')
-      )
-        hidden.push({ message, part, index });
-    }
-  }
-  if (hidden.length) yield hidden;
+  options: TurnProjectionOptions = {},
+) {
+  return messages.map((message) => ({
+    ...message,
+    parts: message.parts.map((part) => {
+      if (isToolUIPart(part)) return toolSummary(part, options);
+      if (part.type === 'data-background-task-completed')
+        return taskCompletion(part) ?? { type: part.type, data: {} };
+      return part;
+    }),
+  }));
 }
 
 export function projectTurn(
@@ -361,32 +301,58 @@ export function projectTurn(
   context: ProjectionContext,
 ) {
   const parts: Part[] = [];
-  const groups: ProjectedToolGroup[] = [];
-  for (const segment of turnSegments(messages, context.forceRender)) {
-    if (Array.isArray(segment)) {
-      const group = toolGroup(segment);
-      groups.push(group);
-      parts.push({ type: 'data-tool-group', data: group.summary });
-    } else {
-      const { part, messageId } = segment;
-      parts.push(
-        part.type === 'text'
-          ? { type: 'text', text: part.text, state: part.state ?? 'done' }
-          : displayedTool(part, messageId, context),
-      );
+  const positions = new Map<string, number>();
+  const forceRender =
+    context.forceRender ?? ((name: string) => historicalDisplayTools.has(name));
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    for (const [index, part] of message.parts.entries()) {
+      if (isToolUIPart(part)) {
+        const visible = forceRender(toolName(part))
+          ? displayedTool(part, message.id, context)
+          : toolSummary(part, context);
+        // Replays can publish several states of one call. Keep its original position.
+        const position = positions.get(part.toolCallId);
+        if (position !== undefined) parts[position] = visible;
+        else positions.set(part.toolCallId, parts.push(visible) - 1);
+      } else if (part.type === 'text' && part.text.trim()) {
+        parts.push({
+          type: 'text',
+          text: part.text,
+          state: part.state ?? 'done',
+        });
+      } else if (part.type === 'data-background-task-completed') {
+        const completion = taskCompletion(part);
+        if (completion) parts.push(completion);
+      } else if (part.type === 'file' && part.mediaType.startsWith('image/')) {
+        if (context.threadId && part.url.startsWith('data:')) {
+          const query = new URLSearchParams({
+            messageId: message.id,
+            partIndex: String(index),
+            ...(context.cursor ? { cursor: context.cursor } : {}),
+          });
+          parts.push({
+            ...part,
+            url: `/api/threads/${encodeURIComponent(context.threadId)}/turns/${encodeURIComponent(context.turnId)}/media?${query}`,
+          });
+        } else parts.push(part);
+      } else if (getMessageCompression(part)) parts.push(part);
     }
   }
-  return { parts, groups };
+  return { parts };
 }
 
-export function findToolGroup(
+/** Match the last snapshot selected by projectTurn, scoped to this assistant turn. */
+export function findToolCall(
   messages: readonly UIMessage[],
-  id: string,
-  forceRender?: TurnProjectionOptions['forceRender'],
-  page?: number,
+  toolCallId: string,
 ) {
-  for (const segment of turnSegments(messages, forceRender)) {
-    if (Array.isArray(segment) && groupId(segment[0]) === id)
-      return toolGroup(segment, page);
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.role !== 'assistant') continue;
+    for (let j = message.parts.length - 1; j >= 0; j--) {
+      const part = message.parts[j];
+      if (isToolUIPart(part) && part.toolCallId === toolCallId) return part;
+    }
   }
 }

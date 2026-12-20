@@ -142,13 +142,14 @@ export class ThreadBrowsers {
     id: string,
     userId: string,
     listener: (event: BrowserEvent) => void,
+    videoActive?: () => boolean,
   ) {
     const key = this.key(id, userId);
     let unsubscribe: (() => void) | undefined;
     const update = () => {
       unsubscribe?.();
       const session = this.get(id, userId);
-      unsubscribe = session?.subscribe(listener);
+      unsubscribe = session?.subscribe(listener, videoActive);
       if (!session) listener({ type: 'state', state: emptyBrowserState });
     };
     let watchers = this.watchers.get(key);

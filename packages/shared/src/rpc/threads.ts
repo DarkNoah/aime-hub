@@ -19,13 +19,15 @@ import {
   type ThreadSearchPage,
   type ThreadSummary,
   type MessagePage,
+  type ThreadBackgroundTask,
+  type ThreadCommandSession,
 } from '../threads.js';
 import type { UIMessage } from 'ai';
 import type {
   ChatTurnDetail,
   ChatTurnPage,
   ChatTurnSnapshot,
-  ChatToolGroupDetail,
+  ChatToolDetail,
 } from '../chat-turns.js';
 import { browserContract } from './browser.js';
 
@@ -107,7 +109,7 @@ export const threadsContract = {
       method: 'GET',
       path: '/threads/{threadId}',
       summary:
-        '读取线程状态和最近 20 轮展示消息，保留全部用户消息和助手文本，工具组展开时通过 toolGroup 加载详情；较早轮次通过 history 的 summary 视图读取',
+        '读取线程状态和最近 20 轮展示消息，保留全部用户消息和助手文本，点击工具时通过 toolDetail 加载单次调用详情；较早轮次通过 history 的 summary 视图读取',
       description:
         '一次性线程的创建方读取成功结果时可获得 resultReceipt。内置本机 API 脚本自动确认领取；直接调用 HTTP 时先保存所需结果，再提交回执。',
       inputStructure: 'detailed',
@@ -228,21 +230,38 @@ export const threadsContract = {
       }),
     )
     .output(type<ChatTurnDetail>()),
-  toolGroup: procedure
+  toolDetail: procedure
     .meta({ localApi: true })
     .route({
       method: 'GET',
-      path: '/threads/{threadId}/turns/{turnId}/groups/{groupId}',
-      summary: '按需分页读取连续工具组的详情，每页最多 20 个内容块',
+      path: '/threads/{threadId}/turns/{turnId}/tools/{toolCallId}',
+      summary: '按需读取单次工具调用的输入、输出和状态',
       inputStructure: 'detailed',
     })
     .input(
       z.object({
-        params: z.object({ threadId, turnId: id, groupId: z.string() }),
-        query: z.object({ cursor: z.string().optional(), page }),
+        params: z.object({ threadId, turnId: id, toolCallId: z.string() }),
+        query: z.object({ cursor: z.string().optional() }),
       }),
     )
-    .output(type<ChatToolGroupDetail>()),
+    .output(type<ChatToolDetail>()),
+  taskDetail: procedure
+    .route({
+      method: 'GET',
+      path: '/threads/{threadId}/task-detail',
+      summary: '预览后台任务或命令会话',
+      inputStructure: 'detailed',
+    })
+    .input(
+      z.object({
+        params: z.object({ threadId }),
+        query: z.object({
+          kind: z.enum(['background', 'command']),
+          id: z.string(),
+        }),
+      }),
+    )
+    .output(type<ThreadBackgroundTask | ThreadCommandSession>()),
   run: procedure
     .meta({ localApi: true })
     .route({

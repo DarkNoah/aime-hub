@@ -1,18 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isToolUIPart, type ToolUIPart, type UIMessage } from 'ai';
-import {
-  isChatToolGroupPart,
-  type ChatToolGroup,
-} from '@aime/shared/chat-turns';
+import { isChatToolSummaryPart } from '@aime/shared/chat-turns';
 import { getToolDisplayState } from '@aime/shared/tool-status';
+import { activeTurnState, groupTurns, summarizeTurn } from './turns.js';
+import { findToolCall } from './turn-projection.js';
 import {
-  activeTurnState,
-  getTurnToolGroup,
-  groupTurns,
-  summarizeTurn,
-} from './turns.js';
-import { isToolForceRendered } from '../tools/registry.js';
+  isToolForceRendered,
+  registeredToolDisplay,
+  registeredToolIds,
+} from '../tools/registry.js';
 
 type Part = UIMessage['parts'][number];
 const assistant = (id: string, parts: Part[]): UIMessage => ({
@@ -28,10 +25,26 @@ const tool = (id: string, output: unknown = 'large result'): Part => ({
   input: { path: 'example.txt' },
   output,
 });
-const groups = (parts: Part[]) =>
-  parts.flatMap((part) =>
-    part.type === 'data-tool-group' ? [part.data as ChatToolGroup] : [],
+const summaries = (parts: Part[]) =>
+  parts.filter(isChatToolSummaryPart).map((part) => part.data);
+
+test('each registered definition provides a display selector and a category', () => {
+  for (const id of registeredToolIds) {
+    const config = registeredToolDisplay(id)!;
+    assert.equal(typeof config.displayDescription, 'function', id);
+    assert.notEqual(config.category, 'other', id);
+  }
+  assert.equal(
+    registeredToolDisplay('read_file')?.displayDescription({
+      path: 'file.txt',
+    }),
+    'file.txt',
   );
+  assert.equal(
+    registeredToolDisplay('video_gen')?.displayDescription({ prompt: 'demo' }),
+    'demo',
+  );
+});
 
 test('display status recognizes explicit result errors and preserves raw tools and other states', () => {
   for (const output of [
@@ -105,7 +118,7 @@ test('registered display tools expose their definition flag without creating exe
     assert.equal(isToolForceRendered(name), false, name);
 });
 
-test('consecutive tools group across messages while reasoning stays out of the overview and details', () => {
+test('consecutive tools stay in order across messages while reasoning stays out of the overview and details', () => {
   const reasoning: Part = { type: 'reasoning', text: 'hidden reasoning' };
   const turn = {
     id: 'turn',
@@ -123,7 +136,14 @@ test('consecutive tools group across messages while reasoning stays out of the o
   const summary = summarizeTurn(turn);
   assert.deepEqual(
     summary.assistant?.parts.map((part) => part.type),
-    ['text', 'data-tool-group', 'text', 'data-tool-group', 'text'],
+    [
+      'text',
+      'data-tool-summary',
+      'data-tool-summary',
+      'text',
+      'data-tool-summary',
+      'text',
+    ],
   );
   assert.deepEqual(
     summary.assistant?.parts
@@ -131,25 +151,20 @@ test('consecutive tools group across messages while reasoning stays out of the o
       .map((part) => part.text),
     ['First update', 'Second update', 'Final answer'],
   );
-  const [first, second] = groups(summary.assistant!.parts);
-  assert.equal(first.id, 'one');
-  assert.equal(first.count, 2);
-  assert.equal(first.reasoningIndex, undefined);
-  assert.equal(first.reasoningOnly, undefined);
-  assert.equal(second.id, 'three');
-  assert.equal(second.count, 1);
-  assert.equal(second.reasoningIndex, undefined);
+  const calls = summaries(summary.assistant!.parts);
+  assert.deepEqual(
+    calls.map((item) => item.toolCallId),
+    ['one', 'two', 'three'],
+  );
+  assert.equal(calls[0].name, 'read_file');
+  assert.equal(calls[0].category, 'read');
+  assert.equal(calls[0].displayDescription, 'example.txt');
   assert.doesNotMatch(
     JSON.stringify(summary),
-    /hidden reasoning|large result|example.txt/,
+    /hidden reasoning|large result|"input"|"output"/,
   );
-  const detail = getTurnToolGroup(turn, first.id)!;
-  assert.deepEqual(detail.summary, first);
-  assert.deepEqual(
-    detail.messages.flatMap((message) => message.parts),
-    [tool('one'), tool('two')],
-  );
-  assert.equal(getTurnToolGroup(turn, 'missing'), undefined);
+  assert.deepEqual(findToolCall(turn.messages, 'two'), tool('two'));
+  assert.equal(findToolCall(turn.messages, 'missing'), undefined);
   assert.deepEqual(turn, original);
 });
 
@@ -213,9 +228,9 @@ test('reasoning creates no groups and cannot change the revision of tool details
       ]),
     ],
   };
-  const [first, second] = groups(summarizeTurn(next).assistant!.parts);
-  assert.equal(first.id, 'one');
-  assert.equal(first.state, 'completed');
+  const [first, second] = summaries(summarizeTurn(next).assistant!.parts);
+  assert.equal(first.toolCallId, 'one');
+  assert.equal(first.state, 'output-available');
   const changed = {
     ...next,
     messages: [
@@ -227,14 +242,14 @@ test('reasoning creates no groups and cannot change the revision of tool details
       ]),
     ],
   };
-  const [unchangedFirst, changedSecond] = groups(
+  const [unchangedFirst, changedSecond] = summaries(
     summarizeTurn(changed).assistant!.parts,
   );
   assert.equal(unchangedFirst.revision, first.revision);
   assert.notEqual(changedSecond.revision, second.revision);
 });
 
-test('tool states aggregate without leaking error or approval payloads', () => {
+test('tool states update without leaking error or approval payloads', () => {
   const failed: Part = {
     type: 'tool-command',
     toolCallId: 'failed',
@@ -250,14 +265,16 @@ test('tool states aggregate without leaking error or approval payloads', () => {
   };
   const snapshot = (parts: Part[]) =>
     summarizeTurn({ id: 'turn', messages: [assistant('a', parts)] });
-  assert.equal(groups(snapshot([failed]).assistant!.parts)[0].state, 'failed');
-  assert.equal(
-    groups(snapshot([failed, pending]).assistant!.parts)[0].state,
-    'running',
+  assert.deepEqual(
+    summaries(snapshot([failed, pending]).assistant!.parts).map(
+      (item) => item.state,
+    ),
+    ['output-error', 'input-available'],
   );
   assert.equal(
-    groups(snapshot([tool('error', { ok: false })]).assistant!.parts)[0].state,
-    'failed',
+    summaries(snapshot([tool('error', { ok: false })]).assistant!.parts)[0]
+      .state,
+    'output-error',
   );
   assert.doesNotMatch(
     JSON.stringify(snapshot([failed, pending])),
@@ -265,7 +282,7 @@ test('tool states aggregate without leaking error or approval payloads', () => {
   );
 });
 
-test('tool group counts classify mixed results before any detail is loaded', () => {
+test('tool summaries classify mixed results before any detail is loaded', () => {
   const completed = (
     id: string,
     output: unknown,
@@ -325,55 +342,53 @@ test('tool group counts classify mixed results before any detail is loaded', () 
       },
     ],
   });
-  const group = summary.assistant!.parts.find(isChatToolGroupPart)!.data;
-  assert.deepEqual(group.statusCounts, { success: 2, failed: 4, running: 2 });
-  assert.equal(group.count, 8);
-  assert.equal(group.state, 'running');
+  const calls = summaries(summary.assistant!.parts);
+  assert.deepEqual(
+    calls.map((call) => call.state),
+    [
+      'output-available',
+      'output-available',
+      'output-error',
+      'output-error',
+      'output-error',
+      'output-denied',
+      'input-streaming',
+      'input-available',
+    ],
+  );
+  assert.equal(calls[1].name, 'issue');
+  assert.equal(calls[1].displayDescription, 'view 1');
   assert.doesNotMatch(
     JSON.stringify(summary),
     /private failure detail|Still considering/,
   );
 });
 
-test('tool group counts use the latest state once per call and exclude reasoning', () => {
-  const pending: UIMessage['parts'][number] = {
+test('a repeated call keeps its first position with its latest state and details', () => {
+  const pending: Part = {
     type: 'tool-read_file',
-    toolCallId: 'same-call',
+    toolCallId: 'same',
     state: 'input-available',
     input: {},
   };
-  const reasoning: UIMessage['parts'][number] = {
-    type: 'reasoning',
-    text: 'Thinking',
-    state: 'streaming',
-  };
-  const groupFor = (parts: UIMessage['parts']) =>
-    summarizeTurn({
-      id: 'turn',
-      messages: [{ id: 'assistant', role: 'assistant', parts }],
-    }).assistant!.parts.find(isChatToolGroupPart)!.data;
-  assert.deepEqual(groupFor([pending]).statusCounts, {
-    success: 0,
-    failed: 0,
-    running: 1,
-  });
-  const completed = groupFor([
-    pending,
-    { ...pending, state: 'output-available', output: 'Finished' },
-  ]);
-  assert.equal(completed.count, 1);
-  assert.equal(completed.state, 'completed');
-  assert.deepEqual(completed.statusCounts, {
-    success: 1,
-    failed: 0,
-    running: 0,
-  });
-  const thinking = groupFor([tool('finished'), reasoning]);
-  assert.equal(thinking.state, 'completed');
-  assert.deepEqual(thinking.statusCounts, completed.statusCounts);
+  const messages = [
+    assistant('a', [pending, text('progress')]),
+    assistant('b', [tool('same')]),
+  ];
+  const summary = summarizeTurn({ id: 'turn', messages });
+  assert.equal(summary.toolCount, 1);
+  assert.deepEqual(
+    summary.assistant!.parts.map((part) => part.type),
+    ['data-tool-summary', 'text'],
+  );
+  assert.equal(
+    summaries(summary.assistant!.parts)[0].state,
+    'output-available',
+  );
+  assert.deepEqual(findToolCall(messages, 'same'), tool('same'));
 });
 
-test('force-rendered cards split tool groups and retain required interaction data', () => {
+test('force-rendered cards split tool sequences and retain required interaction data', () => {
   const ask: Part = {
     type: 'tool-ask_user',
     toolCallId: 'ask',
@@ -411,12 +426,12 @@ test('force-rendered cards split tool groups and retain required interaction dat
   assert.deepEqual(
     summary.assistant?.parts.map((part) => part.type),
     [
-      'data-tool-group',
+      'data-tool-summary',
       ask.type,
-      'data-tool-group',
+      'data-tool-summary',
       ui.type,
       auth.type,
-      'data-tool-group',
+      'data-tool-summary',
     ],
   );
   const visible = summary.assistant!.parts.filter(isToolUIPart);
@@ -478,10 +493,7 @@ test('large media and ordinary results produce small summaries with lazy authent
   });
   const serialized = JSON.stringify(summary);
   assert.ok(Buffer.byteLength(serialized) < 2500);
-  assert.doesNotMatch(
-    serialized,
-    /base64|private prompt|private reference|AAAA/,
-  );
+  assert.doesNotMatch(serialized, /base64|private reference|AAAA/);
   const media = summary.assistant!.parts.filter(isToolUIPart);
   const output = media[0].output as { content: { url: string }[] };
   assert.equal(
@@ -517,7 +529,7 @@ test('large media and ordinary results produce small summaries with lazy authent
   );
 });
 
-test('user boundaries preserve distinct user messages and prevent tool group merging', () => {
+test('user boundaries preserve distinct user messages and keep calls scoped', () => {
   const user = (id: string): UIMessage => ({
     id,
     role: 'user',
@@ -529,20 +541,20 @@ test('user boundaries preserve distinct user messages and prevent tool group mer
     user('two'),
     assistant('b', [tool('b')]),
   ]);
-  const summaries = turns.map((turn) => summarizeTurn(turn));
+  const turnsSummary = turns.map((turn) => summarizeTurn(turn));
   assert.deepEqual(
-    summaries.map((turn) => turn.user?.id),
+    turnsSummary.map((turn) => turn.user?.id),
     ['one', 'two'],
   );
   assert.deepEqual(
-    summaries.map((turn) =>
-      groups(turn.assistant!.parts).map((group) => group.id),
+    turnsSummary.map((turn) =>
+      summaries(turn.assistant!.parts).map((call) => call.toolCallId),
     ),
     [['a'], ['b']],
   );
 });
 
-test('streaming text updates reuse the unchanged large tool digest for groups and turn revisions', () => {
+test('streaming text updates reuse the unchanged large tool digest for calls and turn revisions', () => {
   let serialized = 0;
   const output = {
     get payload() {
@@ -558,7 +570,7 @@ test('streaming text updates reuse the unchanged large tool digest for groups an
   assert.equal(
     serialized,
     1,
-    'group and message revisions share the part digest',
+    'call and message revisions share the part digest',
   );
   const second = summarizeTurn({
     id: 'turn',
@@ -571,8 +583,8 @@ test('streaming text updates reuse the unchanged large tool digest for groups an
   );
   assert.notEqual(first.revision, second.revision);
   assert.equal(
-    groups(first.assistant!.parts)[0].revision,
-    groups(second.assistant!.parts)[0].revision,
+    summaries(first.assistant!.parts)[0].revision,
+    summaries(second.assistant!.parts)[0].revision,
   );
 });
 
@@ -611,45 +623,88 @@ test('streaming text updates reuse lightweight media projections without parsing
   assert.doesNotMatch(JSON.stringify(second), /AAAA/);
 });
 
-test('detail pages span assistant messages and only changed pages get new revisions', () => {
+test('dynamic inputs use bounded display fields, other arguments and task results stay private', () => {
   const messages = [
-    assistant(
-      'a',
-      Array.from({ length: 15 }, (_, i) => tool(String(i))),
-    ),
-    assistant(
-      'b',
-      Array.from({ length: 25 }, (_, i) => tool(String(i + 15))),
-    ),
+    assistant('a', [
+      {
+        type: 'dynamic-tool',
+        toolName: 'web_search',
+        toolCallId: 'web',
+        state: 'input-available',
+        input: { query: 'x'.repeat(1000), token: 'secret' },
+      },
+      {
+        type: 'tool-video_gen',
+        toolCallId: 'video',
+        state: 'input-available',
+        input: { prompt: 'a fox', media: [{ url: 'private-reference' }] },
+      },
+      {
+        type: 'data-background-task-completed',
+        data: { taskId: 'bg', toolName: 'exec', result: 'private-result' },
+      },
+      {
+        type: 'dynamic-tool',
+        toolName: 'mcp__service__lookup',
+        toolCallId: 'other',
+        state: 'input-available',
+        input: { password: 'secret' },
+      },
+    ]),
   ];
-  const turn = { id: 'turn', messages };
-  const first = getTurnToolGroup(turn, '0', {}, 0)!;
-  const second = getTurnToolGroup(turn, '0', {}, 1)!;
-  assert.deepEqual(
-    first.messages.map((m) => [m.id, m.parts.length]),
-    [
-      ['a', 15],
-      ['b', 5],
-    ],
+  const parts = summarizeTurn({ id: 'turn', messages }).assistant!.parts;
+  const [search, other] = summaries(parts);
+  assert.equal(search.category, 'search');
+  assert.equal(search.displayDescription.length, 240);
+  assert.equal(other.displayDescription, '');
+  assert.ok(
+    'displayDescription' in parts[1] && parts[1].displayDescription === 'a fox',
   );
-  assert.deepEqual(
-    second.messages.map((m) => [m.id, m.parts.length]),
-    [['b', 20]],
+  assert.doesNotMatch(
+    JSON.stringify(parts),
+    /secret|private-result|private-reference/,
   );
-  assert.deepEqual(first.summary.pageRevisions, second.summary.pageRevisions);
-  assert.deepEqual(
-    first.summary,
-    groups(summarizeTurn(turn).assistant!.parts)[0],
-  );
-  messages[1].parts[24] = tool('39', 'updated result');
-  const changed = getTurnToolGroup(turn, '0', {}, 1)!;
-  assert.notEqual(changed.summary.revision, second.summary.revision);
-  assert.equal(
-    changed.summary.pageRevisions[0],
-    first.summary.pageRevisions[0],
-  );
-  assert.notEqual(
-    changed.summary.pageRevisions[1],
-    second.summary.pageRevisions[1],
-  );
+});
+
+test('command exit codes, execution labels and error state survive the projection', () => {
+  const parts = [
+    tool('one', { exit_code: 1 }),
+    {
+      type: 'tool-exec_command',
+      toolCallId: 'two',
+      state: 'output-available',
+      input: { cmd: 'false' },
+      output: { exit_code: 1 },
+    },
+    {
+      type: 'tool-exec',
+      toolCallId: 'three',
+      state: 'input-available',
+      input: { code: 'await tools.read_file({path:"private-path"})' },
+    },
+    {
+      type: 'dynamic-tool',
+      toolName: 'mcp__search_service__write_file',
+      toolCallId: 'four',
+      state: 'input-available',
+      input: { path: 'saved.txt', content: 'private-content' },
+    },
+    {
+      type: 'tool-web_fetch',
+      toolCallId: 'five',
+      state: 'input-available',
+      input: { url: 'https://example.com/page?token=private-token' },
+    },
+  ] satisfies Part[];
+  const summary = summarizeTurn({
+    id: 'turn',
+    messages: [assistant('a', parts)],
+  });
+  const calls = summaries(summary.assistant!.parts);
+  assert.equal(calls[0].state, 'output-available');
+  assert.equal(calls[1].state, 'output-error');
+  assert.equal(calls[2].displayDescription, 'read_file');
+  assert.equal(calls[3].category, 'write');
+  assert.equal(calls[4].displayDescription, 'https://example.com/page');
+  assert.doesNotMatch(JSON.stringify(summary), /private-/);
 });

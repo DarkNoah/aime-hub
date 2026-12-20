@@ -49,7 +49,9 @@ export const taskWriteTool = new NativeTool(nativeTaskWrite);
 export const taskUpdateTool = new NativeTool(nativeTaskUpdate);
 export const taskCompleteTool = new NativeTool(nativeTaskComplete);
 export const taskCheckTool = new NativeTool(nativeTaskCheck);
-export const submitPlanTool = new NativeTool(nativeSubmitPlan);
+export const submitPlanTool = new NativeTool(nativeSubmitPlan, {
+  forceRender: true,
+});
 export const knowledgeSearch = new KnowledgeSearchTool();
 export const knowledge_list = new KnowledgeTool('knowledge_list');
 export const knowledge_create = new KnowledgeTool('knowledge_create');

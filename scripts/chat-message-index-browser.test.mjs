@@ -46,7 +46,7 @@ import '/src/index.css';
 const text = text => ({ type: 'text', state: 'done', text });
 function turn(n) {
   const id = 'turn-' + n;
-  const group = {type: 'data-tool-group', data: {id, revision:id, count:1, state:'completed', statusCounts:{success:1, failed:0, running:0}}};
+  const group = {type: 'data-tool-summary', data: {toolCallId:id, revision:id, name:'read_file', category:'read', displayDescription:'report.pdf', state:'output-available'}};
   const user = n === 3 ? '<attachment path="/.uploads/code/report.pdf" mimeType="application/pdf"></attachment>'
     : n + ' 请帮我整理本周项目进度，以及下周的工作计划。';
   return {id, revision:id, assetRevision:'', user:{id,role:'user',parts:[text(user)]},
@@ -132,6 +132,10 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><App/></ThemeP
     await active.waitFor();
     assert.equal(await markers.count(), 12);
     const rail = nav.locator('[data-slot="scroll-area-viewport"]');
+    await page.waitForFunction(() => {
+      const rail = document.querySelector('nav [data-slot="scroll-area-viewport"]')?.getBoundingClientRect();
+      return rail && Math.abs(rail.y + rail.height/2 - 340) < 2;
+    });
     const bounds = await rail.boundingBox();
     assert.ok(
       bounds.x < 24 && Math.abs(bounds.y + bounds.height / 2 - 340) < 2,

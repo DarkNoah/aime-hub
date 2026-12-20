@@ -151,8 +151,8 @@ plugins/vibe-quant/**/__pycache__/
 !apps/server/src/modules/threads/overview.test.ts
 !apps/server/src/modules/threads/turn-projection.test.ts
 !apps/server/src/modules/plugins/tool-display.test.ts
-!scripts/chat-tool-group-pages.test.ts
-!scripts/chat-tool-groups-browser.test.mjs
+!scripts/chat-tool-chain-browser.test.mjs
+!apps/web/src/components/chat/chat-messages.test.ts
 !scripts/chat-message-index-browser.test.mjs
 !scripts/skill-projects.test.ts
 !scripts/skill-layout-migration.test.ts
@@ -176,3 +176,5 @@ plugins/vibe-quant/**/__pycache__/
 !apps/server/src/modules/channels/*.test.ts
 !plugins/vibe-quant/tests/multi-engine.test.ts
 !apps/server/src/modules/threads/search.test.ts
+!scripts/browser-webrtc.test.mjs
+!apps/server/src/modules/threads/browser-video.test.ts

@@ -18,12 +18,16 @@ import { observeBrowserViewport } from './viewport';
 export function BrowserScreencast({
   resource,
   interactive = false,
+  preferVideo = false,
+  onVideoChange,
   fitViewport = false,
   onError,
   className,
 }: {
   resource: BrowserResource;
   interactive?: boolean;
+  preferVideo?: boolean;
+  onVideoChange?: (playing: boolean) => void;
   fitViewport?: boolean;
   onError?: (error: unknown) => void;
   className?: string;
@@ -32,6 +36,8 @@ export function BrowserScreencast({
   const state = useSyncExternalStore(resource.subscribe, resource.getSnapshot);
   const surface = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const video = useRef<HTMLVideoElement>(null);
+  const videoPlaying = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const viewport = useRef<BrowserFrame['viewport'] | null>(null);
   const [hasFrame, setHasFrame] = useState(false);
@@ -81,7 +87,7 @@ export function BrowserScreencast({
       const version = generation;
       const image = new Image();
       image.onload = () => {
-        if (!disposed && version === generation) {
+        if (!disposed && version === generation && !videoPlaying.current) {
           const node = canvas.current;
           const context = node?.getContext('2d');
           if (node && context) {
@@ -119,6 +125,69 @@ export function BrowserScreencast({
       stop();
     };
   }, [resource]);
+
+  useEffect(() => {
+    const node = video.current;
+    if (!node) return;
+    let disposed = false;
+    function detach() {
+      if (!node) return;
+      // Keep the last displayed picture until the first fallback JPEG decodes.
+      const surface = canvas.current;
+      if (
+        !disposed &&
+        videoPlaying.current &&
+        surface &&
+        node.readyState >= 2
+      ) {
+        surface.width = node.videoWidth;
+        surface.height = node.videoHeight;
+        surface.getContext('2d')?.drawImage(node, 0, 0);
+      }
+      node.onplaying = node.onerror = null;
+      node.srcObject = null;
+      node.hidden = true;
+      videoPlaying.current = false;
+      onVideoChange?.(false);
+    }
+    const unsubscribe = resource.subscribeVideo(
+      (current) => {
+        if (!current) {
+          detach();
+          return;
+        }
+        if (node.srcObject === current.stream && videoPlaying.current) {
+          viewport.current = current.viewport;
+          return;
+        }
+        node.onplaying = () => {
+          if (disposed || node.srcObject !== current.stream || !node.videoWidth)
+            return;
+          viewport.current = current.viewport;
+          videoPlaying.current = true;
+          node.hidden = false;
+          onVideoChange?.(true);
+          setHasFrame(true);
+          current.playing();
+        };
+        node.onerror = current.failed;
+        if (node.srcObject !== current.stream) {
+          node.srcObject = current.stream;
+          void node.play().catch(() => {
+            if (!disposed && node.srcObject === current.stream)
+              current.failed();
+          });
+        }
+      },
+      preferVideo,
+      (error) => errorRef.current?.(error),
+    );
+    return () => {
+      disposed = true;
+      unsubscribe();
+      detach();
+    };
+  }, [resource, preferVideo, onVideoChange]);
 
   useEffect(() => {
     const node = canvas.current;
@@ -163,7 +232,7 @@ export function BrowserScreencast({
           void resource
             .action({ kind: 'mouse', event: next })
             .catch((error: unknown) => errorRef.current?.(error));
-      }, 40);
+      }, 16);
     };
     node.addEventListener('wheel', wheel, { passive: false });
     return () => {
@@ -261,11 +330,13 @@ export function BrowserScreencast({
         moveTimer.current = null;
         if (latestMove.current && enabledRef.current) send(latestMove.current);
         latestMove.current = null;
-      }, 50);
+      }, 16);
       return;
     }
     if (moveTimer.current) clearTimeout(moveTimer.current);
     moveTimer.current = null;
+    if (type === 'mouseReleased' && pressedMouse.current && latestMove.current)
+      send(latestMove.current);
     latestMove.current = null;
     event.preventDefault();
     if (type === 'mousePressed') {
@@ -367,6 +438,15 @@ export function BrowserScreencast({
         onContextMenu={(event) => {
           if (enabled) event.preventDefault();
         }}
+      />
+      <video
+        ref={video}
+        hidden
+        aria-hidden
+        autoPlay
+        muted
+        playsInline
+        className="pointer-events-none absolute inset-0 size-full bg-background object-contain"
       />
       <textarea
         ref={input}

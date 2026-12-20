@@ -10,7 +10,7 @@ import { commandRecord, parseCommandResult } from './command-data';
 import { CommandInput } from './command-input';
 import { CommandTerminal } from './command-terminal';
 import { ExecPreview } from './exec';
-import type { PreviewTask } from './selection';
+
 import { useCommandOutput } from './use-command-output';
 
 const taskStatuses = {
@@ -45,7 +45,7 @@ export function RunningTaskPreview({
   task,
   threadId,
 }: {
-  task: PreviewTask | null;
+  task: ThreadBackgroundTask | ThreadCommandSession | null;
   threadId: string;
 }) {
   const { t } = useTranslation();

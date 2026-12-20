@@ -75,7 +75,10 @@ import type { RunInput } from '@aime/shared/threads';
 import { GOAL_MAX_RUNS, readThreadGoal } from './goals.js';
 import { compactMemory } from './compact-memory.js';
 import { buildTools, type ToolService } from '../tools/service.js';
-import { isToolForceRendered } from '../tools/registry.js';
+import {
+  isToolForceRendered,
+  registeredToolDisplay,
+} from '../tools/registry.js';
 import { CommandSandbox } from '../../mastra/tools/command/sandbox.js';
 import { agentEnvironment } from './agent-environment.js';
 import { AgentsMDProcessor } from '../../mastra/processors/agents-md.js';
@@ -129,7 +132,7 @@ export function createChatRunner(
   getMemoryConfig?: ResolveMemoryConfig,
   localApi?: LocalApiAccess,
   plugins?: Pick<PluginService, 'workspaceDirectory' | 'access'> &
-    Partial<Pick<PluginService, 'isToolForceRendered'>>,
+    Partial<Pick<PluginService, 'isToolForceRendered' | 'toolDisplay'>>,
   groupChats?: GroupChatService,
   getMessageCompressionTokens: () => Promise<number> = async () =>
     defaultSystemSettings.messageCompressionTokens,
@@ -210,6 +213,8 @@ export function createChatRunner(
     return createProjectFilesystem(directory, config);
   };
   return {
+    toolDisplay: (name) =>
+      registeredToolDisplay(name) ?? plugins?.toolDisplay?.(name),
     isToolForceRendered: (name) =>
       isToolForceRendered(name) ||
       (plugins?.isToolForceRendered?.(name) ?? false),

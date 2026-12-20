@@ -56,6 +56,10 @@ pnpm dev
 
 **遇到问题？** 先通过[健康检查](http://127.0.0.1:5173/api/health)确认前端能连通 API。如果局域网访问可以打开页面但无法登录，将浏览器的实际来源（协议、主机和端口）加入 `WEB_ORIGINS`，然后重启服务。只有使用浏览器工具时才需额外安装 Chromium：`pnpm --filter @aime/server exec playwright-core install chromium`；Linux 还需要对应的系统库。
 
+浏览器面板默认先显示 JPEG，再尝试通过 WebRTC 播放 H.264 视频并传回鼠标、键盘和文本输入。面板徽标显示当前传输方式。仅打开悬浮预览时使用 JPEG。视频协商失败、连接断开或编码资源已满时自动恢复 JPEG + SSE 和 HTTP 输入。设置 `CHAT_BROWSER_WEBRTC=false` 并重启服务端可关闭视频。
+
+服务端单独启动一个无界面 Chromium，各观看者在隔离的页面中编码，最后一人离开时释放。每个服务进程最多同时支持 16 路视频，单个用户最多 3 路。默认尝试直连，登录用户可以看到发送端的 ICE 候选地址。Docker、NAT 或公网环境中，如果客户端无法直接访问服务端的 UDP 端口，请在服务端设置 `CHAT_BROWSER_ICE_SERVERS`（JSON 数组，示例见 `.env.example`）并按需配置 TURN 中继。HTTP 反向代理只负责信令和降级通道。TURN 凭据保留在服务端。
+
 聊天中的 `exec` 可录制当前线程浏览器的 HTTP(S) 请求，包括手动操作触发的请求。查询历史时直接调用 `await browser.list({ method: 'POST' })`，用返回的请求 ID 调用 `await browser.read(id)` 查看详情。停止录制或关闭浏览器后仍可反复查询。要捕获新流量，在导航或点击前调用 `await browser.start()`，用 `await browser.stop()` 停止接收新请求，已开始的请求仍可补齐响应。
 
 要找含有特定内容的记录，可以调用 `await browser.list({ method: 'POST', pattern: '(?i)timeout|retry' })`。可直接传入关键字，也可使用 RE2 正则表达式，默认区分大小写，`(?i)` 可忽略大小写。搜索范围包括已脱敏的 URL、方法、状态码、请求头、响应头、已保存的正文和错误信息。`pattern` 可与 `url`、`method`、`status` 组合使用，匹配完成后再按 `offset` 和 `limit` 分页。每条结果的 `match.field` 和 `match.snippet` 给出首个命中字段和片段。

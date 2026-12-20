@@ -1,4 +1,9 @@
-import type { ChatTurnSummary } from '@aime/shared/chat-turns';
+import {
+  isChatToolSummaryPart,
+  type ChatBackgroundTask,
+  type ChatToolSummary,
+  type ChatTurnSummary,
+} from '@aime/shared/chat-turns';
 import { splitMessageAttachments } from './message-attachments.js';
 import { lastTextPart } from './message-time.js';
 
@@ -51,4 +56,44 @@ export function mergeTurns(
     turns.every((turn, index) => turn === current[index])
     ? current
     : turns;
+}
+
+// Deferred tools can return a receipt before the actual work finishes. Their
+// lifecycle comes from the task feed, independently of subsequent text deltas.
+const taskStates = {
+  pending: 'input-streaming',
+  running: 'input-available',
+  suspended: 'approval-requested',
+  completed: 'output-available',
+  failed: 'output-error',
+  timed_out: 'output-error',
+  cancelled: 'output-denied',
+} satisfies Record<ChatBackgroundTask['status'], ChatToolSummary['state']>;
+
+export function withTaskStates(
+  turns: ChatTurnSummary[],
+  tasks: ChatBackgroundTask[],
+) {
+  if (!tasks.length) return turns;
+  const byCall = new Map(tasks.map((task) => [task.toolCallId, task]));
+  return turns.map((turn) => {
+    if (!turn.assistant) return turn;
+    let changed = false;
+    const parts = turn.assistant.parts.map((part) => {
+      if (!isChatToolSummaryPart(part)) return part;
+      const task = byCall.get(part.data.toolCallId);
+      if (!task || task.toolName !== part.data.name) return part;
+      const state = taskStates[task.status];
+      if (
+        part.data.state === state ||
+        (task.status === 'completed' && part.data.state === 'output-error')
+      )
+        return part;
+      changed = true;
+      return { ...part, data: { ...part.data, state } };
+    });
+    return changed
+      ? { ...turn, assistant: { ...turn.assistant, parts } }
+      : turn;
+  });
 }

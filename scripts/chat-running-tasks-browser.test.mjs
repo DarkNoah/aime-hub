@@ -54,6 +54,7 @@ window.emit=frame=>[...window.feeds][0].dispatchEvent(new MessageEvent('output',
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {createRootRoute,createRouter,RouterProvider} from '@tanstack/react-router';
+import {chatApi} from '/src/components/chat/api';
 import {ChatWorkspace} from '/src/components/chat/chat-workspace';
 import {ChatRunningTasks} from '/src/components/chat/chat-running-tasks';
 import {ChatMessages} from '/src/components/chat/chat-messages';
@@ -75,12 +76,15 @@ function App(){
  const [id,setId]=React.useState('abcdefghijklmnop');
  window.switchThread=()=>setId('abcdefghijklmnox');
  window.update=(id,next)=>setTasks(items=>items.map(t=>t.id===id?{...t,...next}:t));
+ const summaries=tasks.map(({args,lastOutput,result,...task})=>({...task,displayDescription:args.label||args.cmd||task.toolName,progressVersion:JSON.stringify(lastOutput)?.length}));
+ const handles=commands.map(({cmd,...session})=>({...session,displayDescription:cmd}));
+ chatApi.taskDetail=async(thread,id)=>[...tasks,...commands].find(t=>(t.id??t.sessionId)===id);
  const messages=tasks[0].status==='completed'?[{id:'completed',role:'assistant',parts:[{
    type:'data-background-task-completed', data:{taskId:'native',toolName:'exec_command',result:tasks[0].result}
  }]}]:[];
  return <main className="flex h-dvh flex-col">
-  <ChatWorkspace threadId={id} tasks={[...tasks,...commands]} messages={messages}>
-   <header className="flex gap-2 p-4"><ChatRunningTasks tasks={tasks} commands={commands}
+  <ChatWorkspace threadId={id} tasks={[...summaries,...handles]} messages={messages}>
+   <header className="flex gap-2 p-4"><ChatRunningTasks tasks={summaries} commands={handles}
      onStop={async id=>window.actions.push(id)} onCleanup={async id=>window.actions.push(id)} /></header>
    <ChatMessages messages={messages} threadId={id} running={false} activeMessageId={null} />
   </ChatWorkspace>
@@ -163,7 +167,7 @@ createRoot(document.getElementById('root')).render(<SessionContext.Provider valu
     const emit = (frame) => page.evaluate((frame) => window.emit(frame), frame);
     await menu.click();
     await page.getByRole('button', { name: '停止并清理 · 77' }).click();
-    await page.getByRole('button', { name: '停止 exec_command' }).click();
+    await page.getByRole('button', { name: '停止 pnpm run build' }).click();
     assert.deepEqual(await page.evaluate(() => window.actions), [77, 'native']);
     assert.deepEqual(await feeds(), []);
     await page.keyboard.press('Escape');

@@ -101,6 +101,7 @@ export function ReadAloudAction({ text }: { text: string }) {
   const active = useSyncExternalStore(
     subscribeReadAloud,
     () => getReadAloud()?.id === id,
+    () => false,
   );
   const [container, setContainer] = useState<HTMLElement | null>(null);
   useEffect(

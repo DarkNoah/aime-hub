@@ -92,6 +92,7 @@ export type BrowserDriver = {
 export class ThreadBrowserSession {
   readonly browser: MastraBrowser;
   private listeners = new Set<(event: BrowserEvent) => void>();
+  private videoViewers = new Set<() => boolean>();
   private stream?: ScreencastStream;
   private timer?: ReturnType<typeof setInterval>;
   private pending: Promise<unknown> = Promise.resolve();
@@ -212,7 +213,9 @@ export class ThreadBrowserSession {
         quality: 65,
         maxWidth: 1280,
         maxHeight: 720,
-        everyNthFrame: 2,
+        // CDP only reports changes. Sampling can permanently miss the last
+        // paint of a click, caret update, or tab switch on a static page.
+        everyNthFrame: 1,
       });
       if (!stream) return;
       if (!current()) {
@@ -230,8 +233,14 @@ export class ThreadBrowserSession {
           if (this.lastFrame && this.stream === stream && !this.disposed)
             this.emit({ type: 'frame', frame: this.lastFrame });
         };
-        if (now - this.frameAt >= 80) deliver();
-        else this.frameTimer ??= setTimeout(deliver, 80 - (now - this.frameAt));
+        const interval = [...this.videoViewers].some((active) => active())
+          ? 40
+          : 80;
+        const remaining = interval - (now - this.frameAt);
+        if (remaining <= 0) {
+          clearTimeout(this.frameTimer);
+          deliver();
+        } else this.frameTimer ??= setTimeout(deliver, remaining);
       });
       stream.on('error', () => {
         if (this.stream === stream) {
@@ -244,7 +253,7 @@ export class ThreadBrowserSession {
         'capture browser frame',
         this.driver.capture(),
       );
-      if (this.stream === stream && current()) {
+      if (this.stream === stream && current() && !this.lastFrame) {
         this.lastFrame = frame;
         this.emit({ type: 'frame', frame });
       }
@@ -264,8 +273,12 @@ export class ThreadBrowserSession {
     return refreshing;
   }
 
-  subscribe(listener: (event: BrowserEvent) => void) {
+  subscribe(
+    listener: (event: BrowserEvent) => void,
+    videoActive?: () => boolean,
+  ) {
     this.listeners.add(listener);
+    if (videoActive) this.videoViewers.add(videoActive);
     if (this.lastFrame && this.isRunning())
       listener({ type: 'frame', frame: this.lastFrame });
     if (!this.timer) {
@@ -275,6 +288,7 @@ export class ThreadBrowserSession {
     void this.refresh();
     return () => {
       this.listeners.delete(listener);
+      if (videoActive) this.videoViewers.delete(videoActive);
       if (!this.listeners.size) {
         clearInterval(this.timer);
         this.timer = undefined;
@@ -311,7 +325,7 @@ export class ThreadBrowserSession {
     );
   }
 
-  async action(action: BrowserAction) {
+  async action(action: BrowserAction, signal?: AbortSignal) {
     if (action.kind === 'close') {
       if (this.closing) return this.closing;
       if (this.disposed) throw new ThreadError('BROWSER_NOT_RUNNING', 409);
@@ -345,6 +359,7 @@ export class ThreadBrowserSession {
     }
     const input = () =>
       this.serial(async () => {
+        if (signal?.aborted) return;
         if (this.disposed) throw new ThreadError('BROWSER_NOT_RUNNING', 409);
         await browserOperation(
           'browser input',
@@ -360,11 +375,16 @@ export class ThreadBrowserSession {
             this.lastFrame.viewport.height !== action.height)
         ) {
           // A static page may never send another sampled CDP frame after resizing.
+          const previous = this.lastFrame;
           const frame = await browserOperation(
             'capture resized browser frame',
             this.driver.capture(),
           );
-          if (stream === this.stream && !this.disposed) {
+          if (
+            stream === this.stream &&
+            !this.disposed &&
+            this.lastFrame === previous
+          ) {
             clearTimeout(this.frameTimer);
             this.frameTimer = undefined;
             this.frameAt = Date.now();
@@ -400,6 +420,7 @@ export class ThreadBrowserSession {
       });
     } finally {
       this.listeners.clear();
+      this.videoViewers.clear();
     }
   }
 }

@@ -40,7 +40,9 @@ export async function listActiveBackgroundTasks(
   }
 }
 
-function summarizeBackgroundTask(task: BackgroundTask): ThreadBackgroundTask {
+export function summarizeBackgroundTask(
+  task: BackgroundTask,
+): ThreadBackgroundTask {
   return {
     id: task.id,
     status: task.status,
@@ -144,8 +146,11 @@ export class ThreadBackgroundTasks {
       this.controller.signal,
     ))
       if (this.belongs(task)) tasks.set(task.id, summarizeBackgroundTask(task));
-    for (const task of tasks.values())
-      task.lastOutput = this.tasks.get(task.id)?.lastOutput;
+    for (const task of tasks.values()) {
+      const previous = this.tasks.get(task.id);
+      task.lastOutput = previous?.lastOutput;
+      task.progressVersion = previous?.progressVersion;
+    }
     this.tasks = tasks;
     this.publish();
   }
@@ -156,7 +161,11 @@ export class ThreadBackgroundTasks {
       if (this.controller.signal.aborted) return;
       const previous = this.tasks.get(taskId);
       if (output && previous) {
-        this.tasks.set(taskId, { ...previous, lastOutput: output.value });
+        this.tasks.set(taskId, {
+          ...previous,
+          lastOutput: output.value,
+          progressVersion: (previous.progressVersion ?? 0) + 1,
+        });
         this.publish();
         return;
       }
@@ -168,6 +177,7 @@ export class ThreadBackgroundTasks {
       this.tasks.set(taskId, {
         ...summarizeBackgroundTask(task),
         lastOutput: output ? output.value : previous?.lastOutput,
+        progressVersion: output ? 1 : previous?.progressVersion,
       });
       this.publish();
     });

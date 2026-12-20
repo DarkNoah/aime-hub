@@ -8,11 +8,7 @@ import {
   type ChatSubagentSummary,
   type ChatTurnSummary,
 } from '@aime/shared/chat-turns';
-import {
-  findToolGroup,
-  projectTurn,
-  type TurnProjectionOptions,
-} from './turn-projection.js';
+import { projectTurn, type TurnProjectionOptions } from './turn-projection.js';
 import { messageRevision } from './turn-revision.js';
 export type { TurnProjectionOptions } from './turn-projection.js';
 
@@ -141,7 +137,9 @@ export function summarizeTurn(
     id: turn.id,
     user,
     assistant,
-    hasDetails: projection.groups.length > 0,
+    hasDetails: projection.parts.some(
+      (part) => part.type === 'data-tool-summary',
+    ),
     toolCount: tools.size,
     ...(askUserGroups.length ? { askUserGroups } : {}),
     ...(subagents.size ? { subagents: [...subagents.values()] } : {}),
@@ -154,14 +152,4 @@ export function summarizeTurn(
     assetRevision: [...assets].join(','),
     ...(cursor ? { cursor } : {}),
   };
-}
-
-/** Locate only the hidden parts represented by one lightweight group. */
-export function getTurnToolGroup(
-  turn: ChatTurn,
-  groupId: string,
-  options: TurnProjectionOptions = {},
-  page?: number,
-) {
-  return findToolGroup(turn.messages, groupId, options.forceRender, page);
 }

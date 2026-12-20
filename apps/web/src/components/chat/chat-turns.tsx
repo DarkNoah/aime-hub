@@ -8,7 +8,7 @@ import {
 import { LoaderCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
-  isChatToolGroupPart,
+  isChatToolSummaryPart,
   type ChatTurnSummary,
 } from '@aime/shared/chat-turns';
 import {
@@ -20,13 +20,9 @@ import {
 import { ChatMessage, ChatMessages } from './chat-messages';
 import { getToolName } from './tool-renderers/registry';
 import { ChatQuestionDrafts, type QuestionDraft } from './question-answer';
-import { ChatToolGroupRow, type LoadChatToolGroup } from './chat-tool-group';
-import type { LoadedChatToolGroup } from './tool-group-pages';
 
 type Props = {
   turns: ChatTurnSummary[];
-  groupDetails?: Map<string, LoadedChatToolGroup>;
-  loadGroupDetails?: LoadChatToolGroup;
   threadId: string;
   running: boolean;
   thinking?: boolean;
@@ -44,8 +40,6 @@ const noInteractions: ToolInteraction[] = [];
 
 export function ChatTurns({
   turns,
-  groupDetails,
-  loadGroupDetails,
   threadId,
   running,
   thinking = false,
@@ -84,8 +78,6 @@ export function ChatTurns({
         <ChatTurnRow
           key={turn.id}
           turn={turn}
-          groupDetails={groupDetails}
-          loadGroupDetails={loadGroupDetails}
           threadId={threadId}
           streaming={running && activeTurnId === turn.id}
           thinkingMessageId={
@@ -127,8 +119,6 @@ export function ChatTurns({
 
 const ChatTurnRow = memo(function ChatTurnRow({
   turn,
-  groupDetails,
-  loadGroupDetails,
   threadId,
   streaming,
   thinkingMessageId,
@@ -141,8 +131,6 @@ const ChatTurnRow = memo(function ChatTurnRow({
   disabled,
 }: Pick<
   Props,
-  | 'groupDetails'
-  | 'loadGroupDetails'
   | 'threadId'
   | 'toolInteractions'
   | 'suspended'
@@ -170,12 +158,12 @@ const ChatTurnRow = memo(function ChatTurnRow({
   const { assistant, questionsByCall } = useMemo(() => {
     const missing = new Set(pendingToolCallIds);
     const parts = (turn.assistant?.parts ?? []).filter((part) => {
-      if (isChatToolGroupPart(part)) return !part.data.reasoningOnly;
+      if (isChatToolSummaryPart(part))
+        return !pendingToolCallIds.has(part.data.toolCallId);
       if (isToolUIPart(part)) missing.delete(part.toolCallId);
       return true;
     });
-    // A suspension may arrive before the corresponding message part, or its
-    // tool may be inside a collapsed group. Use the same card until it arrives.
+    // Pending approvals and suspensions need the interactive card immediately.
     for (const interaction of toolInteractions) {
       if (!missing.has(interaction.toolCallId)) continue;
       parts.push({
@@ -246,7 +234,7 @@ const ChatTurnRow = memo(function ChatTurnRow({
             threadId={threadId}
             streaming={streaming}
             thinking={!!thinkingMessageId}
-            hideToolDetails
+            turn={turn}
             elapsedMs={turn.elapsedMs}
             toolInteractions={toolInteractions}
             questionInteractions={suspended ? toolInteractions : noInteractions}
@@ -255,17 +243,6 @@ const ChatTurnRow = memo(function ChatTurnRow({
             onQuestionResponses={onQuestionResponses}
             questionsDisabled={questionsDisabled}
             disabled={disabled}
-            renderToolGroup={(group) => (
-              <ChatToolGroupRow
-                key={group.id}
-                turn={turn}
-                group={group}
-                detail={groupDetails?.get(`${turn.id}:${group.id}`)}
-                loadDetails={loadGroupDetails}
-                threadId={threadId}
-                pendingToolCallIds={pendingToolCallIds}
-              />
-            )}
           />
         </ChatQuestionDrafts.Provider>
       )}

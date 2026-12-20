@@ -4,6 +4,7 @@ import type { ToolUIPart } from 'ai';
 export function getToolDisplayState(
   state: ToolUIPart['state'],
   output?: unknown,
+  name?: string,
 ): ToolUIPart['state'] {
   if (state !== 'output-available') return state;
   let result = output;
@@ -19,6 +20,14 @@ export function getToolDisplayState(
   if (!result || typeof result !== 'object' || Array.isArray(result))
     return state;
   const record = result as Record<string, unknown>;
+  if (name === 'exec_command' || name === 'write_stdin') {
+    if (
+      record.status === 'failed' ||
+      record.status === 'timed_out' ||
+      (typeof record.exit_code === 'number' && record.exit_code !== 0)
+    )
+      return 'output-error';
+  }
   return record.isError === true || record.ok === false
     ? 'output-error'
     : state;

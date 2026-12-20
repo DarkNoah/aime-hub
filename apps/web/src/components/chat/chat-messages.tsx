@@ -1,4 +1,4 @@
-import { Fragment, memo, useMemo, type ReactNode } from 'react';
+import { Fragment, memo, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LoaderCircle, ScanText } from 'lucide-react';
 import {
@@ -12,11 +12,7 @@ import type {
   ToolInteraction,
   ToolResponse,
 } from '@aime/shared/threads';
-import {
-  isSubagentTool,
-  isChatToolGroupPart,
-  type ChatToolGroup,
-} from '@aime/shared/chat-turns';
+import { isSubagentTool, type ChatTurnSummary } from '@aime/shared/chat-turns';
 import {
   ChainOfThought,
   ChainOfThoughtContent,
@@ -38,6 +34,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { PreviewImage } from '@/components/image-viewer/preview-image';
+import { ChatToolChain } from './chat-tool-chain';
 import { ChatBackgroundTask } from './chat-background-task';
 import { ChatMessageActions } from './chat-message-actions';
 import { lastTextPart } from './message-time';
@@ -68,7 +65,6 @@ export function ChatMessages({
   onToolResponse,
   disabled,
   hideUserMessages = false,
-  toolGroupsExpanded = false,
 }: {
   messages: UIMessage[];
   threadId?: string;
@@ -81,13 +77,11 @@ export function ChatMessages({
   ) => Promise<void>;
   disabled?: boolean;
   hideUserMessages?: boolean;
-  toolGroupsExpanded?: boolean;
 }) {
   const rows = groupChatMessages(
     messages,
     new Set(toolInteractions.map((item) => item.toolCallId)),
   );
-  const lastMessageId = messages.at(-1)?.id;
   const visibleToolIds = new Set(
     messages.flatMap((message) =>
       message.parts.filter(isToolUIPart).map((part) => part.toolCallId),
@@ -109,11 +103,9 @@ export function ChatMessages({
               !!activeMessageId &&
               sourceIds.includes(activeMessageId)
             }
-            isLastMessage={sourceIds.includes(lastMessageId ?? '')}
             toolInteractions={toolInteractions}
             onToolResponse={onToolResponse}
             disabled={disabled}
-            toolGroupsExpanded={toolGroupsExpanded}
           />
         ))}
       {toolInteractions
@@ -139,7 +131,6 @@ export const ChatMessage = memo(function ChatMessage({
   elapsedMs,
   streaming,
   thinking = false,
-  isLastMessage = false,
   toolInteractions = [],
   onToolResponse,
   questionsByCall,
@@ -147,9 +138,7 @@ export const ChatMessage = memo(function ChatMessage({
   onQuestionResponses,
   questionsDisabled,
   disabled,
-  hideToolDetails = false,
-  toolGroupsExpanded = false,
-  renderToolGroup,
+  turn,
 }: {
   message: UIMessage;
   threadId?: string;
@@ -157,7 +146,6 @@ export const ChatMessage = memo(function ChatMessage({
   elapsedMs?: number;
   streaming: boolean;
   thinking?: boolean;
-  isLastMessage?: boolean;
   toolInteractions?: ToolInteraction[];
   onToolResponse?: (
     interactionId: string,
@@ -171,15 +159,13 @@ export const ChatMessage = memo(function ChatMessage({
   ) => Promise<void>;
   questionsDisabled?: boolean;
   disabled?: boolean;
-  hideToolDetails?: boolean;
-  toolGroupsExpanded?: boolean;
-  renderToolGroup?: (group: ChatToolGroup) => ReactNode;
+  turn?: ChatTurnSummary;
 }) {
   const { t } = useTranslation();
   const openPreview = useMessagePreview();
   const display = useMemo(() => splitMessageAttachments(message), [message]);
   const displayMessage = { ...message, parts: display.parts };
-  const reply = renderToolGroup && lastTextPart(message);
+  const reply = turn && lastTextPart(message);
   const groupedParts =
     (message.role === 'user' ? undefined : parts) ??
     groupMessageParts(
@@ -216,133 +202,66 @@ export const ChatMessage = memo(function ChatMessage({
                 />
               );
             }
+            if (item.type === 'steps')
+              return turn && threadId ? (
+                <ChatToolChain
+                  key={item.id}
+                  steps={item.steps}
+                  media={item.media}
+                  turn={turn}
+                  threadId={threadId}
+                />
+              ) : null;
             if (item.type === 'tools') {
-              if (hideToolDetails)
-                return (
-                  <Fragment key={item.id}>
-                    {item.tools
-                      .filter(
-                        (tool) =>
-                          (getToolName(tool) === 'image_gen' ||
-                            getToolName(tool) === 'video_gen') &&
-                          getToolAttachments([tool], threadId).length === 0,
-                      )
-                      .map((tool) => (
-                        <Tool
-                          key={`${tool.toolCallId}:${tool.state.startsWith('output-') ? 'result' : 'pending'}`}
-                          defaultOpen={tool.state.startsWith('output-')}
-                          className="my-3"
-                        >
-                          <ToolHeader
-                            {...(tool.type === 'dynamic-tool'
-                              ? { type: tool.type, toolName: tool.toolName }
-                              : { type: tool.type })}
-                            state={tool.state}
-                            output={tool.output}
-                          />
-                          <ToolContent>
-                            <ToolOutput
-                              output={tool.output}
-                              errorText={tool.errorText}
-                            />
-                          </ToolContent>
-                        </Tool>
-                      ))}
-                    <ChatToolAttachments
-                      tools={item.tools}
-                      threadId={threadId}
-                    />
-                  </Fragment>
-                );
-              const tools = item.tools.map((tool) => {
-                const header = (
-                  <ToolHeader
-                    key={tool.toolCallId}
-                    {...(tool.type === 'dynamic-tool'
-                      ? { type: tool.type, toolName: tool.toolName }
-                      : { type: tool.type })}
-                    state={tool.state}
-                    output={tool.output}
-                    compact={toolGroupsExpanded}
-                    onPreview={
-                      openPreview ? () => openPreview(tool) : undefined
-                    }
-                  />
-                );
-                // A preview action opens in the side panel and needs no inline collapsible.
-                if (toolGroupsExpanded && openPreview) return header;
-                const content = (
-                  <Tool
-                    key={tool.toolCallId}
-                    defaultOpen={false}
-                    className={
-                      toolGroupsExpanded ? 'mb-0 rounded-none border-0' : 'mb-0'
-                    }
-                  >
-                    {header}
-                    <ToolContent
-                      className={
-                        toolGroupsExpanded
-                          ? 'border-t border-border/60 px-2 py-3 motion-reduce:animate-none'
-                          : undefined
-                      }
-                    >
-                      {tool.input !== undefined && (
-                        <ToolInput input={tool.input} />
-                      )}
-                      <ToolOutput
-                        output={tool.output}
-                        errorText={tool.errorText}
-                      />
-                    </ToolContent>
-                  </Tool>
-                );
-                return toolGroupsExpanded ? (
-                  content
-                ) : (
-                  <ChainOfThoughtStep
-                    key={tool.toolCallId}
-                    status={
-                      tool.state.startsWith('output-')
-                        ? 'complete'
-                        : tool.state === 'input-streaming'
-                          ? 'pending'
-                          : 'active'
-                    }
-                    label={content}
-                  />
-                );
-              });
               return (
                 <Fragment key={item.id}>
-                  {toolGroupsExpanded ? (
-                    <div className="min-w-0 divide-y divide-border/60">
-                      {tools}
-                    </div>
-                  ) : (
-                    <ChainOfThought
-                      // Reset the default only when the message becomes history.
-                      key={`${item.id}:${isLastMessage ? 'last-message' : 'history'}`}
-                      defaultOpen={false}
-                      className="min-w-0"
-                    >
-                      <ChainOfThoughtHeader>
-                        {t('chat.toolGroup', { count: item.tools.length })}
-                      </ChainOfThoughtHeader>
-                      <ChainOfThoughtContent>{tools}</ChainOfThoughtContent>
-                    </ChainOfThought>
-                  )}
+                  <ChainOfThought className="min-w-0">
+                    <ChainOfThoughtHeader>
+                      {t('chat.toolChain', { count: item.tools.length })}
+                    </ChainOfThoughtHeader>
+                    <ChainOfThoughtContent>
+                      {item.tools.map((tool) => (
+                        <ChainOfThoughtStep
+                          key={tool.toolCallId}
+                          status={
+                            tool.state.startsWith('output-')
+                              ? 'complete'
+                              : 'active'
+                          }
+                          label={
+                            <Tool className="mb-0">
+                              <ToolHeader
+                                {...(tool.type === 'dynamic-tool'
+                                  ? { type: tool.type, toolName: tool.toolName }
+                                  : { type: tool.type })}
+                                state={tool.state}
+                                output={tool.output}
+                                onPreview={
+                                  openPreview
+                                    ? () => openPreview(tool)
+                                    : undefined
+                                }
+                              />
+                              <ToolContent>
+                                {tool.input !== undefined && (
+                                  <ToolInput input={tool.input} />
+                                )}
+                                <ToolOutput
+                                  output={tool.output}
+                                  errorText={tool.errorText}
+                                />
+                              </ToolContent>
+                            </Tool>
+                          }
+                        />
+                      ))}
+                    </ChainOfThoughtContent>
+                  </ChainOfThought>
                   <ChatToolAttachments tools={item.tools} threadId={threadId} />
                 </Fragment>
               );
             }
             const { part, index } = item;
-            if (isChatToolGroupPart(part))
-              return (
-                <Fragment key={`tool-group:${part.data.id}`}>
-                  {renderToolGroup?.(part.data)}
-                </Fragment>
-              );
             if (isToolUIPart(part)) {
               const questions = questionsByCall?.get(part.toolCallId);
               if (questions) {
@@ -392,7 +311,7 @@ export const ChatMessage = memo(function ChatMessage({
                 const hasMedia =
                   name?.startsWith('plugin_') &&
                   getToolAttachments([part], threadId).length > 0;
-                if (hasMedia && hideToolDetails)
+                if (hasMedia && turn)
                   return (
                     <ChatToolAttachments
                       key={part.toolCallId}
@@ -469,6 +388,7 @@ export const ChatMessage = memo(function ChatMessage({
                   key={index}
                   toolName={data.toolName}
                   result={'result' in data ? data.result : undefined}
+                  failed={'state' in data && data.state === 'output-error'}
                   onPreview={
                     openPreview &&
                     'taskId' in data &&
@@ -497,7 +417,7 @@ export const ChatMessage = memo(function ChatMessage({
                   {part.text}
                 </MessageResponse>
               );
-              return renderToolGroup ? (
+              return turn ? (
                 <div
                   key={index}
                   data-chat-reply={part === reply || undefined}

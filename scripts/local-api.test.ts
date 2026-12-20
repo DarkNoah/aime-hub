@@ -358,7 +358,7 @@ test('skill scripts use existing APIs with scoped identity, ownership, paging an
       'channels.triggerWebhook',
     ],
   );
-  assert.ok(catalog.some((operation: { operationId: string }) => operation.operationId === 'threads.toolGroup'));
+  assert.ok(catalog.some((operation: { operationId: string }) => operation.operationId === 'threads.toolDetail'));
   assert.ok(
     catalog.some(
       (operation: { operationId: string }) =>

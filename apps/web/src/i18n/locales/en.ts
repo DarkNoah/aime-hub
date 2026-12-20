@@ -2829,7 +2829,7 @@ export const en = {
   'chat.inspector.copied': 'Messages JSON copied.',
   'chat.inspector.count': 'Loaded messages: {{count}}',
   'chat.inspector.hint':
-    'Complete saved messages, loaded and refreshed while this panel is open. Base64 content is limited to the first 30 characters, including when copied.',
+    'Saved messages include tool summaries. Select a tool in the chat to see its input and output. Base64 content is limited to the first 30 characters, including when copied.',
   'chat.inspector.earlier':
     'Load earlier messages in the chat to include more history.',
   'chat.inspector.floating': 'Chat',
@@ -2918,13 +2918,11 @@ export const en = {
     'Waiting for tool state. Historical requests cannot be submitted again.',
   'chat.errors.toolNotPending':
     'This request has already been handled or is no longer available.',
-  'chat.toolGroup': 'Tool calls · {{count}}',
-  'chat.toolGroup.success': 'Success',
-  'chat.toolGroup.failed': 'Failed',
-  'chat.toolGroup.running': 'Running',
-  'chat.toolGroup.loadMore': 'Load more tool details',
-  'chat.toolGroup.updating': 'Updating tool details…',
-  'chat.toolGroup.loadFailed': 'Could not load tool details',
+  'chat.toolChain': 'Tool calls · {{count}}',
+  'chat.toolChain.success': 'Success',
+  'chat.toolChain.failed': 'Failed',
+  'chat.toolChain.running': 'Running',
+  'chat.toolChain.loadFailed': 'Could not load tool details',
   'chat.backgroundTask': '{{toolName}} background task',
   'chat.backgroundTasks': 'Background tasks',
   'chat.commandSessions.title': 'Command processes',

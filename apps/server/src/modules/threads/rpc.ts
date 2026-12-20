@@ -91,29 +91,40 @@ export function threadRouter(
             input.params.threadId,
             input.query.cursor,
           )
-        : threads().history(
-            context.userId,
-            input.params.threadId,
-            input.query.page,
-            input.query.anchor,
-          ),
+        : threads()
+            .history(
+              context.userId,
+              input.params.threadId,
+              input.query.page,
+              input.query.anchor,
+            )
+            .then((page) => threads().publicMessages(page)),
     ),
     turn: p.turn.handler(({ context, input }) =>
-      threads().turnDetail(
+      threads()
+        .turnDetail(
+          context.userId,
+          input.params.threadId,
+          input.params.turnId,
+          input.query.cursor,
+        )
+        .then((page) => threads().publicMessages(page)),
+    ),
+    toolDetail: p.toolDetail.handler(({ context, input }) =>
+      threads().toolDetail(
         context.userId,
         input.params.threadId,
         input.params.turnId,
+        input.params.toolCallId,
         input.query.cursor,
       ),
     ),
-    toolGroup: p.toolGroup.handler(({ context, input }) =>
-      threads().toolGroupDetail(
+    taskDetail: p.taskDetail.handler(({ context, input }) =>
+      threads().taskDetail(
         context.userId,
         input.params.threadId,
-        input.params.turnId,
-        input.params.groupId,
-        input.query.cursor,
-        input.query.page,
+        input.query.kind,
+        input.query.id,
       ),
     ),
     run: p.run.handler(({ context, input }) =>

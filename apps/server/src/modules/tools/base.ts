@@ -1,6 +1,7 @@
 import type { ToolConfig } from '@aime/shared/tools';
 import { ConfiguredTool } from '@app/plugin-sdk/tools';
-import type { ToolDependencies } from './types.js';
+import { toolDisplayConfig } from './display.js';
+import type { RegisteredTool, ToolDependencies } from './types.js';
 
 export {
   BaseTool,
@@ -13,4 +14,8 @@ export type { ToolSettings } from '@app/plugin-sdk/tools';
 /** Host tools can additionally resolve application services and model providers. */
 export abstract class BuiltinTool<
   K extends ToolConfig['kind'] = 'builtin',
-> extends ConfiguredTool<K, ToolDependencies> {}
+> extends ConfiguredTool<K, ToolDependencies> {
+  constructor(tool: RegisteredTool, kind: K = 'builtin' as K) {
+    super(tool, kind, toolDisplayConfig(tool.id));
+  }
+}

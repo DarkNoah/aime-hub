@@ -302,6 +302,7 @@ export type ThreadBackgroundTask = {
   suspendPayload?: unknown;
   // Only the latest output chunk is retained; this is not an unbounded event log.
   lastOutput?: unknown;
+  progressVersion?: number;
 };
 // Context counts describe the latest completed LLM step.
 export type ChatUsage = {

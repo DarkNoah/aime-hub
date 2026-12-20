@@ -1,4 +1,4 @@
-import type { ThreadCommandSession } from '@aime/shared/threads';
+import type { ChatCommandSession } from '@aime/shared/chat-turns';
 import { useRef, useState } from 'react';
 import {
   ChevronRight,
@@ -19,7 +19,7 @@ export function ChatCommandSessions({
   onPreview,
   onCleanup,
 }: {
-  commands: ThreadCommandSession[];
+  commands: ChatCommandSession[];
   disabled: boolean;
   onPreview: (sessionId: number) => void;
   onCleanup: (sessionId: number) => Promise<void>;
@@ -76,26 +76,20 @@ export function ChatCommandSessions({
               <button
                 type="button"
                 className="flex w-full items-start gap-2 text-left text-xs outline-none after:absolute after:inset-0 after:-mx-1.5 after:rounded-md hover:after:bg-muted/40 focus-visible:after:ring-2 focus-visible:after:ring-ring"
-                title={command.cmd}
+                title={command.displayDescription || 'exec_command'}
                 aria-label={t('chat.backgroundTaskPreview', {
-                  name: command.cmd,
+                  name: command.displayDescription || 'exec_command',
                 })}
                 onClick={() => onPreview(command.sessionId)}
               >
                 <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap break-all font-mono">
-                  {command.cmd}
+                  {command.displayDescription || 'exec_command'}
                 </span>
                 <ChevronRight
                   className="size-3.5 shrink-0 text-muted-foreground"
                   aria-hidden
                 />
               </button>
-              <p
-                className="truncate text-[11px] text-muted-foreground"
-                title={command.workdir}
-              >
-                {command.workdir}
-              </p>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tabular-nums text-muted-foreground">
                 <span>
                   {t('chat.commandSessions.session', { id: command.sessionId })}

@@ -66,8 +66,6 @@ export function ChatThreadView({
       )}
       <ChatTurns
         turns={chat.turns}
-        groupDetails={chat.groupDetails}
-        loadGroupDetails={chat.loadGroupDetails}
         activeTurnId={chat.activeTurnId}
         threadId={threadId}
         running={running}

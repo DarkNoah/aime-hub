@@ -9,22 +9,17 @@ import type {
   ToolInteraction,
   AskUserAnswer,
   ToolResponse,
-  ThreadBackgroundTask,
-  ThreadCommandSession,
   ThreadGoal,
 } from '@aime/shared/threads';
 import { chatApi, ChatApiError } from './api';
 import type {
-  ChatToolGroup,
+  ChatBackgroundTask,
+  ChatCommandSession,
   ChatTurnPage,
   ChatTurnSnapshot,
   ChatTurnSummary,
 } from '@aime/shared/chat-turns';
-import { mergeTurns } from './turns';
-import {
-  readToolGroupPages,
-  type LoadedChatToolGroup,
-} from './tool-group-pages';
+import { mergeTurns, withTaskStates } from './turns';
 import { useAuthSession } from '@/features/auth/session-context';
 import { SharedEventSource } from '@/components/realtime/event-source';
 
@@ -44,14 +39,14 @@ export function useThreadChat(
   const [connected, setConnected] = useState(false);
   const [usage, setUsage] = useState<ChatUsage | null>(null);
   const [goal, setGoal] = useState<ThreadGoal | null>(null);
-  const [backgroundTasks, setBackgroundTasks] = useState<
-    ThreadBackgroundTask[]
-  >([]);
+  const [backgroundTasks, setBackgroundTasks] = useState<ChatBackgroundTask[]>(
+    [],
+  );
   const [backgroundTasksError, setBackgroundTasksError] =
     useState<ThreadSnapshot<UIMessage>['backgroundTasksError']>(null);
-  const [commandSessions, setCommandSessions] = useState<
-    ThreadCommandSession[]
-  >([]);
+  const [commandSessions, setCommandSessions] = useState<ChatCommandSession[]>(
+    [],
+  );
   const [toolInteractions, setToolInteractions] = useState<ToolInteraction[]>(
     [],
   );
@@ -81,21 +76,17 @@ export function useThreadChat(
       changeCallback.current?.(value);
     }
   }, []);
-  const [turns, setTurns] = useState<ChatTurnSummary[]>([]);
-  const [groupDetails, setGroupDetails] = useState(
-    () => new Map<string, LoadedChatToolGroup>(),
+  const [receivedTurns, setTurns] = useState<ChatTurnSummary[]>([]);
+  const turns = useMemo(
+    () => withTaskStates(receivedTurns, backgroundTasks),
+    [receivedTurns, backgroundTasks],
   );
-  const groupCache = useRef(new Map<string, LoadedChatToolGroup>());
-  const groupRequests = useRef(new Map<string, Promise<void>>());
-  // Workspace previews can resolve complete tool parts only after the user opens details.
   const messages = useMemo(
-    () => [
-      ...turns.flatMap((turn) =>
+    () =>
+      turns.flatMap((turn) =>
         [turn.user, turn.assistant].filter((item): item is UIMessage => !!item),
       ),
-      ...[...groupDetails.values()].flatMap((group) => group.messages),
-    ],
-    [turns, groupDetails],
+    [turns],
   );
   const [submitting, setSubmitting] = useState(false);
 
@@ -150,9 +141,6 @@ export function useThreadChat(
       stopSpeech();
       setConnected(false);
       setTurns([]);
-      setGroupDetails(new Map());
-      groupCache.current.clear();
-      groupRequests.current.clear();
       setThread(null);
       setUsage(null);
       setGoal(null);
@@ -191,44 +179,6 @@ export function useThreadChat(
     stopSpeech,
     listenToSpeech,
   ]);
-
-  const loadGroupDetails = useCallback(
-    async (turn: ChatTurnSummary, group: ChatToolGroup, page = 0) => {
-      const key = `${turn.id}:${group.id}`;
-      const pending = groupRequests.current.get(key);
-      if (pending) return pending;
-      const controller = session.current;
-      if (!controller || controller.signal.aborted)
-        throw new Error('Chat is closed');
-      const request = readToolGroupPages(
-        group,
-        groupCache.current.get(key),
-        page,
-        (nextPage) =>
-          chatApi.toolGroup(
-            threadId,
-            turn.id,
-            group.id,
-            turn.cursor,
-            nextPage,
-            controller.signal,
-          ),
-      )
-        .then((loaded) => {
-          if (!controller.signal.aborted && loaded) {
-            groupCache.current.set(key, loaded);
-            setGroupDetails((existing) => new Map(existing).set(key, loaded));
-          }
-        })
-        .finally(() => {
-          if (groupRequests.current.get(key) === request)
-            groupRequests.current.delete(key);
-        });
-      groupRequests.current.set(key, request);
-      return request;
-    },
-    [threadId],
-  );
 
   async function send(input: RunInput) {
     unlockSpeech();
@@ -287,8 +237,6 @@ export function useThreadChat(
     },
     messages,
     turns,
-    groupDetails,
-    loadGroupDetails,
     canContinue,
     activeTurnId,
     connected,

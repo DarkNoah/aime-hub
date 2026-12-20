@@ -1,7 +1,7 @@
 import type {
-  ThreadBackgroundTask,
-  ThreadCommandSession,
-} from '@aime/shared/threads';
+  ChatBackgroundTask,
+  ChatCommandSession,
+} from '@aime/shared/chat-turns';
 import { useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -24,7 +24,7 @@ import { chatErrorKey } from './api';
 import { ChatCommandSessions } from './chat-command-sessions';
 import { useMessagePreview } from './message-preview/context';
 
-const noCommands: ThreadCommandSession[] = [];
+const noCommands: ChatCommandSession[] = [];
 
 export function ChatRunningTasks({
   tasks,
@@ -34,8 +34,8 @@ export function ChatRunningTasks({
   onStop,
   onCleanup,
 }: {
-  tasks: ThreadBackgroundTask[];
-  commands?: ThreadCommandSession[];
+  tasks: ChatBackgroundTask[];
+  commands?: ChatCommandSession[];
   unavailable?: boolean;
   disabled?: boolean;
   onStop: (taskId: string) => Promise<void>;
@@ -149,13 +149,7 @@ export function ChatRunningTasks({
                 aria-label={t('chat.backgroundTasks')}
               >
                 {running.map((task) => {
-                  const label =
-                    typeof task.args.label === 'string'
-                      ? task.args.label.trim()
-                      : '';
-                  const cmd =
-                    typeof task.args.cmd === 'string' ? task.args.cmd : '';
-                  const name = label || cmd || task.toolName;
+                  const name = task.displayDescription || task.toolName;
                   return (
                     <li key={task.id} className="flex items-center gap-1 py-1">
                       <Button
@@ -188,10 +182,10 @@ export function ChatRunningTasks({
                         className="text-muted-foreground hover:text-destructive"
                         disabled={disabled || stopping.has(task.id)}
                         aria-label={t('chat.backgroundTaskStop', {
-                          name: label || task.toolName,
+                          name,
                         })}
                         title={t('chat.backgroundTaskStop', {
-                          name: label || task.toolName,
+                          name,
                         })}
                         onClick={() => void stop(task.id)}
                       >

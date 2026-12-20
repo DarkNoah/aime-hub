@@ -41,7 +41,7 @@ export function GeneratedMediaPreview({
     <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-medium">{t(title)}</h3>
-        {getStatusBadge(record?.isError ? 'output-error' : part.state)}
+        {getStatusBadge(part.state, parsed)}
       </div>
       {part.input !== undefined && <ToolInput input={part.input} />}
       {path && <WorkspaceFileLink path={path} />}

@@ -109,6 +109,10 @@ The chat `exec` browser module uses Patchright with a persistent chat profile. T
 pnpm --filter @aime/server exec playwright-core install chromium
 ```
 
+The full browser panel starts with JPEG and switches to WebRTC H.264 video and an ordered input channel once playback begins. The badge shows the active transport. Standalone dock previews use JPEG. If video is unavailable, the panel falls back to JPEG over SSE and HTTP input. Set `CHAT_BROWSER_WEBRTC=false` and restart the server to disable video.
+
+A separate headless Chromium process hosts one isolated encoding page per viewer and exits when the last viewer leaves. The server allows up to 16 video peers per process and 3 per user. Direct connections advertise the sender's ICE host candidates to authorized viewers. For Docker or NAT deployments where direct UDP is unavailable, configure a TURN relay using `CHAT_BROWSER_ICE_SERVERS` on the server. See `.env.example` for the JSON format. TURN credentials stay on the server. HTTP proxies carry signaling and fallback traffic.
+
 To look up HTTP(S) traffic captured in the current chat thread, call `await browser.list({ method: 'POST' })` directly, then pass an entry's ID to `await browser.read(id)` for its request and response details. Lookups work after recording stops or the browser closes. To record new traffic, call `await browser.start()` before navigating or clicking. Recording also covers manual browser input. Calling `await browser.stop()` stops recording new requests and lets pending responses finish.
 
 To find matching traffic, try `await browser.list({ method: 'POST', pattern: '(?i)timeout|retry' })`. The pattern accepts keywords and RE2 regular expressions. Matching is case-sensitive by default. Use `(?i)` to ignore case. The search covers captured, redacted data including URLs, methods, status codes, headers, saved bodies and errors. Combine `pattern` with `url`, `method` or `status`. Pagination with `offset` and `limit` applies to matching requests. Each result includes the first matching field in `match.field` and a short excerpt in `match.snippet`.

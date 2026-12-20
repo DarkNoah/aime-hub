@@ -46,33 +46,28 @@ import {ChatThreadView} from '/src/components/chat/chat-thread-view';
 import {ThemeProvider} from '/src/components/theme/theme-provider';
 import {initializeI18n} from '/src/i18n';
 import '/src/index.css';
-window.records=[];window.batchRecords=[];window.groupReads=[];
+window.records=[];window.batchRecords=[];
+import {chatApi} from '/src/components/chat/api';
+window.groupReads=[]; chatApi.toolDetail=async(...args)=>{window.groupReads.push(args);};
 const askInput={question:'请选择回测口径',options:[{label:'日线点数回测'},{label:'1分钟点数回测'}],selectionMode:'single_select'};
 const askPart={...(location.search.includes('dynamic')?{type:'dynamic-tool',toolName:'ask_user'}:{type:'tool-ask_user'}),toolCallId:'pending-ask',state:'input-available',input:askInput,forceRender:true};
 const askUser={id:'ask-turn',role:'user',parts:[{type:'text',text:'创建并回测策略'}]};
 const askText={type:'text',text:'请确认回测口径。',state:'done'};
 const finalText={type:'text',text:'已按所选口径继续。',state:'done'};
-const reasoning={type:'reasoning',text:'核对回测参数。',state:'done'};
-const readPart={type:'tool-read_file',toolCallId:'read-parameters',state:'output-available',input:{path:'parameters.txt'},output:'period=day'};
-const askGroup={id:'ask-tools',count:1,statusCounts:{success:1,failed:0,running:0},revision:'ask-tools-v1',state:'completed'};
-const previousGroup={...askGroup,id:'previous-tools',revision:'previous-tools-v1'};
-const groupPart=group=>({type:'data-tool-group',data:group});
+const askGroup='ask-tools';
+const previousGroup='previous-tools';
+const groupPart=toolCallId=>({type:'data-tool-summary',data:{name:'read_file',category:'read',toolCallId,revision:'v1',displayDescription:'parameters.txt',state:'output-available'}});
 const askAssistant={id:'ask-assistant',role:'assistant',parts:[groupPart(askGroup),askText,askPart]};
 const askSummary={id:'ask-turn',user:askUser,assistant:askAssistant,hasDetails:true,toolCount:2,revision:'pending',assetRevision:''};
 const previousAsk={...askPart,toolCallId:'previous-ask',state:'output-available',output:'此前答案'};
 const previousSummary={...askSummary,id:'previous-turn',user:{...askUser,id:'previous-turn'},assistant:{id:'previous-assistant',role:'assistant',parts:[groupPart(previousGroup),previousAsk]},revision:'previous'};
 function AskTurn(){
   const [answer,setAnswer]=React.useState(null);
-  const [groupDetails,setGroupDetails]=React.useState(new Map());
+
   const [interactions,setInteractions]=React.useState([{id:'pending-interaction',toolCallId:'pending-ask',toolName:'ask_user',kind:'suspended',runId:'ask-run',input:askInput,suspendPayload:askInput}]);
   const completedAsk={...askPart,state:'output-available',output:answer};
   const summary=answer===null?askSummary:{...askSummary,revision:'answered',assistant:{...askAssistant,parts:[groupPart(askGroup),askText,completedAsk,finalText]}};
-  return <ChatTurns turns={[previousSummary,summary]} groupDetails={groupDetails} loadGroupDetails={async(turn,group,page=0)=>{
-    window.groupReads.push({turnId:turn.id,groupId:group.id,page});
-    const detail={id:group.id,revision:group.revision,messages:[{id:turn.id+'-tools',role:'assistant',parts:[reasoning,{...readPart,toolCallId:group.id+'-read'}]}],page:0,hasMore:false};
-    setGroupDetails(current=>new Map(current).set(turn.id+':'+group.id,{...detail,summaryRevision:group.revision}));
-    return detail;
-  }} threadId="ask-test" running={false} activeTurnId={null} activeMessageId={null} toolInteractions={interactions} onToolResponse={async(interactionId,response)=>{
+  return <ChatTurns turns={[previousSummary,summary]} threadId="ask-test" running={false} activeTurnId={null} activeMessageId={null} toolInteractions={interactions} onToolResponse={async(interactionId,response)=>{
     window.records.push({interactionId,...response});
     setInteractions(current=>current.map(item=>({...item,response})));
     setAnswer(response.data);
@@ -472,13 +467,13 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{location.sear
           const currentTurn = page.locator('[data-chat-turn="ask-turn"]');
           const previousTurn = page.locator('[data-chat-turn="previous-turn"]');
           const currentGroup = currentTurn.locator(
-            '[data-chat-tool-group="ask-tools"]',
+            '[data-chat-tool-chain="ask-tools"]',
           );
           const previousGroup = previousTurn.locator(
-            '[data-chat-tool-group="previous-tools"]',
+            '[data-chat-tool-chain="previous-tools"]',
           );
           const currentDetail = currentGroup.locator(
-            '[data-chat-tool-group-detail="ask-tools"]',
+            '[data-chat-tool="ask-tools"]',
           );
           await question.getByRole('textbox').waitFor();
           await previousTurn.getByText('此前答案', { exact: true }).waitFor();
@@ -513,7 +508,7 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{location.sear
           await currentDetail.waitFor();
           await previousGroup.locator('button[aria-expanded]').first().click();
           await previousGroup
-            .locator('[data-chat-tool-group-detail]')
+            .locator('[data-chat-tool]')
             .waitFor();
           await previousTurn.getByText('此前答案', { exact: true }).waitFor();
           assert.equal(
@@ -555,11 +550,8 @@ createRoot(document.getElementById('root')).render(<ThemeProvider>{location.sear
           );
           assert.deepEqual(
             await page.evaluate(() => window.groupReads),
-            [
-              { turnId: 'ask-turn', groupId: 'ask-tools', page: 0 },
-              { turnId: 'previous-turn', groupId: 'previous-tools', page: 0 },
-            ],
-            'reopening groups and answering a question reuse unchanged details',
+            [],
+            'opening the chain never reads tool payloads',
           );
           assert.deepEqual(
             await page.evaluate(() =>

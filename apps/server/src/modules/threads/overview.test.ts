@@ -4,7 +4,7 @@ import { Memory } from '@mastra/memory';
 import { InMemoryStore } from '@mastra/core/storage';
 import { convertMessages } from '@mastra/core/agent';
 import { isToolUIPart, type UIMessage } from 'ai';
-import { isChatToolGroupPart } from '@aime/shared/chat-turns';
+import { isChatToolSummaryPart } from '@aime/shared/chat-turns';
 import { ThreadService } from './service.js';
 import { createApp } from '../../app.js';
 
@@ -56,36 +56,46 @@ test('public overview omits a 70 MiB tool result, keeps all text and matches sum
   const snapshot = JSON.parse(json) as Awaited<ReturnType<ThreadService['getThreadOverview']>>;
   assert.equal('messages' in snapshot, false);
   assert.deepEqual(snapshot.turns[0].assistant!.parts.filter((p) => p.type === 'text').map((p) => p.text), ['Before tools', 'Between tools', 'Final answer']);
-  const groups = snapshot.turns[0].assistant!.parts.filter(isChatToolGroupPart);
-  assert.deepEqual(groups.map((g) => g.data.count), [2, 1]);
+  const calls = snapshot.turns[0].assistant!.parts.filter(isChatToolSummaryPart);
+  assert.deepEqual(calls.map((p) => p.data.toolCallId), ['large', 'small', 'last']);
   const unsubscribe = await f.service.subscribe('alice', f.thread.id, () => {}, undefined, undefined, (stream) => {
     assert.deepEqual(stream.turns, snapshot.turns);
   });
   unsubscribe();
-  // Opening a small group must never return another group's huge payload.
-  const detail = await f.service.toolGroupDetail('alice', f.thread.id, 'u1', groups[1].data.id);
-  assert.deepEqual(detail.messages.flatMap((m) => m.parts).filter(isToolUIPart).map((p) => p.toolCallId), ['last']);
+  // Adjacent calls in one assistant message must never load each other's results.
+  const detail = await f.service.toolDetail('alice', f.thread.id, 'u1', 'small');
+  assert.equal(detail.toolCallId, 'small');
+  assert.deepEqual(detail.input, { path: 'small.txt' });
+  assert.deepEqual(detail.output, { text: 'small' });
   assert.ok(JSON.stringify(detail).length < 2_000);
   t.diagnostic(`70 MiB tool payload -> ${Buffer.byteLength(json)} byte overview`);
 });
 
-test('tool groups page within a single assistant message and retain authorization', async (t) => {
+test('single-call details retain authorization and legacy pages omit payloads', async (t) => {
   const f = await fixture();
   t.after(() => f.service.shutdown());
-  await f.save([user('u1'), { id: 'a1', role: 'assistant', parts: Array.from({ length: 45 }, (_, i) => tool(`call-${i}`)) }]);
+  await f.save([user('u1'), { id: 'a1', role: 'assistant', parts: Array.from({ length: 45 }, (_, i) => tool(`call-${i}`, {text: 'private-' + i})) }]);
   const overview = await f.service.getThreadOverview('alice', f.thread.id);
-  const group = overview.turns[0].assistant!.parts.find(isChatToolGroupPart)!.data;
-  assert.deepEqual(group.statusCounts, { success: 45, failed: 0, running: 0 });
-  const pages = await Promise.all([0, 1, 2].map((page) => f.service.toolGroupDetail('alice', f.thread.id, 'u1', group.id, undefined, page)));
-  assert.deepEqual(pages.map((p) => p.messages.flatMap((m) => m.parts).length), [20, 20, 5]);
-  assert.deepEqual(pages.map((p) => p.hasMore), [true, true, false]);
-  assert.equal(new Set(pages.flatMap((p) => p.messages.flatMap((m) => m.parts).filter(isToolUIPart).map((p) => p.toolCallId))).size, 45);
-  await assert.rejects(f.service.toolGroupDetail('bob', f.thread.id, 'u1', group.id), /THREAD_NOT_FOUND/);
-  await assert.rejects(f.service.toolGroupDetail('alice', f.thread.id, 'u1', 'other'), /TOOL_GROUP_NOT_FOUND/);
-  await assert.rejects(f.service.toolGroupDetail('alice', f.thread.id, 'u1', group.id, undefined, -1), /VALIDATION_ERROR/);
-  const response = await f.app.request(`/api/threads/${f.thread.id}/turns/u1/groups/${encodeURIComponent(group.id)}?page=1`);
+  const calls = overview.turns[0].assistant!.parts.filter(isChatToolSummaryPart);
+  assert.equal(calls.length, 45);
+  assert.doesNotMatch(JSON.stringify(calls), /private-|"input"|"output"/);
+  const path = `/api/threads/${f.thread.id}/turns/u1`;
+  for (const url of [path, `/api/threads/${f.thread.id}/history?view=full`]) {
+    const page = await f.app.request(url);
+    assert.equal(page.status, 200);
+    assert.doesNotMatch(await page.text(), /private-/);
+  }
+  const url = path + '/tools/call-23';
+  const response = await f.app.request(url);
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).page, 1);
+  const detail = await response.json();
+  assert.equal(detail.toolCallId, 'call-23');
+  assert.deepEqual(detail.output, {text:'private-23'});
+  assert.equal((await f.app.request(path + '/tools/missing')).status, 404);
+  f.setUser('bob');
+  assert.equal((await f.app.request(url)).status, 404);
+  f.setUser();
+  assert.equal((await f.app.request(url)).status, 401);
 });
 
 test('overview pages preserve every user and intermediate text across more than 20 turns', async (t) => {
@@ -101,6 +111,9 @@ test('overview pages preserve every user and intermediate text across more than 
   assert.deepEqual(all.map((turn) => turn.user!.id), Array.from({ length: 25 }, (_, i) => `u${i}`));
   assert.equal(all.flatMap((turn) => turn.assistant!.parts.filter((p) => p.type === 'text')).length, 50);
   assert.equal(earlier.hasMore, false);
+  const detail = await f.service.toolDetail('alice', f.thread.id, all[0].id, 'call-0', all[0].cursor);
+  assert.deepEqual(detail.output, { text: 'call-0' });
+  await assert.rejects(f.service.toolDetail('alice', f.thread.id, all[0].id, 'call-1', all[0].cursor), /TOOL_CALL_NOT_FOUND/);
 });
 
 test('legacy user and generated media use authorized URLs, including range requests', async (t) => {

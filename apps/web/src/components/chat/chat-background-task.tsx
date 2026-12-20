@@ -10,10 +10,12 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 export function ChatBackgroundTask({
   toolName,
   result,
+  failed,
   onPreview,
 }: {
   toolName: string;
   result: unknown;
+  failed?: boolean;
   onPreview?: () => void;
 }) {
   const { t } = useTranslation();
@@ -24,7 +26,7 @@ export function ChatBackgroundTask({
           type="dynamic-tool"
           toolName={toolName}
           title={t('chat.backgroundTask', { toolName })}
-          state="output-available"
+          state={failed ? 'output-error' : 'output-available'}
           output={result}
           onPreview={onPreview}
         />

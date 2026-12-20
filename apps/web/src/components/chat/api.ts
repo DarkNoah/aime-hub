@@ -79,26 +79,26 @@ export const chatApi = {
       throw new Error('Expected conversation summaries');
     return result;
   },
-  turn: (
+  toolDetail: (
     threadId: string,
     turnId: string,
+    toolCallId: string,
     cursor?: string,
     signal?: AbortSignal,
   ) =>
-    api.threads.turn(
-      { params: { threadId, turnId }, query: { cursor } },
+    api.threads.toolDetail(
+      { params: { threadId, turnId, toolCallId }, query: { cursor } },
       { signal },
     ),
-  toolGroup: (
-    threadId: string,
-    turnId: string,
-    groupId: string,
-    cursor?: string,
-    page = 0,
-    signal?: AbortSignal,
-  ) =>
-    api.threads.toolGroup(
-      { params: { threadId, turnId, groupId }, query: { cursor, page } },
+  taskDetail: (threadId: string, id: string | number, signal?: AbortSignal) =>
+    api.threads.taskDetail(
+      {
+        params: { threadId },
+        query: {
+          kind: typeof id === 'number' ? 'command' : 'background',
+          id: String(id),
+        },
+      },
       { signal },
     ),
   stopSpeech: (threadId: string) =>

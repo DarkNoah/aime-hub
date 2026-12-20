@@ -35,18 +35,20 @@ import type {
   ChatSessionEvent,
   IssueThreadObservation,
 } from './session.js';
+import { findToolCall, summarizeMessageTools } from './turn-projection.js';
+import { toolDisplay } from '../tools/display.js';
 import { threadMessages } from './message-conversion.js';
 import type {
   ChatTurnDetail,
   ChatTurnPage,
   ChatTurnSnapshot,
-  ChatToolGroupDetail,
+  ChatToolDetail,
 } from '@aime/shared/chat-turns';
 import {
   activeTurnState,
   groupTurns,
   summarizeTurn,
-  getTurnToolGroup,
+  type TurnProjectionOptions,
   type ChatTurn,
 } from './turns.js';
 import {
@@ -119,6 +121,7 @@ import {
   isBackgroundTaskActive,
   listActiveBackgroundTasks,
   type ThreadBackgroundTaskManager,
+  summarizeBackgroundTask,
 } from './background-tasks.js';
 
 type Subscription = {
@@ -190,6 +193,7 @@ type Runtime = {
 
 export interface ChatRunner {
   isToolForceRendered?(name: string): boolean;
+  toolDisplay?: TurnProjectionOptions['toolDisplay'];
   browsers?: ThreadBrowsers;
   resolveSettings?(
     settings: ChatSettings,
@@ -778,6 +782,68 @@ export class ThreadService {
     };
   }
 
+  private taskSummaries(snapshot: ThreadSnapshot<UIMessage>) {
+    return {
+      backgroundTasks: snapshot.backgroundTasks?.map(
+        ({
+          id,
+          toolCallId,
+          toolName,
+          status,
+          createdAt,
+          args,
+          progressVersion,
+        }) => ({
+          id,
+          toolCallId,
+          toolName,
+          status,
+          createdAt,
+          // Commands have a separate output stream, opened by the preview.
+          progressVersion:
+            toolName === 'exec_command' || toolName === 'exec'
+              ? undefined
+              : progressVersion,
+          displayDescription: toolDisplay(
+            toolName,
+            args,
+            this.runner.toolDisplay?.(toolName),
+          ).displayDescription,
+        }),
+      ),
+      commandSessions: snapshot.commandSessions?.map(
+        ({ sessionId, status, pid, tty, exitCode, createdAt, cmd }) => ({
+          sessionId,
+          status,
+          pid,
+          tty,
+          exitCode,
+          createdAt,
+          displayDescription: toolDisplay('exec_command', { cmd })
+            .displayDescription,
+        }),
+      ),
+    };
+  }
+
+  // Raw message history and the legacy SSE view use the same per-call boundary.
+  publicMessages<T extends { messages: UIMessage[] }>(page: T) {
+    return {
+      ...page,
+      messages: summarizeMessageTools(page.messages, this.runner),
+    };
+  }
+
+  publicSnapshot(snapshot: ThreadSnapshot<UIMessage>) {
+    return {
+      ...this.publicMessages(snapshot),
+      ...this.taskSummaries(snapshot),
+      toolInteractions: snapshot.toolInteractions?.filter(
+        (item) => !item.response,
+      ),
+    };
+  }
+
   private turnSnapshot(
     runtime: Runtime,
     snapshot: ThreadSnapshot<UIMessage>,
@@ -788,9 +854,8 @@ export class ThreadService {
       activeMessageId: snapshot.activeMessageId,
       usage: snapshot.usage,
       goal: snapshot.goal,
-      backgroundTasks: snapshot.backgroundTasks,
+      ...this.taskSummaries(snapshot),
       backgroundTasksError: snapshot.backgroundTasksError,
-      commandSessions: snapshot.commandSessions,
       toolInteractions: snapshot.toolInteractions,
     };
     // Native replay can include older, partial storage windows. The overview
@@ -2096,6 +2161,7 @@ export class ThreadService {
     const summary = summarizeTurn(turn, cursor, {
       threadId,
       forceRender: this.runner.isToolForceRendered,
+      toolDisplay: this.runner.toolDisplay,
       askUserResponses: questionResponses(turn.id, interactions, batch),
     });
     return {
@@ -2165,23 +2231,37 @@ export class ThreadService {
     userId: string,
     id: string,
     send: (event: BrowserEvent) => void,
+    videoActive?: () => boolean,
   ) {
     await this.accessible(userId, id);
     if (!this.runner.browsers) {
       send({ type: 'state', state: emptyBrowserState });
       return () => {};
     }
-    return this.runner.browsers.subscribe(id, userId, (event) =>
-      send(
-        event.type === 'state'
-          ? { ...event, state: { ...event.state, busy: this.browserBusy(id) } }
-          : event,
-      ),
+    return this.runner.browsers.subscribe(
+      id,
+      userId,
+      (event) =>
+        send(
+          event.type === 'state'
+            ? {
+                ...event,
+                state: { ...event.state, busy: this.browserBusy(id) },
+              }
+            : event,
+        ),
+      videoActive,
     );
   }
 
-  async browserAction(userId: string, id: string, action: BrowserAction) {
+  async browserAction(
+    userId: string,
+    id: string,
+    action: BrowserAction,
+    signal?: AbortSignal,
+  ) {
     const perform = async () => {
+      if (signal?.aborted) return;
       let browser = this.runner.browsers?.get(id, userId);
       if (!browser && action.kind === 'navigate' && this.runner.browsers) {
         const thread = await this.accessible(userId, id);
@@ -2193,7 +2273,7 @@ export class ThreadService {
       }
       if (!browser) throw new ThreadError('BROWSER_NOT_RUNNING', 409);
       try {
-        await browser.action(action);
+        await browser.action(action, signal);
         if (action.kind === 'close' && !this.runtimes.get(id)?.session)
           await this.runner.browsers?.releaseInactive(id);
       } catch (error) {
@@ -2475,33 +2555,41 @@ export class ThreadService {
     };
   }
 
-  async toolGroupDetail(
+  async toolDetail(
     userId: string,
     id: string,
     turnId: string,
-    groupId: string,
+    toolCallId: string,
     cursor?: string,
-    page = 0,
-  ): Promise<ChatToolGroupDetail> {
-    if (!Number.isSafeInteger(page) || page < 0)
-      throw new ThreadError('VALIDATION_ERROR');
+  ): Promise<ChatToolDetail> {
     const messages = await this.readTurnMessages(userId, id, turnId, cursor);
-    const group = getTurnToolGroup(
-      { id: turnId, messages },
-      groupId,
-      { forceRender: this.runner.isToolForceRendered },
-      page,
-    );
-    if (!group) throw new ThreadError('TOOL_GROUP_NOT_FOUND', 404);
-    const { revision, pageRevisions } = group.summary;
-    return {
-      id: groupId,
-      revision,
-      pageRevisions,
-      messages: group.messages,
-      page,
-      hasMore: page + 1 < pageRevisions.length,
-    };
+    const part = findToolCall(messages, toolCallId);
+    if (!part) throw new ThreadError('TOOL_CALL_NOT_FOUND', 404);
+    return part;
+  }
+
+  async taskDetail(
+    userId: string,
+    id: string,
+    kind: 'command' | 'background',
+    taskId: string,
+  ) {
+    const thread = await this.accessible(userId, id);
+    const runtime = this.runtimes.get(id);
+    if (kind === 'command') {
+      const command = runtime?.session?.commands
+        ?.list()
+        .find((item) => String(item.sessionId) === taskId);
+      if (!command) throw new ThreadError('COMMAND_SESSION_NOT_FOUND', 404);
+      return command;
+    }
+    const live = runtime?.backgroundTasks.find((item) => item.id === taskId);
+    if (live) return live;
+    const task = await this.backgroundTaskManager?.getTask(taskId);
+    if (!task || task.threadId !== id || task.resourceId !== thread.resourceId)
+      throw new ThreadError('BACKGROUND_TASK_NOT_FOUND', 404);
+    await this.accessible(userId, id);
+    return summarizeBackgroundTask(task);
   }
 
   async getTurnMedia(

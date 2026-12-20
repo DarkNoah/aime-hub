@@ -13,17 +13,24 @@ import {
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { CodeBlock } from '@/components/ai-elements/code-block';
 import { MessagePartPreview } from './renderers';
-import type { PreviewPart, PreviewTask } from './selection';
+import { usePreviewDetail } from './use-preview-detail';
+import type {
+  MessagePreviewSelection,
+  PreviewPart,
+  PreviewTask,
+} from './selection';
 import { RunningTaskPreview } from './running-task-preview';
 import { getToolName } from '../tool-renderers/registry';
 
 export function ChatMessagePreview({
-  part,
-  task,
+  part: selected,
+  task: selectedTask,
+  selection,
   threadId,
   onClose,
   back = false,
 }: {
+  selection?: MessagePreviewSelection | null;
   part: PreviewPart | null;
   task?: PreviewTask | null;
   threadId?: string;
@@ -31,6 +38,12 @@ export function ChatMessagePreview({
   back?: boolean;
 }) {
   const { t } = useTranslation();
+  const { part, task, loading, error, retry } = usePreviewDetail(
+    threadId,
+    selection,
+    selected,
+    selectedTask,
+  );
   const raw = useMemo(() => {
     if (!part) return null;
     const text = JSON.stringify(part, null, 2);
@@ -66,7 +79,21 @@ export function ChatMessagePreview({
           </Button>
         )}
       </header>
-      {task !== undefined && threadId ? (
+      {loading ? (
+        <p role="status" className="p-4 text-sm text-muted-foreground">
+          {t('chat.loading')}
+        </p>
+      ) : error ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 p-4 text-sm"
+        >
+          {t('chat.toolChain.loadFailed')}
+          <Button size="sm" variant="outline" onClick={retry}>
+            {t('chat.retry')}
+          </Button>
+        </div>
+      ) : task !== undefined && threadId ? (
         <ScrollArea
           className="min-h-0 flex-1"
           viewportProps={{ className: '[&>div]:!block' }}

@@ -122,11 +122,9 @@ const orderedPanel={type:'tool-'+INTELLIGENT_UI_TOOL,toolCallId:'ordered',state:
 const preparingText={type:'text',text:'正在准备图表',state:'done'};
 const finalText={type:'text',text:'这是图表后的最终说明',state:'done'};
 const orderedUser={id:'order-turn',role:'user',parts:[{type:'text',text:'展示图表并说明'}]};
-const orderedGroup={id:'chart-tools',count:1,statusCounts:{success:1,failed:0,running:0},revision:'chart-tools-v1',state:'completed'};
-const orderedSummary={id:'order-turn',user:orderedUser,assistant:{id:'order-assistant',role:'assistant',parts:[preparingText,{type:'data-tool-group',data:orderedGroup},orderedPanel,finalText]},hasDetails:true,toolCount:2,revision:'order-revision',assetRevision:''};
-const orderedDetail={id:'chart-tools',revision:'chart-tools-v1',messages:[{id:'order-tools',role:'assistant',parts:[{type:'reasoning',text:'检查图表数据。',state:'done'},{type:'tool-read_file',toolCallId:'chart-data',state:'output-available',input:{path:'chart.csv'},output:'x=1, y=2'}]}],page:0,hasMore:false};
-window.groupReads=[];
-function TurnOrder(){const [groupDetails,setGroupDetails]=React.useState(new Map());return <ChatTurns turns={[orderedSummary]} groupDetails={groupDetails} loadGroupDetails={async(turn,group,page=0)=>{window.groupReads.push({turnId:turn.id,groupId:group.id,page});setGroupDetails(new Map([[turn.id+':'+group.id,{...orderedDetail,summaryRevision:group.revision}]]));return orderedDetail;}} threadId="test-thread" running={false} activeTurnId={null} activeMessageId={null} toolInteractions={[]} onToolResponse={async()=>{}} disabled={false}/>;}
+const orderedGroup={toolCallId:'chart-tools',name:'read_file',category:'read',displayDescription:'chart.csv',revision:'v1',state:'output-available'};
+const orderedSummary={id:'order-turn',user:orderedUser,assistant:{id:'order-assistant',role:'assistant',parts:[preparingText,{type:'data-tool-summary',data:orderedGroup},orderedPanel,finalText]},hasDetails:true,toolCount:2,revision:'order-revision',assetRevision:''};
+function TurnOrder(){return <ChatTurns turns={[orderedSummary]} threadId="test-thread" running={false} activeTurnId={null} activeMessageId={null} toolInteractions={[]} onToolResponse={async()=>{}} disabled={false}/>;}
 
 window.records=[]; window.failFirst=true;
 function App(){const {setTheme}=useTheme(); return <main style={{maxWidth:760,margin:'24px auto',padding:16}}><button id="theme" onClick={()=>setTheme('dark')}>深色主题</button>{panels.map(({id,...input})=><div key={id} data-panel={id}><IntelligentUI tool={{type:'tool-'+INTELLIGENT_UI_TOOL,toolCallId:id,input,state:input.waitForResponse?'input-available':'output-available',...(input.waitForResponse?{}:{output:{rendered:true}})}} interaction={input.waitForResponse?{id,toolCallId:id,toolName:INTELLIGENT_UI_TOOL,kind:'suspended',runId:'run',input}:undefined} onRespond={async (interactionId,response)=>{window.records.push({interactionId,...response}); await new Promise(r=>setTimeout(r,80)); if(interactionId==='form'&&window.failFirst){window.failFirst=false;throw new Error('Connection lost');}}}/></div>)}</main>}
@@ -555,10 +553,10 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
       await page.getByText('检查图表数据。', { exact: true }).count(),
       0,
     );
-    assert.deepEqual(await page.evaluate(() => window.groupReads), []);
-    const group = page.locator('[data-chat-tool-group="chart-tools"]');
+
+    const group = page.locator('[data-chat-tool-chain="chart-tools"]');
     const groupDetail = group.locator(
-      '[data-chat-tool-group-detail="chart-tools"]',
+      '[data-chat-tool="chart-tools"]',
     );
     await group.locator('button[aria-expanded]').first().click();
     await groupDetail.waitFor();
@@ -576,9 +574,7 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
     await groupDetail.waitFor({ state: 'hidden' });
     await assertTurnOrder();
     await page.getByText('正在准备图表', { exact: true }).waitFor();
-    assert.deepEqual(await page.evaluate(() => window.groupReads), [
-      { turnId: 'order-turn', groupId: 'chart-tools', page: 0 },
-    ]);
+
     assert.deepEqual(errors, []);
   },
 );

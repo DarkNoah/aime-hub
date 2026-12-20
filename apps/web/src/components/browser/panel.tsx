@@ -94,6 +94,7 @@ function BrowserContent({ threadId }: { threadId: string }) {
   );
   const state = useSyncExternalStore(resource.subscribe, resource.getSnapshot);
   const [interactive, setInteractive] = useState(true);
+  const [videoPlaying, setVideoPlaying] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [pending, setPending] = useState(0);
   const [closing, setClosing] = useState(false);
@@ -267,6 +268,14 @@ function BrowserContent({ threadId }: { threadId: string }) {
         >
           {t(statusLabel)}
         </Badge>
+        {ready && (
+          <Badge
+            variant="outline"
+            className="font-normal text-muted-foreground"
+          >
+            {videoPlaying ? 'WebRTC · H.264' : 'JPEG · SSE'}
+          </Badge>
+        )}
         <label
           htmlFor={switchId}
           className="ml-auto flex items-center gap-2 text-xs text-muted-foreground"
@@ -297,6 +306,8 @@ function BrowserContent({ threadId }: { threadId: string }) {
       </div>
       <BrowserScreencast
         resource={resource}
+        preferVideo
+        onVideoChange={setVideoPlaying}
         interactive={canControl}
         fitViewport={ready && interactive && !closing}
         onError={report}

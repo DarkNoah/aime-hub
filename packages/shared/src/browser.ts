@@ -1,4 +1,5 @@
 import { z } from 'zod';
+export { BrowserInputQueue, isBrowserInput } from './browser-input.js';
 
 const modifiers = z.number().int().min(0).max(15).optional();
 const coordinate = z.number().finite().min(0).max(16384);

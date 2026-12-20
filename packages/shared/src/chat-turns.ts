@@ -1,6 +1,10 @@
 import { isToolUIPart, type UIMessage, type ToolUIPart } from 'ai';
 import { getMessageCompression } from './message-compression.js';
-import type { ThreadSnapshot } from './threads.js';
+import type {
+  ThreadSnapshot,
+  ThreadBackgroundTask,
+  ThreadCommandSession,
+} from './threads.js';
 import { isIntelligentUiPart } from './intelligent-ui.js';
 import { MCP_AUTHORIZATION_TOOL } from './mcp.js';
 
@@ -27,53 +31,49 @@ export type ChatSubagentSummary = {
   state: ToolUIPart['state'];
 };
 
-export const TOOL_GROUP_PAGE_SIZE = 20;
+export type ToolCategory =
+  | 'read'
+  | 'write'
+  | 'search'
+  | 'execute'
+  | 'generate'
+  | 'interact'
+  | 'delegate'
+  | 'other';
 
-/** A consecutive group of details whose payloads are loaded on expansion. */
-export type ChatToolGroup = {
-  id: string;
-  count: number;
-  /** Full-group counts of unique tool calls, independent of loaded detail pages. */
-  statusCounts: { success: number; failed: number; running: number };
+export type ChatToolSummary = {
+  toolCallId: string;
+  name: string;
+  displayDescription: string;
+  category: ToolCategory;
+  state: ToolUIPart['state'];
+  /** Changes only when this call changes, independently of surrounding text. */
   revision: string;
-  /** Ordered content hashes let clients reuse unchanged pages across streaming revisions. */
-  pageRevisions?: string[];
-  state: 'running' | 'completed' | 'failed';
-  /** Legacy summaries included reasoning in the group detail. */
-  reasoningIndex?: number;
-  /** Older servers could publish groups containing only reasoning. */
-  reasoningOnly?: boolean;
 };
 
-export type ChatToolGroupPart = {
-  type: 'data-tool-group';
-  data: ChatToolGroup;
+export type ChatToolSummaryPart = {
+  type: 'data-tool-summary';
+  data: ChatToolSummary;
 };
 
-export function isChatToolGroupPart(
+export function isChatToolSummaryPart(
   part: UIMessage['parts'][number],
-): part is ChatToolGroupPart {
-  if (part.type !== 'data-tool-group') return false;
-  const data = part.data as Partial<ChatToolGroup> | undefined;
+): part is ChatToolSummaryPart {
+  if (part.type !== 'data-tool-summary') return false;
+  const data = part.data as Partial<ChatToolSummary> | undefined;
   return (
     !!data &&
-    typeof data.id === 'string' &&
-    typeof data.count === 'number' &&
-    typeof data.revision === 'string' &&
-    (data.state === 'running' ||
-      data.state === 'completed' ||
-      data.state === 'failed')
+    typeof data.toolCallId === 'string' &&
+    typeof data.name === 'string' &&
+    typeof data.state === 'string' &&
+    typeof data.displayDescription === 'string'
   );
 }
 
-export type ChatToolGroupDetail = {
-  pageRevisions?: string[];
-  id: string;
-  revision: string;
-  messages: UIMessage[];
-  page: number;
-  hasMore: boolean;
-};
+export type ChatToolDetail = Extract<
+  UIMessage['parts'][number],
+  { toolCallId: string }
+>;
 
 /** Answered questions remain visible when the rest of a turn is collapsed. */
 export function isCompletedAskUserPart(part: UIMessage['parts'][number]) {
@@ -117,6 +117,7 @@ export function hasChatTurnDetails(messages: readonly UIMessage[]) {
       message.role === 'assistant' &&
       message.parts.some((part) => {
         if (part.type === 'text') return !!part.text.trim() && ++textCount > 1;
+        if (isChatToolSummaryPart(part)) return true;
         if (isToolUIPart(part))
           return (
             !isIntelligentUiPart(part) &&
@@ -143,7 +144,7 @@ export function hasChatTurnDetails(messages: readonly UIMessage[]) {
 export type ChatTurnSummary = {
   id: string;
   user: UIMessage | null;
-  /** All assistant text, collapsed tool groups and forced display parts, in order. */
+  /** All assistant text, individual tool summaries and forced display parts, in order. */
   assistant: UIMessage | null;
   /** Whether details add visible content beyond the final assistant text. */
   hasDetails?: boolean;
@@ -171,10 +172,21 @@ export type ChatTurnDetail = {
   messages: UIMessage[];
 };
 
+export type ChatBackgroundTask = Pick<
+  ThreadBackgroundTask,
+  'id' | 'toolCallId' | 'toolName' | 'status' | 'createdAt' | 'progressVersion'
+> & { displayDescription: string };
+export type ChatCommandSession = Pick<
+  ThreadCommandSession,
+  'sessionId' | 'status' | 'pid' | 'tty' | 'exitCode' | 'createdAt'
+> & { displayDescription: string };
+
 export type ChatTurnSnapshot = Omit<
   ThreadSnapshot<UIMessage>,
-  'messages' | 'removedMessageIds'
+  'messages' | 'removedMessageIds' | 'backgroundTasks' | 'commandSessions'
 > & {
+  backgroundTasks?: ChatBackgroundTask[];
+  commandSessions?: ChatCommandSession[];
   turns: ChatTurnSummary[];
   removedTurnIds?: string[];
   activeTurnId: string | null;

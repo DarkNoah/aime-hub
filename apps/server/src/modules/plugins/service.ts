@@ -546,12 +546,17 @@ export class PluginService {
   }
 
   /** Persisted cards remain visible independently of current execution settings. */
+  toolDisplay(id: string) {
+    for (const server of this.servers.values()) {
+      const definition = server.tools?.find(
+        (tool) => tool.id === id && !tool.hidden,
+      );
+      if (definition) return definition;
+    }
+  }
+
   isToolForceRendered(id: string): boolean {
-    return [...this.servers.values()].some((server) =>
-      server.tools?.some(
-        (tool) => tool.id === id && !tool.hidden && tool.forceRender,
-      ),
-    );
+    return this.toolDisplay(id)?.forceRender === true;
   }
 
   async toolConfigs(defaults: ToolDefaultConfigs = {}): Promise<ToolConfig[]> {

@@ -10,7 +10,12 @@ import {
   type MessageCompression,
 } from './message-compression.js';
 import { getToolName, isSpecialTool } from './tool-renderers/registry.js';
-import { isSubagentTool } from '@aime/shared/chat-turns';
+import {
+  isSubagentTool,
+  isChatToolSummaryPart,
+  type ChatToolSummary,
+} from '@aime/shared/chat-turns';
+import { getToolDisplayState } from '@aime/shared/tool-status';
 import { lastTextDate, messageDate } from './message-time.js';
 import {
   mergeThreadMessages,
@@ -24,11 +29,41 @@ export type ChatMessagePart =
       compression: MessageCompression;
       part: UIMessage['parts'][number];
     }
+  | {
+      type: 'steps';
+      steps: ChatToolSummary[];
+      media: (ToolUIPart | DynamicToolUIPart)[];
+      id: string;
+    }
   | { type: 'tools'; tools: (ToolUIPart | DynamicToolUIPart)[]; id: string };
+
+function mediaStep(
+  part: UIMessage['parts'][number],
+): ChatToolSummary | undefined {
+  if (
+    !isToolUIPart(part) ||
+    !('displayDescription' in part) ||
+    typeof part.displayDescription !== 'string' ||
+    !('revision' in part) ||
+    typeof part.revision !== 'string'
+  )
+    return;
+  return {
+    name: getToolName(part)!,
+    toolCallId: part.toolCallId,
+    state: getToolDisplayState(part.state, part.output),
+    category:
+      'category' in part
+        ? (part.category as ChatToolSummary['category'])
+        : 'generate',
+    displayDescription: part.displayDescription,
+    revision: part.revision,
+  };
+}
 
 function isGroupingMetadata(part: UIMessage['parts'][number]) {
   return (
-    part.type !== 'data-tool-group' &&
+    !isChatToolSummaryPart(part) &&
     (part.type.startsWith('data-') ||
       part.type.startsWith('step-') ||
       part.type === 'reasoning')
@@ -41,9 +76,27 @@ export function groupMessageParts(
   compressions = getMessageCompressions([message]),
 ): ChatMessagePart[] {
   const groups: ChatMessagePart[] = [];
-  let toolGroup: Extract<ChatMessagePart, { type: 'tools' }> | undefined;
+  let toolSequence: Extract<ChatMessagePart, { type: 'tools' }> | undefined;
   for (const [index, part] of message.parts.entries()) {
     if (part.type === 'reasoning') continue;
+    // Only adjacent summaries share a visual timeline. Opening it never fetches data.
+    const step = isChatToolSummaryPart(part) ? part.data : mediaStep(part);
+    if (step && !interactiveToolIds?.has(step.toolCallId)) {
+      const media = isToolUIPart(part) ? part : undefined;
+      const last = groups.at(-1);
+      if (last?.type === 'steps') {
+        last.steps.push(step);
+        if (media) last.media.push(media);
+      } else
+        groups.push({
+          type: 'steps',
+          id: step.toolCallId,
+          steps: [step],
+          media: media ? [media] : [],
+        });
+      toolSequence = undefined;
+      continue;
+    }
     if (
       isToolUIPart(part) &&
       getToolName(part) !== 'speech' &&
@@ -57,18 +110,18 @@ export function groupMessageParts(
       ) &&
       !interactiveToolIds?.has(part.toolCallId)
     ) {
-      if (toolGroup) toolGroup.tools.push(part);
+      if (toolSequence) toolSequence.tools.push(part);
       else {
-        toolGroup = {
+        toolSequence = {
           type: 'tools',
           tools: [part],
           id: `${message.id}:${part.toolCallId}`,
         };
-        groups.push(toolGroup);
+        groups.push(toolSequence);
       }
     } else {
       // Preserve event rendering without breaking the surrounding tool group.
-      if (!isGroupingMetadata(part)) toolGroup = undefined;
+      if (!isGroupingMetadata(part)) toolSequence = undefined;
       if (getMessageCompression(part)) {
         const compression = compressions.get(part);
         if (compression)

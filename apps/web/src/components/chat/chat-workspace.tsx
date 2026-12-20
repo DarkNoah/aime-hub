@@ -533,6 +533,7 @@ export function ChatWorkspace({
     <ChatMessagePreview
       key={JSON.stringify(selection)}
       threadId={threadId}
+      selection={selection}
       part={previewPart}
       task={previewTask}
       onClose={close}

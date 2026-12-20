@@ -204,6 +204,7 @@ export function RoomAgentThreadDrawer({
                   >
                     <ChatMessagePreview
                       key={JSON.stringify(preview.selection)}
+                      selection={preview.selection}
                       part={preview.part}
                       task={preview.task}
                       threadId={agent.threadId}
