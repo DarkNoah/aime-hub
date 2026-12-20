@@ -56,6 +56,10 @@ chatApi.toolDetail=async(threadId,turnId,id,cursor,signal)=>{
  window.calls.push([threadId,turnId,id,cursor]);
  if(window.failNext){window.failNext=false;throw new Error('Fixture failure');}
  const call=window.snapshot.turns.find(turn=>turn.id===turnId).assistant.parts.find(part=>part.data?.toolCallId===id).data;
+ if(window.holdNext){
+   window.holdNext=false;
+   await new Promise(resolve=>{ window.releaseDetail=resolve; });
+ }
  const delay=window.delayNext??20; window.delayNext=0;
  await new Promise(resolve=>setTimeout(resolve,delay));
  return {type:'tool-read_file',toolCallId:id,state:call.state,input:{path:id+'.txt'},output:'Result '+id+' '+call.revision};
@@ -189,12 +193,29 @@ createRoot(document.getElementById('root')).render(<SessionContext.Provider valu
   await page.locator('aside').getByText(/Result first v1/).first().waitFor();
   assert.deepEqual(await page.evaluate(()=>window.calls.map(call=>call[2])),['first']);
   await page.evaluate(()=>window.update('other','changed'));
-  await page.evaluate(()=>window.update('first','v2'));
+  const preview = page.locator('aside');
+  const raw = preview.getByRole('button', {name:'原始消息'});
+  await raw.click();
+  const originalBody = await preview.locator('h3').first().elementHandle();
+  await page.evaluate(()=>{
+    window.holdNext=true;
+    window.update('first','v2');
+  });
   await item('first').getByText('已完成').waitFor();
-  await page.locator('aside').getByText(/Result first v2/).first().waitFor();
+  await page.waitForFunction(()=>!!window.releaseDetail);
+  assert.equal(await originalBody.evaluate(el=>el.isConnected),true,'refreshing the current call must not unmount its preview');
+  assert.equal(await preview.getByText('加载中…').count(),0);
+  assert.ok(await preview.getByText(/Result first v1/).first().isVisible());
+  await page.evaluate(()=>window.releaseDetail());
+  await preview.getByText(/Result first v2/).first().waitFor();
+  assert.equal(await originalBody.evaluate(el=>el.isConnected),true);
+  assert.equal(await raw.getAttribute('aria-expanded'),'true');
+  await raw.click();
   assert.deepEqual(await page.evaluate(()=>window.calls.map(call=>call[2])),['first','first']);
   await page.evaluate(()=>{window.failNext=true;});
   await item('other').click();
+  await preview.getByRole('alert').waitFor();
+  assert.doesNotMatch(await preview.innerText(),/Result first/);
   await page.locator('aside [role="alert"] button').click();
   await page.locator('aside').getByText(/Result other changed/).first().waitFor();
   await page.evaluate(()=>{window.delayNext=400;});

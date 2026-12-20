@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { UIMessage } from 'ai';
+import { isToolUIPart, type UIMessage } from 'ai';
 
 const partRevisions = new WeakMap<UIMessage['parts'][number], string>();
 
@@ -7,7 +7,26 @@ const partRevisions = new WeakMap<UIMessage['parts'][number], string>();
 export function partRevision(part: UIMessage['parts'][number]) {
   let revision = partRevisions.get(part);
   if (!revision) {
-    revision = createHash('sha256').update(JSON.stringify(part)).digest('hex');
+    // Mastra adds provider metadata (e.g. token estimates) after the result.
+    // Hash only the tool's display fields, once for both the turn and the call.
+    const content = isToolUIPart(part)
+      ? {
+          type: part.type,
+          toolName: part.type === 'dynamic-tool' ? part.toolName : undefined,
+          toolCallId: part.toolCallId,
+          title: part.title,
+          state: part.state,
+          input: part.input,
+          rawInput: 'rawInput' in part ? part.rawInput : undefined,
+          output: part.output,
+          errorText: part.errorText,
+          approval: part.approval,
+          preliminary: 'preliminary' in part ? part.preliminary : undefined,
+        }
+      : part;
+    revision = createHash('sha256')
+      .update(JSON.stringify(content))
+      .digest('hex');
     partRevisions.set(part, revision);
   }
   return revision;

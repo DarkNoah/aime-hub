@@ -51,21 +51,24 @@ export function usePreviewDetail(
         ? summary.revision
         : summary?.state);
   const [attempt, setAttempt] = useState(0);
-  const key =
+  // Only a different target needs a blank loading state. Keep the current
+  // preview mounted (including scroll and expanded sections) until refresh ends.
+  const target =
     threadId && (taskId !== undefined || toolCallId)
-      ? JSON.stringify([
-          threadId,
-          taskId,
-          turnId,
-          toolCallId,
-          version,
-          task && 'progressVersion' in task ? task.progressVersion : undefined,
-          attempt,
-        ])
+      ? JSON.stringify([threadId, taskId, turnId, toolCallId])
       : undefined;
-  const [result, setResult] = useState<{ key: string; value?: Detail }>();
+  const requestVersion = JSON.stringify([
+    version,
+    task && 'progressVersion' in task ? task.progressVersion : undefined,
+    attempt,
+  ]);
+  const [result, setResult] = useState<{
+    target: string;
+    requestVersion: string;
+    value?: Detail;
+  }>();
   useEffect(() => {
-    if (!threadId || !key) return;
+    if (!threadId || !target) return;
     const controller = new AbortController();
     const load = async () => {
       try {
@@ -79,15 +82,18 @@ export function usePreviewDetail(
                 cursor,
                 controller.signal,
               );
-        if (!controller.signal.aborted) setResult({ key, value });
+        if (!controller.signal.aborted)
+          setResult({ target, requestVersion, value });
       } catch {
-        if (!controller.signal.aborted) setResult({ key });
+        if (!controller.signal.aborted) setResult({ target, requestVersion });
       }
     };
     void load();
     return () => controller.abort();
-  }, [key, threadId, taskId, turnId, toolCallId, cursor]);
-  const value = key && result?.key === key ? result.value : undefined;
+  }, [target, requestVersion, threadId, taskId, turnId, toolCallId, cursor]);
+  const current = result?.target === target ? result : undefined;
+  const value = current?.value;
+  const error = current?.requestVersion === requestVersion && !value;
   return {
     part: value && 'type' in value ? value : call ? null : part,
     task:
@@ -96,8 +102,8 @@ export function usePreviewDetail(
         : task && 'displayDescription' in task
           ? undefined
           : task,
-    loading: !!key && result?.key !== key,
-    error: !!key && result?.key === key && !value,
+    loading: !!target && !value && !error,
+    error,
     retry: () => setAttempt((n) => n + 1),
   };
 }

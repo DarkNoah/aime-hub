@@ -249,6 +249,65 @@ test('reasoning creates no groups and cannot change the revision of tool details
   assert.notEqual(changedSecond.revision, second.revision);
 });
 
+test('provider bookkeeping does not invalidate a tool preview or resend the turn', () => {
+  const project = (part: Part) => {
+    const turn = summarizeTurn({
+      id: 'turn',
+      messages: [assistant('a', [part])],
+    });
+    return {
+      turn: turn.revision,
+      call: summaries(turn.assistant!.parts)[0].revision,
+    };
+  };
+  const completed = {
+    type: 'tool-read_file',
+    toolCallId: 'read-1',
+    state: 'output-available',
+    input: { path: 'probe.txt' },
+    output: 'contents',
+  } as const;
+  const saved = {
+    ...completed,
+    callProviderMetadata: { mastra: { tokenEstimate: { tokens: 13 } } },
+    resultProviderMetadata: { mastra: { tokenEstimate: { tokens: 21 } } },
+  };
+  const initial = project(completed);
+  assert.deepEqual(project(saved), initial);
+  const changed: Part[] = [
+    { ...saved, input: { path: 'other.txt' } },
+    { ...saved, output: 'new contents' },
+    { ...saved, preliminary: true },
+    { ...saved, approval: { id: 'approval', approved: true } },
+    { ...saved, state: 'input-available', output: undefined },
+  ];
+  for (const part of changed) {
+    const next = project(part);
+    assert.notEqual(next.call, initial.call);
+    assert.notEqual(next.turn, initial.turn);
+  }
+  const failed = {
+    type: 'dynamic-tool',
+    toolName: 'lookup',
+    toolCallId: 'dynamic',
+    state: 'output-error',
+    input: {},
+    errorText: 'failed',
+  } as const;
+  assert.deepEqual(
+    project({ ...failed, callProviderMetadata: saved.callProviderMetadata }),
+    project(failed),
+  );
+  assert.notEqual(
+    project({ ...failed, errorText: 'timeout' }).call,
+    project(failed).call,
+  );
+  assert.notEqual(
+    project({ ...failed, toolName: 'other' }).call,
+    project(failed).call,
+  );
+});
+
 test('tool states update without leaking error or approval payloads', () => {
   const failed: Part = {
     type: 'tool-command',
