@@ -8,6 +8,8 @@ from typing import Iterable
 
 from .models import Bar, Event, Fees, Instrument, InstrumentUpdate, Quote, Roll, instrument_payload
 
+CONTINUOUS_PREFIXES = ('KQ.m@', 'NEAR@')
+
 
 class DataView:
     def __init__(self, instruments: Iterable[Instrument], history_limit: int = 10_000):
@@ -103,8 +105,8 @@ class DataView:
             return False, None
         if self.instrument(value.symbol).kind != 'continuous' or (value.contract and self.instrument(value.contract).kind != 'future'):
             raise ValueError('A futures continuous symbol must resolve to a futures contract')
-        if value.contract and value.symbol.startswith('KQ.m@'):
-            family = value.symbol.removeprefix('KQ.m@')
+        if value.contract and value.symbol.startswith(CONTINUOUS_PREFIXES):
+            family = value.symbol.partition('@')[2]
             if not value.contract.startswith(family) or not value.contract[len(family):].isdigit():
                 raise ValueError('Actual contract does not belong to the continuous product')
         previous = self._contracts.get(value.symbol)

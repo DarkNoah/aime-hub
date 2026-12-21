@@ -31,6 +31,7 @@ export function paperTradeRecords(fills: PaperFill[]) {
         time: fill.time,
         price: fill.price,
         quantity,
+        reason: fill.reason,
         fee: (fill.fee ?? 0) * share,
         commissions: fill.commissions?.map(({ asset, amount }) => ({
           asset,

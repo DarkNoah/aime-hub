@@ -181,6 +181,7 @@ export async function executePaperOrder({
   ledger,
   position,
   input,
+  reason,
   source,
   observation,
 }: {
@@ -191,6 +192,7 @@ export async function executePaperOrder({
   ledger: PaperLedgerSummary;
   position?: PaperPosition;
   input: OrderInput;
+  reason?: string;
   source?: OrderSource;
   observation?: Observation;
 }): Promise<PaperFill | DemoPending> {
@@ -274,6 +276,7 @@ export async function executePaperOrder({
         quantity,
         entryId: entryId ?? null,
         entryPrice: origin?.entryPrice,
+        ...(reason && { reason }),
         ...(perpetual && { leverage }),
         ...(input.quantity === undefined && { closeAll: true }),
         monitor: monitor ?? origin?.monitor,
@@ -339,6 +342,7 @@ export async function executePaperOrder({
   const opened = closing?.lots[0].entry;
   const originMonitor = monitor ?? opened?.monitor;
   const details = {
+    ...(reason && { reason }),
     ...(originMonitor && { monitor: originMonitor }),
     ...(input.quantity === undefined && { closeAll: true }),
     ...(opened?.strategyName && {

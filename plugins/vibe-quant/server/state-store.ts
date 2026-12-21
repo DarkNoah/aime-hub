@@ -3,7 +3,14 @@ import {
   marketEngine,
   readByEngine,
 } from './market-engines.js';
-import type { Engine, Instrument, SyncStatus, WatchItem } from '../shared.js';
+import {
+  MAIN_PREFIX,
+  NEAR_PREFIX,
+  type Engine,
+  type Instrument,
+  type SyncStatus,
+  type WatchItem,
+} from '../shared.js';
 import {
   ClickHouseClient,
   ClickHouseError,
@@ -161,16 +168,18 @@ export class StateStore extends ClickHouseClient {
     const sourceCondition = Array.isArray(engine)
       ? `engine IN (SELECT arrayJoin(JSONExtract({engines:String}, 'Array(String)'))) AND engine = ${catalogEngineSql(this.config)}`
       : 'engine = {engine:String}';
-    const { term, continuous } = searchTerms(query);
+    const { term, continuous, near } = searchTerms(query);
+    const series = near ? NEAR_PREFIX : continuous ? MAIN_PREFIX : '';
     const category = continuous ? 'continuous' : kind;
     const limit = 60;
     const items: { instrument: Instrument; rank: number }[] = [];
     if (!cursor || cursor.rank < 2) {
       const rows = await this.rows<{ metadata: string; rank: number }>(
-        `SELECT metadata, if(splitByChar('.', symbol)[2] ILIKE {prefix:String}, 0, 1) AS rank
+        `SELECT metadata, if(splitByChar('.', symbol)[-1] ILIKE {prefix:String}, 0, 1) AS rank
          FROM ${this.catalog()} FINAL
          WHERE ${sourceCondition} AND NOT JSONExtractBool(metadata, 'expired')
            AND ({kind:String} = 'all' OR JSONExtractString(metadata, 'kind') = {kind:String})
+           ${series ? 'AND startsWith(symbol, {series:String})' : ''}
            AND (symbol ILIKE {term:String} OR JSONExtractString(metadata, 'name') ILIKE {term:String})
            ${cursor ? 'AND (rank, symbol) > ({rank:UInt8}, {after:String})' : ''}
          ORDER BY rank, symbol LIMIT ${limit + 1}`,
@@ -179,6 +188,7 @@ export class StateStore extends ClickHouseClient {
             ? { engines: JSON.stringify(engine) }
             : { engine }),
           kind: category,
+          ...(series && { series }),
           term: `%${term}%`,
           prefix: term,
           ...(cursor
@@ -214,6 +224,7 @@ export class StateStore extends ClickHouseClient {
         if (liveSymbols.has(instrument.symbol)) continue;
         if (cursor?.rank === 2 && instrument.symbol <= cursor.symbol) continue;
         if (category !== 'all' && category !== instrument.kind) continue;
+        if (series && !instrument.symbol.startsWith(series)) continue;
         if (
           !instrument.symbol.toLowerCase().includes(needle) &&
           !instrument.name.toLowerCase().includes(needle)
@@ -364,8 +375,10 @@ export class StateStore extends ClickHouseClient {
   }
 
   async catalogDay(engine: Engine) {
+    // A pre-upgrade directory may already have today's date but no local series.
     const [row] = await this.rows<{ day: string }>(
-      `SELECT day FROM ${this.table('quant_catalog_refresh')} FINAL WHERE engine = {engine:String}`,
+      `SELECT day FROM ${this.table('quant_catalog_refresh')} FINAL WHERE engine = {engine:String}
+        ${engine === 'tqsdk' ? `AND EXISTS (SELECT 1 FROM ${this.catalog()} WHERE engine = 'tqsdk' AND startsWith(symbol, '${NEAR_PREFIX}'))` : ''}`,
       { engine },
     );
     return row?.day;

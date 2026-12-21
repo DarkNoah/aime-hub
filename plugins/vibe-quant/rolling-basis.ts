@@ -33,7 +33,7 @@ export const defaultBasisWindows = [5, 15, 30] as const;
 export function basisProduct(symbol: string) {
   const match =
     /^([A-Za-z]+)\.([A-Za-z]+)\d{3,4}$/.exec(symbol) ??
-    /^KQ\.m@([A-Za-z]+)\.([A-Za-z]+)$/.exec(symbol);
+    /^(?:KQ\.m|NEAR)@([A-Za-z]+)\.([A-Za-z]+)$/.exec(symbol);
   return match && (match[1] + '.' + match[2]).toUpperCase();
 }
 

@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from threading import Event as StopEvent
 
+from .data import CONTINUOUS_PREFIXES
 from .hub import DataError, PERIODS, convert_bar, event_for, aggregate_minutes, mapped_future, crypto_day
 from .models import Bar, InstrumentUpdate, Quote, Roll
 
@@ -94,7 +95,7 @@ class HubStream:
                     self._quote_versions[symbol] = value
             # The collector may return newest-first pages; normalize ordering first.
             rows = sorted(batch['bars'], key=lambda b: (b['time'] + min(b['duration'], 86400),
-                          b['symbol'].startswith('KQ.m@'), (self.reference_minutes or b['symbol'].startswith('BINANCE.')) and b['duration'] != 60, b['symbol']))
+                          b['symbol'].startswith(CONTINUOUS_PREFIXES), (self.reference_minutes or b['symbol'].startswith('BINANCE.')) and b['duration'] != 60, b['symbol']))
             for row in rows:
                 symbol = row['symbol']
                 if symbol not in self._instruments:

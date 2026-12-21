@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { ClickHouseClient } from './clickhouse-client.js';
-import type { Engine, Instrument } from '../shared.js';
+import { NEAR_PREFIX, type Engine, type Instrument } from '../shared.js';
 
 export const symbolSchema = z
   .string()
@@ -13,13 +13,15 @@ export function searchTerms(value: string) {
     .trim()
     .slice(0, 80)
     .replace(/[%_\\]/g, '\\$&');
-  const continuous = /主连|主力连续/i.test(term);
+  const near = /近月|主月|当月/.test(term);
+  const continuous = near || /主连|主力连续/.test(term);
   return {
     term: term
-      .replace(/主力连续|主连/g, '')
+      .replace(/主力连续|主连|(?:近月|主月|当月)(?:连续|连)?/g, '')
       .replace(/xxx$|\*$/i, '')
       .trim(),
     continuous,
+    ...(near && { near: true }),
   };
 }
 export function supports(engine: Engine, instrument: Instrument) {
@@ -39,7 +41,9 @@ export function historicalInstrument(
   known?: Instrument,
 ): Instrument {
   if (known) return { ...known, localHistory: true, historyOnly: true };
-  const [exchange, code = ''] = symbol.replace(/^KQ\.[im]@/, '').split('.');
+  const [exchange, code = ''] = symbol
+    .replace(/^(?:KQ\.[im]|NEAR)@/, '')
+    .split('.');
   const isEquityExchange = ['SSE', 'SZSE', 'BSE'].includes(exchange);
   const option =
     /^[A-Za-z]+\d{3,4}-?[CP]-?\d/i.test(code) ||
@@ -52,7 +56,7 @@ export function historicalInstrument(
     kind:
       exchange === 'BINANCE'
         ? 'crypto'
-        : symbol.startsWith('KQ.')
+        : symbol.startsWith('KQ.') || symbol.startsWith(NEAR_PREFIX)
           ? 'continuous'
           : option
             ? 'option'

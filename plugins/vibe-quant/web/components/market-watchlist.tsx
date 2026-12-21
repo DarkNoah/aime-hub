@@ -18,7 +18,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  KIND_LABELS,
+  instrumentKindLabel,
   type Engine,
   type InstrumentKind,
   type Quote,
@@ -48,8 +48,7 @@ const calcChange = (quote?: Quote) =>
 
 const emptyCategoryHint = (category: WatchlistCategory, binance: boolean) => {
   if (category === 'stock') return '搜索 000852、600519 等股票或指数标的。';
-  if (category === 'future')
-    return '搜索 IM2610、IM主连 或 MO 等期货与期权合约。';
+  if (category === 'future') return '搜索 IM近月、IM主连、IM2610 或 MO。';
   return binance
     ? '搜索 BTC、ETH 等加密货币现货或永续合约。'
     : '请在插件配置中启用 Binance 行情源后添加加密标的。';
@@ -173,7 +172,7 @@ export function MarketWatchlist({
                         {entry.symbol}
                       </span>
                       <span className="mt-1 block text-[11px] text-muted-foreground">
-                        {KIND_LABELS[entry.kind]}
+                        {instrumentKindLabel(entry)}
                         {entry.expired
                           ? ' · 已到期'
                           : !entry.enabled && ' · 实时已暂停'}
@@ -311,7 +310,7 @@ export function MarketWatchlist({
           <div className="space-y-3 px-5 py-10 text-center">
             <p className="text-sm font-medium">暂无自选标的</p>
             <p className="text-xs leading-5 text-muted-foreground">
-              搜索 000852、IM2610、MO 或 IM主连，选择要查看的标的。
+              搜索 000852、IM近月、MO 或 IM主连，选择要查看的标的。
             </p>
             <Button size="sm" onClick={() => onOpenSearch('all')}>
               <Plus className="mr-1 size-4" />

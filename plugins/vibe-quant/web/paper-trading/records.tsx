@@ -246,6 +246,14 @@ export function PaperRecords({
                             .map((c) => money(c.amount) + ' ' + c.asset)
                             .join(' + ') || '0'
                         : money(trade.fee ?? 0) + ' ' + currency}
+                      {trade.reason && (
+                        <span className="mt-0.5 block whitespace-pre-wrap wrap-anywhere">
+                          <span className="text-foreground">
+                            {index === 0 ? '开仓原因' : '平仓原因'}
+                          </span>{' '}
+                          {trade.reason}
+                        </span>
+                      )}
                     </p>
                   ))}
                   {live && (

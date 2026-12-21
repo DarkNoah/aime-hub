@@ -15,6 +15,8 @@ import { ChartCandlestick, Search, WalletCards } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   KIND_LABELS,
+  NEAR_PREFIX,
+  instrumentKindLabel,
   type Engine,
   type Instrument,
   type InstrumentKind,
@@ -530,6 +532,9 @@ export function MarketPage({
                     <span className="min-w-0 truncate font-mono">
                       {selected}
                     </span>
+                    {selected.startsWith(NEAR_PREFIX) && optionSource && (
+                      <Badge variant="secondary">近月 · {optionSource}</Badge>
+                    )}
                     <Badge variant="outline">{viewLabel}</Badge>
                     {currentQuote?.last != null && (
                       <span className="tabular-nums">
@@ -826,8 +831,8 @@ export function MarketPage({
               onChange={(event) => setQuery(event.target.value)}
               placeholder={
                 engines.includes('binance')
-                  ? '000852 / IM主连 / BTC / ETH'
-                  : '000852 / IM2610 / IM主连'
+                  ? '000852 / IM主连 / IM近月 / BTC / ETH'
+                  : '000852 / IM2610 / IM主连 / IM近月'
               }
               className="pl-9"
             />
@@ -854,7 +859,11 @@ export function MarketPage({
                   aria-pressed={kind === value}
                   onClick={() => setKind(value)}
                 >
-                  {value === 'all' ? '全部' : KIND_LABELS[value]}
+                  {value === 'all'
+                    ? '全部'
+                    : value === 'continuous'
+                      ? '连续合约'
+                      : KIND_LABELS[value]}
                 </Button>
               ))}
           </div>
@@ -899,7 +908,9 @@ export function MarketPage({
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium">{entry.name}</span>
-                      <Badge variant="outline">{KIND_LABELS[entry.kind]}</Badge>
+                      <Badge variant="outline">
+                        {instrumentKindLabel(entry)}
+                      </Badge>
                       {entry.expired && <Badge variant="outline">已到期</Badge>}
                       {entry.localHistory && (
                         <Badge variant="secondary">本地 K 线可用</Badge>
@@ -907,6 +918,8 @@ export function MarketPage({
                     </div>
                     <p className="mt-1 font-mono text-xs text-muted-foreground">
                       {entry.symbol}
+                      {entry.symbol.startsWith(NEAR_PREFIX) &&
+                        entry.underlying && <span> · {entry.underlying}</span>}
                     </p>
                   </a>
                   <Button

@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { CHART_DURATIONS, MONTH_DURATION } from '../shared.js';
+import {
+  continuousFamily,
+  CHART_DURATIONS,
+  MONTH_DURATION,
+} from '../shared.js';
 import {
   FOOTPRINT_MAX_BARS,
   FOOTPRINT_WINDOW,
@@ -98,7 +102,8 @@ export async function readFootprint(
     bars: [],
     warnings: [warning],
   });
-  const continuous = symbol.startsWith('KQ.m@');
+  const family = continuousFamily(symbol);
+  const continuous = !!family;
   const warnings = new Set<string>();
   const sums = starts.map(() => new Map<number, FootprintLevel>());
   const missing = new Set<number>();
@@ -127,13 +132,12 @@ export async function readFootprint(
           end,
         )
       : [];
-    const family = symbol.slice('KQ.m@'.length);
     const validContract = (s: string) =>
-      s.startsWith(family) && /^\d+$/.test(s.slice(family.length));
+      !!family && s.startsWith(family) && /^\d+$/.test(s.slice(family.length));
     const sampleContract =
       concrete?.symbol ??
       spans.find((s) => validContract(s.underlying))?.underlying;
-    if (!sampleContract) return empty('当前区间缺少主连历史合约映射。');
+    if (!sampleContract) return empty('当前区间缺少历史合约映射。');
     const night = (concrete ?? tradeInstrument(sampleContract)).nightMinutes;
     for (const [index, time] of starts.entries()) {
       const ranges = sessions(time, duration, night, calendar)
@@ -210,7 +214,7 @@ export async function readFootprint(
             (trade.time < s.mapping.start || trade.time > s.mapping.end)
           ) {
             missing.add(s.index);
-            warnings.add('部分 K 线的分笔时间超出主连映射。');
+            warnings.add('部分 K 线的分笔时间超出连续合约映射。');
             continue;
           }
           const levels = sums[s.index];

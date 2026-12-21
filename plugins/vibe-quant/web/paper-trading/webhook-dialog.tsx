@@ -23,7 +23,7 @@ import {
 } from '@app/plugin-ui';
 import { Copy } from 'lucide-react';
 import { toast } from 'sonner';
-import type { PaperAccount } from '../../paper-trading';
+import { paperReasonLimit, type PaperAccount } from '../../paper-trading';
 
 const examples = {
   stock: {
@@ -153,6 +153,12 @@ export function PaperWebhookDialog({
       eventId: market + '-001',
       action,
       ...(action === 'open' && open),
+      reason:
+        action === 'close'
+          ? '已达到止盈目标'
+          : open.side === 'short'
+            ? '价格跌破前一日低点'
+            : '价格突破前一日高点',
     },
     null,
     2,
@@ -262,6 +268,10 @@ export function PaperWebhookDialog({
                 <p className="text-xs leading-5 text-muted-foreground">
                   每笔交易使用新的
                   eventId，开仓和平仓共用这个编号。重试时请原样发送请求。
+                </p>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  reason 可选，用于说明本次{action === 'open' ? '开仓' : '平仓'}
+                  原因，最多 {paperReasonLimit} 字。成交后可在交易记录中查看。
                 </p>
                 {action === 'close' && (
                   <p className="text-xs leading-5 text-muted-foreground">

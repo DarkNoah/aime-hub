@@ -18,6 +18,7 @@ type Venue = keyof typeof origins;
 type Params = Record<string, string>;
 export interface DemoIntent {
   monitor?: PaperFill['monitor'];
+  reason?: string;
   symbol: string;
   name: string;
   side: PaperSide;

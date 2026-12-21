@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { Engine } from '../shared.js';
+import { continuousFamily, type Engine } from '../shared.js';
 import {
   buildPriceProfile,
   PROFILE_RANGES,
@@ -159,19 +159,19 @@ export async function readVolumeProfile(
   });
   const timeout = AbortSignal.timeout(55_000);
   const sourceSignal = AbortSignal.any([signal, timeout]);
-  if (symbol.startsWith('KQ.') && !symbol.startsWith('KQ.m@'))
+  const family = continuousFamily(symbol);
+  if (symbol.startsWith('KQ.') && !family)
     return empty('加权指数没有单一成交明细，无法计算成交量分布。');
   try {
     sourceSignal.throwIfAborted();
-    if (!symbol.startsWith('KQ.m@'))
+    if (!family)
       return await contractProfile(symbol, query, trades, sourceSignal);
     const spans = await readContractSpans(client, symbol, query.from, query.to);
-    const family = symbol.slice('KQ.m@'.length);
     const contracts = [...new Set(spans.map((s) => s.underlying))].filter(
       (s) => s.startsWith(family) && /^\d+$/.test(s.slice(family.length)),
     );
     if (!contracts.length)
-      return empty('所选范围缺少主连历史合约映射，无法读取对应分笔。');
+      return empty('所选范围缺少历史合约映射，无法读取对应分笔。');
     if (contracts.length > 8)
       return empty('所选范围跨越过多合约，请缩小图表范围。');
     const result: VolumeProfileData = {

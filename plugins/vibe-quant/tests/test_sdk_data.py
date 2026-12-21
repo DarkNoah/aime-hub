@@ -47,7 +47,7 @@ class FixtureClient(HubClient):
     def request(self, path, *, method='GET', params=None, body=None):
         self.calls.append((path, method, params, body))
         if path.startswith('/instruments/'):
-            return {'kind': 'continuous' if 'KQ.' in path else 'future'}
+            return {'kind': 'continuous' if 'KQ.' in path or 'NEAR%40' in path else 'future'}
         if path == '/contracts':
             return {'mappings': self.mapping, 'next': None}
         if path == '/history':
@@ -89,6 +89,15 @@ class SDKDataTest(unittest.TestCase):
         client.mapping = []
         with self.assertRaisesRegex(DataError, 'No observed contract mapping'):
             client.snapshot([MAIN], start=START, end=START + 360, calendar=CALENDAR, rules=rules)
+
+    def test_front_month_snapshot_uses_observed_mapping(self):
+        symbol = 'NEAR@CFFEX.IM'
+        client = FixtureClient()
+        dataset = client.snapshot([symbol], start=START, end=START + 360, calendar=CALENDAR, rules=rules)
+        self.assertEqual({i.symbol for i in dataset.instruments}, {symbol, ACTUAL})
+        self.assertEqual(dataset.events[0].payload.contract, ACTUAL)
+        self.assertEqual(dataset.events[1].payload.symbol, ACTUAL)
+        self.assertEqual(dataset.events[2].payload.symbol, symbol)
 
     def test_three_minute_snapshot_requires_complete_minutes(self):
         client = FixtureClient()

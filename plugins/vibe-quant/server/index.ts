@@ -4,7 +4,7 @@ import {
   DemoReject,
 } from './paper-trading/binance-demo.js';
 import { DemoBroker } from './paper-trading/demo-broker.js';
-import type { Engine } from '../shared.js';
+import { continuousFamily, type Engine } from '../shared.js';
 import {
   futuresEngine,
   marketEngine,
@@ -264,7 +264,7 @@ export default function createServer(context: PluginContext): PluginServer {
     if (engine !== 'tqsdk')
       return c.json({ code: 'TICK_ENGINE_UNSUPPORTED' }, 400);
     let sourceSymbol = symbol.data;
-    if (sourceSymbol.startsWith('KQ.m@')) {
+    if (continuousFamily(sourceSymbol)) {
       const [quote] = await store.quotes(engine, [sourceSymbol]);
       if (!quote?.underlying)
         return c.json({ code: 'TICK_UNDERLYING_UNAVAILABLE' }, 409);

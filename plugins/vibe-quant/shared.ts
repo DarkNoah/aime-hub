@@ -1,6 +1,15 @@
 export type InstrumentKind =
   'stock' | 'future' | 'option' | 'continuous' | 'crypto';
 export type Engine = 'tqsdk' | 'tushare' | 'tdx' | 'binance';
+export const NEAR_PREFIX = 'NEAR@';
+export const MAIN_PREFIX = 'KQ.m@';
+
+/** Weighted indices do not have a single dated contract. */
+export function continuousFamily(symbol: string) {
+  if (symbol.startsWith(MAIN_PREFIX)) return symbol.slice(MAIN_PREFIX.length);
+  if (symbol.startsWith(NEAR_PREFIX)) return symbol.slice(NEAR_PREFIX.length);
+  return undefined;
+}
 export const isPerpetual = (symbol: string) =>
   symbol.startsWith('BINANCE.') && symbol.endsWith('-PERP');
 export const marketDayOffset = (symbol: string) =>
@@ -171,3 +180,7 @@ export const KIND_LABELS: Record<InstrumentKind, string> = {
   continuous: '主连',
   crypto: '加密货币现货',
 };
+
+export function instrumentKindLabel(item: Instrument) {
+  return item.symbol.startsWith(NEAR_PREFIX) ? '近月' : KIND_LABELS[item.kind];
+}

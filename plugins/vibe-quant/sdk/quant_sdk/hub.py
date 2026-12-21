@@ -12,7 +12,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .calendar import TradingCalendar
-from .data import Dataset
+from .data import CONTINUOUS_PREFIXES, Dataset
 from .options import catalog_option, index_reference
 from .models import Bar, Event, Instrument, Roll, event_payload
 
@@ -166,8 +166,8 @@ class HubClient:
         item = resolver(symbol, metadata)
         if item.symbol != symbol or item.kind != metadata['kind']:
             raise DataError('Instrument rules must match the data catalog')
-        if item.kind == 'continuous' and not symbol.startswith('KQ.m@'):
-            raise DataError('Only main-contract continuous series are supported')
+        if item.kind == 'continuous' and not symbol.startswith(CONTINUOUS_PREFIXES):
+            raise DataError('Only main and front-month continuous series are supported')
         if item.tradable and (metadata.get('assetClass') == 'index' or symbol.startswith(('SSE.000', 'SZSE.399'))):
             raise DataError('An index can be a signal/benchmark but cannot be traded')
         return item

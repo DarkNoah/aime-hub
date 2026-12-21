@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { Bar, Quote, Tick, OrderBook } from '../../shared.js';
+import {
+  continuousFamily,
+  type Bar,
+  type Quote,
+  type Tick,
+  type OrderBook,
+} from '../../shared.js';
 
 export interface MarketBatch {
   ticks?: Tick[];
@@ -89,7 +95,7 @@ export class StrategyFeed {
       for (const quote of batch.quotes)
         if (
           symbols.has(quote.symbol) &&
-          quote.symbol.startsWith('KQ.m@') &&
+          continuousFamily(quote.symbol) &&
           quote.underlying
         )
           symbols.add(quote.underlying);

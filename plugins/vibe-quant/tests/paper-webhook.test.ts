@@ -8,7 +8,11 @@ import type { PluginService } from '../../../apps/server/src/modules/plugins/ser
 import { PluginError } from '../../../apps/server/src/modules/plugins/service.js';
 import { pluginRoutes } from '../../../apps/server/src/modules/plugins/routes.js';
 import { SecretBox } from '../../../apps/server/src/lib/secret-box.js';
-import { defaultPaperSettings } from '../paper-trading.js';
+import {
+  defaultPaperSettings,
+  paperReasonLimit,
+  type PaperRecordsPage,
+} from '../paper-trading.js';
 import type { Instrument, Quote } from '../shared.js';
 import database from '../server/database.js';
 import { paperTradingRoutes } from '../server/paper-trading/routes.js';
@@ -217,6 +221,17 @@ test(
     );
     const send = (id: string, token: string, body: object) =>
       request('/webhooks/' + id, body, { authorization: 'Bearer ' + token });
+    const recordFor = async (group: string, orderId: string) => {
+      const response = await app.request(
+        '/vibe-quant/paper-trading/groups/' + group + '/records',
+        { headers: ownerHeaders },
+      );
+      assert.equal(response.status, 200);
+      const { records } = (await response.json()) as PaperRecordsPage;
+      const record = records.find(({ fill }) => fill.id === orderId);
+      assert.ok(record);
+      return record;
+    };
     await t.test(
       'upgrades existing events and never redirects a closed ID to another matching lot',
       async () => {
@@ -253,7 +268,11 @@ test(
         const close = { eventId: second.eventId, action: 'close' };
         const closed = await send(account, key, close);
         assert.equal(closed.status, 200);
-        assert.deepEqual(await send(account, key, close), closed);
+        assert.equal('reason' in closed.body, false);
+        assert.deepEqual(
+          await send(account, key, { ...close, reason: '  ' }),
+          closed,
+        );
       },
     );
     const open = {
@@ -263,7 +282,10 @@ test(
       side: 'short',
       contract: 'option',
       quantity: 3,
+      reason: '价格跌破前一日低点',
     };
+    for (const reason of [42, 'a\0b', '字'.repeat(paperReasonLimit + 1)])
+      assert.equal((await send(account, key, { ...open, reason })).status, 400);
     assert.equal((await send(crypto, key, open)).status, 401);
     assert.equal(
       (await request('/webhooks/' + account, { ...open, secret: key })).status,
@@ -282,20 +304,26 @@ test(
     enabled = true;
     await configure(account, { notifications: true });
     const [opened, duplicate] = await Promise.all([
-      send(account, key, open),
+      send(account, key, { ...open, reason: '  ' + open.reason + '  ' }),
       send(account, key, open),
     ]);
     assert.equal(opened.status, 200);
     assert.deepEqual(opened, duplicate);
     assert.equal(selections, 1);
     assert.equal(opened.body.symbol, option);
+    assert.equal(opened.body.reason, open.reason);
     assert.equal(
       (await send(account, key, { ...open, quantity: 2 })).body.code,
       'PAPER_ORDER_CONFLICT',
     );
     const another = { ...open, eventId: 'b' };
     await send(account, key, another);
-    const close = { eventId: open.eventId, action: 'close', quantity: 2 };
+    const close = {
+      eventId: open.eventId,
+      action: 'close',
+      quantity: 2,
+      reason: '触及第一目标，部分止盈',
+    };
     const bySymbol = {
       eventId: 'd',
       action: 'close',
@@ -326,11 +354,16 @@ test(
     assert.equal(closed.body.eventId, opened.body.eventId);
     assert.equal(opened.body.action, 'open');
     assert.equal(closed.body.action, 'close');
+    assert.equal(closed.body.reason, close.reason);
     assert.notEqual(closed.body.orderId, opened.body.orderId);
     assert.deepEqual(closed, repeated);
     assert.deepEqual(await send(account, key, open), opened);
     assert.equal(
       (await send(account, key, { ...close, quantity: 1 })).body.code,
+      'PAPER_ORDER_CONFLICT',
+    );
+    assert.equal(
+      (await send(account, key, { ...close, reason: '更改说明' })).body.code,
       'PAPER_ORDER_CONFLICT',
     );
     // A separate legacy close can still address the remainder of the first lot.
@@ -340,11 +373,18 @@ test(
           eventId: 'rest',
           action: 'close',
           openEventId: open.eventId,
+          reason: '收盘前平仓',
         })
       ).body.quantity,
       1,
     );
     assert.equal((await send(account, key, bySymbol)).body.symbol, option);
+    const record = await recordFor(account, opened.body.orderId);
+    assert.equal(record.fill.reason, open.reason);
+    assert.deepEqual(
+      record.exits.map((exit) => exit.reason),
+      [close.reason, '收盘前平仓'],
+    );
     assert.equal(selections, 2);
     const fut = { ...open, symbol: main, eventId: 'main', contract: 'future' };
     assert.equal((await send(account, key, fut)).body.symbol, underlying);
@@ -433,9 +473,12 @@ test(
       symbol: 'BINANCE.BTCUSDT-PERP',
       side: 'short',
       leverage: 3,
+      reason: '下破支撑位',
     };
     await configure(crypto, { notifications: true });
-    assert.equal((await send(crypto, otherKey, perp)).status, 202);
+    const pending = await send(crypto, otherKey, perp);
+    assert.equal(pending.status, 202);
+    assert.equal(pending.body.reason, perp.reason);
     await publishWebhookResults(context);
     assert.equal(deliveries.length, count);
     await db.query(
@@ -446,11 +489,19 @@ test(
     await publishWebhookResults(context);
     assert.equal(deliveries.length, count + 1);
     assert.equal(fixture.placed.size, 3);
-    const exitPerp = { eventId: perp.eventId, action: 'close' };
+    const exitPerp = {
+      eventId: perp.eventId,
+      action: 'close',
+      reason: '信号反转',
+    };
     const exit = await send(crypto, otherKey, exitPerp);
     assert.equal(exit.body.status, 'filled');
     assert.deepEqual(await send(crypto, otherKey, exitPerp), exit);
     assert.equal(fixture.placed.size, 4);
+    const settled = await recordFor(crypto, pending.body.orderId);
+    assert.equal(settled.fill.reason, perp.reason);
+    assert.equal(settled.exits[0].reason, exitPerp.reason);
+    assert.ok(fixture.requests.every(({ params }) => !params.has('reason')));
     fixture.behavior.reject = true;
     const rejected = { ...spot, eventId: 'broker-rejection' };
     const rejection = await send(crypto, otherKey, rejected);

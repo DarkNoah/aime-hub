@@ -34,6 +34,7 @@ export interface PaperFeeRule {
 }
 export type PaperAccountType = 'domestic' | 'crypto';
 export const paperMaxLeverage = 20;
+export const paperReasonLimit = 500;
 export interface PaperAccountSettings {
   /** Absent on existing domestic accounts. */
   accountType?: PaperAccountType;
@@ -155,6 +156,8 @@ export interface DemoPending {
   groupId: string;
 }
 export interface PaperFill {
+  /** Sender's explanation for this specific opening or closing fill. */
+  reason?: string;
   /** Chart monitors are independent of chat-registered paper strategies. */
   monitor?: { id: string; name: string; lot: string };
   exchangeOrderId?: string;
@@ -240,7 +243,7 @@ export interface PaperTradeRecord {
   fill: PaperFill;
   exits: Pick<
     PaperFill,
-    'id' | 'time' | 'quantity' | 'price' | 'fee' | 'commissions'
+    'id' | 'time' | 'quantity' | 'price' | 'fee' | 'commissions' | 'reason'
   >[];
   realizedPnl: number | null;
 }

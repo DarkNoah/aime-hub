@@ -9,6 +9,7 @@ import {
   paperLedger,
   paperMaxLeverage,
   paperPosition,
+  paperReasonLimit,
   validPaperSize,
 } from '../../paper-trading.js';
 import { marketEngine } from '../market-engines.js';
@@ -34,6 +35,13 @@ import {
 import { paperOrderMessages } from '../../paper-order-messages.js';
 
 const eventId = z.string().trim().min(1).max(128);
+const reason = z
+  .string()
+  .trim()
+  .max(paperReasonLimit)
+  .refine((text) => !text.includes('\0'))
+  .transform((text) => text || undefined)
+  .optional();
 const target = {
   symbol: symbolSchema,
   side: z.enum(['long', 'short']),
@@ -41,12 +49,14 @@ const target = {
 };
 const close = {
   eventId,
+  reason,
   action: z.literal('close'),
   quantity: z.number().positive().optional(),
 };
 const eventSchema = z.union([
   z.strictObject({
     eventId,
+    reason,
     action: z.literal('open'),
     ...target,
     quantity: z.number().positive(),
@@ -259,7 +269,14 @@ async function submit(
       : undefined;
   const ledger = paperLedger(await accountFills(tx, group));
   const id = randomUUID();
-  const order = { tx, market, groupId: group, owned, ledger };
+  const order = {
+    tx,
+    market,
+    groupId: group,
+    owned,
+    ledger,
+    reason: event.reason,
+  };
   let symbol: string, result: PaperFill | DemoPending;
   if (event.action === 'close') {
     const position = await closingPosition(tx, group, event, ledger);
@@ -354,7 +371,7 @@ export function paperWebhookReceiver(
       return Response.json(
         {
           code: 'VALIDATION_ERROR',
-          message: '请检查事件类型、标的、方向、数量和事件编号。',
+          message: `请检查事件类型、标的、方向、数量和事件编号。reason 为可选文本，最多 ${paperReasonLimit} 字。`,
         },
         { status: 400 },
       );
@@ -374,6 +391,7 @@ export function paperWebhookReceiver(
       const info = {
         eventId: event.eventId,
         action: event.action,
+        reason: event.reason,
         orderId: receipt.id,
         symbol,
       };

@@ -1,4 +1,9 @@
-import { MONTH_DURATION, type Bar, type Engine } from '../shared.js';
+import {
+  continuousFamily,
+  MONTH_DURATION,
+  type Bar,
+  type Engine,
+} from '../shared.js';
 import { ClickHouseClient, ClickHouseError } from './clickhouse-client.js';
 import { nextPeriodStart } from './bar-periods.js';
 import { readContractSpans } from './contract-spans.js';
@@ -66,15 +71,16 @@ export async function rebuildTickBars(
   bars: Bar[],
 ): Promise<Bar[]> {
   // Weighted indices have no single underlying contract.
+  const family = continuousFamily(symbol);
   if (
     engine !== 'tqsdk' ||
-    (symbol.startsWith('KQ.') && !symbol.startsWith('KQ.m@')) ||
+    (symbol.startsWith('KQ.') && !family) ||
     !bars.length
   )
     return bars;
   try {
-    const ticks = symbol.startsWith('KQ.m@')
-      ? await readContinuousTicks(client, symbol, duration, bars)
+    const ticks = family
+      ? await readContinuousTicks(client, symbol, family, duration, bars)
       : await readTickBars(client, symbol, duration, bars);
     return mergeTickBars(bars, ticks);
   } catch (error) {
@@ -94,10 +100,10 @@ export async function rebuildTickBars(
 async function readContinuousTicks(
   client: ClickHouseClient,
   symbol: string,
+  family: string,
   duration: number,
   bars: Bar[],
 ): Promise<TickBar[]> {
-  const family = symbol.slice('KQ.m@'.length);
   const from = bars[0].time;
   const to =
     duration === MONTH_DURATION

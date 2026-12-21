@@ -1,4 +1,10 @@
-import type { Bar, Engine, OrderBook, Quote } from '../shared.js';
+import {
+  continuousFamily,
+  type Bar,
+  type Engine,
+  type OrderBook,
+  type Quote,
+} from '../shared.js';
 
 type LiveSymbol = {
   quote?: Quote;
@@ -24,7 +30,7 @@ export class LiveMarket {
       const value = this.symbol(engine, quote.symbol);
       if (!value.quote || quote.time >= value.quote.time) {
         if (
-          quote.symbol.startsWith('KQ.m@') &&
+          continuousFamily(quote.symbol) &&
           value.quote?.underlying !== quote.underlying
         ) {
           const changes = (value.contractChanges ??= []);

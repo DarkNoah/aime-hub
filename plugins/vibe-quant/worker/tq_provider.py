@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from common import number, TZ, DURATIONS, bar, emit, in_session, instrument, quote, timestamp
 from order_book import tq_book
 from ticks import TickCollector, tick_targets
+from tq_near import NearMonths, front_months, near_instrument
 from tq_subscriptions import TqSubscriptions
 
 KINDS = {'STOCK': 'stock', 'FUND': 'stock', 'INDEX': 'stock', 'FUTURE': 'future', 'OPTION': 'option', 'CONT': 'continuous'}
@@ -17,6 +18,7 @@ async def load_catalog(api):
     symbols = await api.query_quotes(ins_class=list(KINDS), expired=False)
     if not symbols:
         raise ValueError('Empty TqSdk catalog')
+    futures = []
     for offset in range(0, len(symbols), 300):
         records = []
         batch = symbols[offset:offset + 300]
@@ -36,6 +38,8 @@ async def load_catalog(api):
                                 row.get('price_tick'), row.get('underlying_symbol', ''), row.get('expired', False))
             if kind == 'stock':
                 record['assetClass'] = row['ins_class'].lower()
+            if kind == 'future':
+                futures.append(row)
             if kind in ('future', 'option'):
                 multiple = number(row.get('volume_multiple'))
                 if multiple is not None and multiple > 0:
@@ -48,6 +52,9 @@ async def load_catalog(api):
                 record.update({key: value for key, value in fields.items() if value is not None})
             records.append(record)
         emit('catalog', instruments=records)
+    fronts = front_months(futures, time.time())
+    if fronts:
+        emit('catalog', instruments=[near_instrument(s, row) for s, row in fronts.items()])
     emit('catalog_complete')
 
 
@@ -64,6 +71,10 @@ def publish_bars(live, initialized, closed, active, mapped, boundary, minute_cha
         public_series = symbol in live.full or (duration == 60 and (symbol in live.references or symbol in mapped))
         if not (archive or public_series) or not live.api.is_serial_ready(frame):
             continue
+        month = live.near.get(symbol)
+        if month and month.symbol not in live.near_full and not (
+                duration == 60 and month.symbol in live.near_references):
+            month = None
         first = key not in initialized
         changed = live.api.is_changing(frame)
         if not first and not changed and not (archive and minute_changed):
@@ -87,6 +98,8 @@ def publish_bars(live, initialized, closed, active, mapped, boundary, minute_cha
             value = bar(symbol, duration, start, row)
             if value:
                 changed_bars.append(value)
+                if month and month.contains(start):
+                    changed_bars.append(dict(value, symbol=month.symbol))
                 if complete:
                     first_closed = first_closed or start
                     last_closed = start
@@ -114,7 +127,9 @@ def run(config):
         if config.get('liveControl'):
             threading.Thread(target=read_plans, args=(updates,), daemon=True).start()
         live = TqSubscriptions(api, config['historyBars'], DURATIONS)
-        live.configure(config)
+        near = NearMonths(api)
+        plan = config
+        live.configure(plan, near.update(plan, time.time()))
         ticks = None if config.get('clickhouseReadOnly', False) else TickCollector(api, config.get('historyTicks', 10000))
         initialized = set()
         closed = dict(live.products)
@@ -125,14 +140,11 @@ def run(config):
         denied = set()
         idle_since = None
         while True:
-            if updates:
-                plan = updates.pop()
-                old_symbols = live.symbols
-                old_full = live.full
-                old_products = live.products
-                live.configure(plan)
+            if updates or near.changed or time.time() >= near.next_check:
+                if updates:
+                    plan = updates.pop()
+                resumed = live.configure(plan, near.update(plan, time.time()))
                 # Replay cached SDK handles when a previously idle reader resumes.
-                resumed = (live.symbols - old_symbols) | (live.full - old_full) | (live.products.keys() - old_products.keys())
                 initialized = {key for key in initialized if key[0] not in resumed}
                 closed = {s: max(closed.get(s, 0), stamp) for s, stamp in live.products.items()}
                 # The pinned SDK releases chart/quote handles at session close.
@@ -203,11 +215,18 @@ def run(config):
                         ):
                             initialized.add((symbol, 'quote'))
                             continue
+                    month = live.near.get(symbol)
+                    if month and not month.contains(source_time):
+                        month = None
                     if source_time is not None and item.ins_class != 'INDEX' and symbol in live.full:
                         books.append(tq_book(symbol, item, source_time, received_at))
+                        if month and month.symbol in live.near_full:
+                            books.append(dict(books[-1], symbol=month.symbol, underlying=symbol))
                         initialized.add((symbol, 'quote'))
                     if value:
                         changed_quotes.append(value)
+                        if month:
+                            changed_quotes.append(dict(value, symbol=month.symbol, underlying=symbol))
                         initialized.add((symbol, 'quote'))
             if changed_quotes or books:
                 emit('data', quotes=changed_quotes, bars=[], orderBooks=books)

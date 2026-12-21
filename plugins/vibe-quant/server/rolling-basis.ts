@@ -5,7 +5,13 @@ import {
   defaultBasisWindows,
   rollingBasis,
 } from '../rolling-basis.js';
-import type { Bar, Engine, Instrument, Quote } from '../shared.js';
+import {
+  continuousFamily,
+  type Bar,
+  type Engine,
+  type Instrument,
+  type Quote,
+} from '../shared.js';
 import type { MarketStore } from './clickhouse.js';
 import { symbolSchema } from './symbols.js';
 import { attachBasisPreviousClose } from './basis-previous-close.js';
@@ -52,10 +58,10 @@ export async function readRollingBasis(
     Math.max(minutes, ...windows, 14) + 2,
   );
   const upper = Math.min(to, current - 60);
-  const main = symbol.startsWith('KQ.m@');
+  const main = !!continuousFamily(symbol);
   const product = basisProduct(symbol);
   const validContract = (s: string) =>
-    !!s && !s.startsWith('KQ.') && basisProduct(s) === product;
+    !!s && !continuousFamily(s) && basisProduct(s) === product;
   const read = (s: string) =>
     upper < lower
       ? Promise.resolve([] as Bar[])

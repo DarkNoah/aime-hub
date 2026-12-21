@@ -9,7 +9,12 @@ import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
-import { DURATIONS, type Bar, type SyncStatus } from '../../shared.js';
+import {
+  continuousFamily,
+  DURATIONS,
+  type Bar,
+  type SyncStatus,
+} from '../../shared.js';
 import type { QuantConfig } from '../config.js';
 import type { MarketStore } from '../clickhouse.js';
 import type { StateStore } from '../state-store.js';
@@ -315,7 +320,7 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
     const { state, config, store } = get(parsed.data.symbol);
     const { symbol, from, to, after } = parsed.data;
     const item = await state.instrument(config.engine, symbol);
-    if (item?.kind !== 'continuous' || !symbol.startsWith('KQ.m@'))
+    if (item?.kind !== 'continuous' || !continuousFamily(symbol))
       return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
     const rows = await store.rows<{ time: number; underlying: string }>(
       `SELECT time, underlying FROM ${store.table('quotes')} FINAL
@@ -385,7 +390,7 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
       );
       const retained = new Set(symbols);
       for (const quote of initialQuotes) {
-        if (!quote.symbol.startsWith('KQ.m@') || !quote.underlying) continue;
+        if (!continuousFamily(quote.symbol) || !quote.underlying) continue;
         const contract = await state.instrument(
           get(quote.underlying).config.engine,
           quote.underlying,
