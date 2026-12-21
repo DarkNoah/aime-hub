@@ -20,7 +20,10 @@ import {
   fills,
   type PaperMarket,
 } from '../server/paper-trading/orders.js';
-import { webhookEvents } from '../server/paper-trading/migration.js';
+import {
+  PaperWebhookActions1797811200000,
+  webhookEvents,
+} from '../server/paper-trading/migration.js';
 import { demoExchangeFixture } from './demo-exchange-fixture.js';
 
 const url = process.env.QUANT_PAPER_TEST_DATABASE_URL;
@@ -214,6 +217,45 @@ test(
     );
     const send = (id: string, token: string, body: object) =>
       request('/webhooks/' + id, body, { authorization: 'Bearer ' + token });
+    await t.test(
+      'upgrades existing events and never redirects a closed ID to another matching lot',
+      async () => {
+        const first = {
+          eventId: 'old-first',
+          action: 'open',
+          symbol: main,
+          side: 'long',
+          quantity: 1,
+        };
+        const second = { ...first, eventId: 'old-second' };
+        const legacyExit = {
+          eventId: 'old-exit',
+          action: 'close',
+          openEventId: first.eventId,
+        };
+        const opened = await send(account, key, second);
+        assert.equal(opened.status, 200);
+        assert.equal((await send(account, key, first)).status, 200);
+        const exited = await send(account, key, legacyExit);
+        assert.equal(exited.status, 200);
+        // Round-trip the populated table through the old (group_id, event_id) key.
+        const migration = new PaperWebhookActions1797811200000();
+        await db.transaction(async (tx) => {
+          await migration.down(tx.queryRunner!);
+          await migration.up(tx.queryRunner!);
+        });
+        assert.deepEqual(await send(account, key, second), opened);
+        assert.deepEqual(await send(account, key, legacyExit), exited);
+        assert.equal(
+          (await send(account, key, { ...first, action: 'close' })).body.code,
+          'PAPER_POSITION_CHANGED',
+        );
+        const close = { eventId: second.eventId, action: 'close' };
+        const closed = await send(account, key, close);
+        assert.equal(closed.status, 200);
+        assert.deepEqual(await send(account, key, close), closed);
+      },
+    );
     const open = {
       eventId: 'a',
       action: 'open',
@@ -253,12 +295,7 @@ test(
     );
     const another = { ...open, eventId: 'b' };
     await send(account, key, another);
-    const close = {
-      eventId: 'c',
-      action: 'close',
-      openEventId: 'a',
-      quantity: 2,
-    };
+    const close = { eventId: open.eventId, action: 'close', quantity: 2 };
     const bySymbol = {
       eventId: 'd',
       action: 'close',
@@ -270,16 +307,39 @@ test(
       (await send(account, key, bySymbol)).body.code,
       'WEBHOOK_OPEN_EVENT_REQUIRED',
     );
+    assert.equal(
+      (await send(account, key, { eventId: 'missing', action: 'close' })).body
+        .code,
+      'PAPER_POSITION_CHANGED',
+    );
+    assert.equal(
+      (await send(account, key, { ...close, openEventId: 'b' })).body.code,
+      'PAPER_ORDER_CONFLICT',
+    );
     underlying = 'CFFEX.IM2701';
-    const closed = await send(account, key, close);
+    const [closed, repeated] = await Promise.all([
+      send(account, key, close),
+      send(account, key, close),
+    ]);
+    assert.equal(closed.status, 200);
     assert.equal(closed.body.quantity, 2);
-    assert.deepEqual(closed, await send(account, key, close));
+    assert.equal(closed.body.eventId, opened.body.eventId);
+    assert.equal(opened.body.action, 'open');
+    assert.equal(closed.body.action, 'close');
+    assert.notEqual(closed.body.orderId, opened.body.orderId);
+    assert.deepEqual(closed, repeated);
+    assert.deepEqual(await send(account, key, open), opened);
+    assert.equal(
+      (await send(account, key, { ...close, quantity: 1 })).body.code,
+      'PAPER_ORDER_CONFLICT',
+    );
+    // A separate legacy close can still address the remainder of the first lot.
     assert.equal(
       (
         await send(account, key, {
-          ...close,
           eventId: 'rest',
-          quantity: undefined,
+          action: 'close',
+          openEventId: open.eventId,
         })
       ).body.quantity,
       1,
@@ -292,9 +352,8 @@ test(
     assert.equal(
       (
         await send(account, key, {
-          eventId: 'exit-main',
+          eventId: fut.eventId,
           action: 'close',
-          openEventId: 'main',
         })
       ).body.symbol,
       'CFFEX.IM2701',
@@ -302,6 +361,7 @@ test(
     await publishWebhookResults(context);
     const count = deliveries.length;
     assert.equal(count, 7);
+    assert.equal(new Set(deliveries.map((d) => d.eventId)).size, count);
     assert.ok(deliveries.every((d) => d.userId === 'alice'));
     await publishWebhookResults(context);
     assert.equal(deliveries.length, count);
@@ -325,9 +385,8 @@ test(
     assert.equal(
       (
         await send(account, key, {
-          eventId: 'sell',
+          eventId: buy.eventId,
           action: 'close',
-          openEventId: 'shares',
         })
       ).body.code,
       'PAPER_STOCK_T1',
@@ -360,9 +419,9 @@ test(
     assert.equal(
       (
         await send(crypto, otherKey, {
-          eventId: 'exit-spot',
+          eventId: spot.eventId,
           action: 'close',
-          openEventId: 'spot',
+          openEventId: spot.eventId,
         })
       ).status,
       200,
@@ -387,12 +446,11 @@ test(
     await publishWebhookResults(context);
     assert.equal(deliveries.length, count + 1);
     assert.equal(fixture.placed.size, 3);
-    const exit = await send(crypto, otherKey, {
-      eventId: 'exit-perp',
-      action: 'close',
-      openEventId: 'perp',
-    });
+    const exitPerp = { eventId: perp.eventId, action: 'close' };
+    const exit = await send(crypto, otherKey, exitPerp);
     assert.equal(exit.body.status, 'filled');
+    assert.deepEqual(await send(crypto, otherKey, exitPerp), exit);
+    assert.equal(fixture.placed.size, 4);
     fixture.behavior.reject = true;
     const rejected = { ...spot, eventId: 'broker-rejection' };
     const rejection = await send(crypto, otherKey, rejected);
@@ -416,7 +474,7 @@ test(
       ),
     );
     const [persisted] = await db.query(
-      `SELECT webhook_secret, (SELECT request FROM ${webhookEvents} WHERE group_id=$1 AND event_id='a') AS request FROM ${groups} WHERE id=$1`,
+      `SELECT webhook_secret, (SELECT request FROM ${webhookEvents} WHERE group_id=$1 AND event_id='a' AND action='open') AS request FROM ${groups} WHERE id=$1`,
       [account],
     );
     assert.notEqual(persisted.webhook_secret, key);
@@ -424,6 +482,10 @@ test(
     await db.query(`DELETE FROM ${fills} WHERE group_id=$1`, [account]);
     assert.equal(
       (await send(account, key, open)).body.code,
+      'WEBHOOK_RECORD_CLEARED',
+    );
+    assert.equal(
+      (await send(account, key, close)).body.code,
       'WEBHOOK_RECORD_CLEARED',
     );
     await t.test(

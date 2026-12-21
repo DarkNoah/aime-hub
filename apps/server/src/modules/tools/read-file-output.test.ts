@@ -6,8 +6,10 @@ import { join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import { Agent } from '@mastra/core/agent';
 import { Workspace, LocalFilesystem } from '@mastra/core/workspace';
-import { noopObserve } from '@mastra/core/tools';
+import { isValidationError, noopObserve } from '@mastra/core/tools';
 import { MastraLanguageModelV2Mock } from '@mastra/core/test-utils/llm-mock';
+import { createExecTool } from '../../mastra/tools/exec.js';
+import { ExecOutput } from '../../mastra/tools/exec/output.js';
 import { createReadFileTool } from '../../mastra/tools/read_file.js';
 
 const png = Buffer.from(
@@ -127,6 +129,55 @@ test('image output separates path, byte size and dimensions, OCR text and image 
   assert.match(
     JSON.stringify(zoom.blocks[1]),
     new RegExp(`Size: ${zoom.result.size} bytes`),
+  );
+});
+
+test('exec image accepts the read_file result and its content without emitting OCR text', async (t) => {
+  const f = await fixture(t);
+  const exec = createExecTool({ getTools: async () => [f.tool] });
+  const output = await exec.execute!(
+    {
+      code: `const file = await tools.read_file({ path: 'image.png' });
+        image(file);
+        image(file.content);`,
+      max_output_tokens: 1,
+    },
+    { workspace: f.workspace, observe: noopObserve },
+  );
+  assert.ok(output && !isValidationError(output));
+  const data = png.toString('base64');
+  const image = { type: 'image', data, mimeType: 'image/png' };
+  assert.deepEqual(output, { content: [image, image] });
+  const part = { type: 'image-data', data, mediaType: 'image/png' };
+  assert.deepEqual(await exec.toModelOutput!(output), {
+    type: 'content',
+    value: [part, part],
+  });
+});
+
+test('exec image handles multiple image parts in order and validates each one', () => {
+  const output = new ExecOutput(100);
+  const first = {
+    type: 'image',
+    data: png.toString('base64'),
+    mimeType: 'image/png',
+  };
+  const second = {
+    type: 'image-data',
+    data: 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',
+    mediaType: 'image/gif',
+  };
+  const text = { type: 'text', text: 'OCR' };
+  output.image({ type: 'content', value: [first, text, second] });
+  assert.deepEqual(output.result.content, [
+    first,
+    { type: 'image', data: second.data, mimeType: second.mediaType },
+  ]);
+  assert.throws(() => output.image({ content: [text] }), /no image/i);
+  assert.throws(
+    () =>
+      output.image({ content: [text, { ...first, mimeType: 'image/jpeg' }] }),
+    /MIME type/,
   );
 });
 

@@ -148,12 +148,11 @@ export function PaperWebhookDialog({
     }
   }
   const { label: marketName, hint, ...open } = examples[market];
-  const openEventId = market + '-open-001';
   const body = JSON.stringify(
     {
-      eventId: action === 'open' ? openEventId : market + '-close-001',
+      eventId: market + '-001',
       action,
-      ...(action === 'open' ? open : { openEventId }),
+      ...(action === 'open' && open),
     },
     null,
     2,
@@ -261,13 +260,13 @@ export function PaperWebhookDialog({
                   </pre>
                 </div>
                 <p className="text-xs leading-5 text-muted-foreground">
-                  每笔新事件使用唯一 eventId，重试时沿用原值。
+                  每笔交易使用新的
+                  eventId，开仓和平仓共用这个编号。重试时请原样发送请求。
                 </p>
                 {action === 'close' && (
                   <p className="text-xs leading-5 text-muted-foreground">
-                    openEventId 填开仓事件编号。省略 quantity
-                    平掉该笔剩余仓位，填写数量可部分平仓。只有一笔匹配持仓时，也可沿用开仓的
-                    symbol、side 和 contract 定位。
+                    省略 quantity 平掉该笔全部剩余仓位，填写数量可部分平仓。同一
+                    eventId 只能提交一笔平仓委托。
                   </p>
                 )}
               </div>

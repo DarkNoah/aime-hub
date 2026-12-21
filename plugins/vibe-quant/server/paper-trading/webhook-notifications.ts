@@ -23,7 +23,7 @@ export async function publishWebhookResults({
       fill: PaperFill | null;
       reason: string | null;
     }[]
-  >(`SELECT e.group_id,e.order_id,g.user_id AS owner,g.name,e.request->>'action' AS action,
+  >(`SELECT e.group_id,e.order_id,g.user_id AS owner,g.name,e.action,
     e.symbol,f.details || jsonb_build_object('quantity',f.quantity) AS fill,d.reason
     FROM ${webhookEvents} e JOIN ${groups} g ON g.id=e.group_id
     LEFT JOIN ${fills} f ON f.group_id=e.group_id AND f.id=e.order_id

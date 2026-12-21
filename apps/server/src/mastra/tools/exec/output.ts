@@ -45,6 +45,25 @@ export class ExecOutput {
   }
 
   image(value: unknown) {
+    // read_file returns { content } in exec and { type: 'content', value } for models.
+    const message = value as Record<string, unknown> | null;
+    const parts = Array.isArray(value)
+      ? value
+      : message?.type === 'content'
+        ? message.value
+        : message?.content;
+    if (!Array.isArray(parts)) return this.emitImage(value);
+
+    let found = false;
+    for (const part of parts) {
+      if (part?.type !== 'image' && part?.type !== 'image-data') continue;
+      this.emitImage(part);
+      found = true;
+    }
+    if (!found) throw new Error('image() found no image blocks in content');
+  }
+
+  private emitImage(value: unknown) {
     let data: unknown;
     let mimeType: unknown;
     if (typeof value === 'string') data = value;

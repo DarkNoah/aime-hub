@@ -25,6 +25,24 @@ export class PaperWebhooks1796774400000 implements MigrationInterface {
   }
 }
 
+export class PaperWebhookActions1797811200000 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    // Derive the key from the stored request for existing and new events alike.
+    await db.query(`ALTER TABLE ${webhookEvents}
+      ADD COLUMN action text GENERATED ALWAYS AS (request->>'action') STORED,
+      DROP CONSTRAINT ${webhookEvents}_pkey,
+      ADD PRIMARY KEY (group_id, event_id, action)`);
+  }
+
+  async down(db: QueryRunner) {
+    // The old key must fail atomically if an open and a close now share an ID.
+    await db.query(`ALTER TABLE ${webhookEvents}
+      DROP CONSTRAINT ${webhookEvents}_pkey,
+      DROP COLUMN action,
+      ADD PRIMARY KEY (group_id, event_id)`);
+  }
+}
+
 export class PaperAccountSelection1796515200000 implements MigrationInterface {
   async up(runner: QueryRunner) {
     await runner.query(`CREATE TABLE ${selections} (

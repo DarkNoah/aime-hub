@@ -52,7 +52,8 @@ const eventSchema = z.union([
     quantity: z.number().positive(),
     leverage: z.number().int().min(1).max(paperMaxLeverage).optional(),
   }),
-  z.strictObject({ ...close, openEventId: eventId }),
+  // The sender's eventId identifies the opening. Older split exits may name it separately.
+  z.strictObject({ ...close, openEventId: eventId.optional() }),
   z.strictObject({ ...close, ...target }),
 ]);
 type Event = z.infer<typeof eventSchema>;
@@ -94,6 +95,17 @@ export async function paperWebhookSettings(
   };
 }
 
+async function findOpening(tx: EntityManager, group: string, id: string) {
+  const rows = await tx.query<
+    { order_id: string; request: Extract<Event, { action: 'open' }> }[]
+  >(
+    `SELECT order_id,request FROM ${webhookEvents}
+      WHERE group_id=$1 AND event_id=$2 AND action='open'`,
+    [group, id],
+  );
+  return rows.at(0);
+}
+
 async function closingPosition(
   tx: EntityManager,
   group: string,
@@ -103,23 +115,39 @@ async function closingPosition(
   // Find surviving lots by the sender's original signal, even after a rollover
   // or when several option entries have been combined in the displayed position.
   const lots = ledger.positions.flatMap((position) => position.lots);
-  const selector =
-    'openEventId' in event
-      ? 'event_id=$3'
-      : "request->>'symbol'=$3 AND request->>'side'=$4 AND COALESCE(request->>'contract','future')=$5";
-  const rows = await tx.query<{ order_id: string }[]>(
-    `SELECT order_id FROM ${webhookEvents} WHERE group_id=$1 AND order_id=ANY($2::uuid[])
-      AND request->>'action'='open' AND ${selector}`,
-    [
-      group,
-      lots.map((lot) => lot.entry.id),
-      ...('openEventId' in event
-        ? [event.openEventId]
-        : [event.symbol, event.side, event.contract ?? 'future']),
-    ],
-  );
-  if (rows.length > 1) throw new TradeError('WEBHOOK_OPEN_EVENT_REQUIRED');
-  const lot = lots.find((lot) => lot.entry.id === rows[0]?.order_id);
+  const opening = await findOpening(tx, group, event.eventId);
+  let entryId = opening?.order_id;
+  if (opening) {
+    // Never redirect a known event ID to another lot, even after it has closed.
+    const original = opening.request;
+    if (
+      ('openEventId' in event && event.openEventId !== event.eventId) ||
+      ('symbol' in event &&
+        (event.symbol !== original.symbol ||
+          event.side !== original.side ||
+          (event.contract ?? 'future') !== (original.contract ?? 'future')))
+    )
+      throw new TradeError('PAPER_ORDER_CONFLICT');
+  } else if ('symbol' in event) {
+    // Older senders use a separate close ID and identify a single live lot.
+    const rows = await tx.query<{ order_id: string }[]>(
+      `SELECT order_id FROM ${webhookEvents} WHERE group_id=$1 AND action='open'
+        AND order_id=ANY($2::uuid[]) AND request->>'symbol'=$3 AND request->>'side'=$4
+        AND COALESCE(request->>'contract','future')=$5`,
+      [
+        group,
+        lots.map((lot) => lot.entry.id),
+        event.symbol,
+        event.side,
+        event.contract ?? 'future',
+      ],
+    );
+    if (rows.length > 1) throw new TradeError('WEBHOOK_OPEN_EVENT_REQUIRED');
+    entryId = rows[0]?.order_id;
+  } else if (event.openEventId) {
+    entryId = (await findOpening(tx, group, event.openEventId))?.order_id;
+  }
+  const lot = lots.find((lot) => lot.entry.id === entryId);
   if (!lot) throw new TradeError('PAPER_POSITION_CHANGED');
   return paperPosition([lot]);
 }
@@ -189,8 +217,9 @@ async function submit(
   const [previous] = await tx.query<
     { order_id: string; symbol: string; matches: boolean }[]
   >(
-    `SELECT order_id,symbol,request=$3::jsonb AS matches FROM ${webhookEvents} WHERE group_id=$1 AND event_id=$2`,
-    [group, event.eventId, event],
+    `SELECT order_id,symbol,request=$3::jsonb AS matches FROM ${webhookEvents}
+      WHERE group_id=$1 AND event_id=$2 AND action=$4`,
+    [group, event.eventId, event, event.action],
   );
   if (previous) {
     if (!previous.matches) throw new TradeError('PAPER_ORDER_CONFLICT');
@@ -343,7 +372,8 @@ export function paperWebhookReceiver(
       const receipt =
         'pending' in result ? await market.demo!.finish(result) : result;
       const info = {
-        eventId: parsed.data.eventId,
+        eventId: event.eventId,
+        action: event.action,
         orderId: receipt.id,
         symbol,
       };

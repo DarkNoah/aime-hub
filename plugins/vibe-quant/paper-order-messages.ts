@@ -1,5 +1,5 @@
 export const paperOrderMessages: Record<string, string> = {
-  WEBHOOK_OPEN_EVENT_REQUIRED: '有多笔匹配的持仓，请用 openEventId 指定要平仓的开仓事件',
+  WEBHOOK_OPEN_EVENT_REQUIRED: '有多笔匹配的持仓，请用对应开仓的 eventId 平仓',
   WEBHOOK_RECORD_CLEARED: '该事件已经处理，对应成交记录已清空',
   WEBHOOK_OPTION_UNAVAILABLE: '当前没有符合智能选约规则的已同步期权',
   PAPER_ORDER_CONFLICT: '该编号已用于其他委托',
