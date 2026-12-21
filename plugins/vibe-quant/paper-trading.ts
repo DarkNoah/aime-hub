@@ -10,7 +10,7 @@ export { isPerpetual } from './shared.js';
 export type PaperKind = Exclude<InstrumentKind, 'continuous'>;
 export function paperFutureProduct(symbol: string) {
   const match =
-    /^(?:KQ\.[im]@([A-Z]+\.[A-Za-z]+)|([A-Z]+\.[A-Za-z]+)\d{3,4})$/.exec(
+    /^(?:(?:KQ\.[im]|NEAR)@([A-Z]+\.[A-Za-z]+)|([A-Z]+\.[A-Za-z]+)\d{3,4})$/.exec(
       symbol,
     );
   return (match?.[1] ?? match?.[2])?.toUpperCase();

@@ -25,6 +25,13 @@ import { Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { paperReasonLimit, type PaperAccount } from '../../paper-trading';
 
+const optionExample = {
+  side: 'short',
+  quantity: 1,
+  contract: 'option',
+  hint: '从已同步的同月 MO 合约中按三分之一时间价值规则选约。long 买入看涨期权，short 买入看跌期权，数量单位为手。开仓时若行情不满足条件，每 3 秒重试，最多等待 30 秒。请将请求超时设为 30 秒以上。',
+};
+
 const examples = {
   stock: {
     label: 'A 股',
@@ -42,12 +49,22 @@ const examples = {
     hint: '数量单位为手。开仓时自动解析当前主力月份，平仓沿用原合约。',
   },
   option: {
-    label: 'IM 智能期权',
+    ...optionExample,
+    label: 'IM 主力智能期权',
     symbol: 'KQ.m@CFFEX.IM',
-    side: 'short',
+  },
+  nearFuture: {
+    label: 'IM 近月期货',
+    symbol: 'NEAR@CFFEX.IM',
+    side: 'long',
     quantity: 1,
-    contract: 'option',
-    hint: '从已同步的 MO 合约中按三分之一时间价值规则选约。long 买入看涨期权，short 买入看跌期权，数量单位为手。开仓时若行情不满足条件，每 3 秒重试，最多等待 30 秒。请将请求超时设为 30 秒以上。',
+    contract: 'future',
+    hint: '数量单位为手。开仓时按 IM 近月的最新报价确定实际合约。换月后平仓仍沿用原开仓合约。',
+  },
+  nearOption: {
+    ...optionExample,
+    label: 'IM 近月智能期权',
+    symbol: 'NEAR@CFFEX.IM',
   },
   spot: {
     label: 'Binance 现货',
@@ -165,7 +182,7 @@ export function PaperWebhookDialog({
   );
   const markets: Market[] = crypto
     ? ['spot', 'perpetual']
-    : ['future', 'option', 'stock'];
+    : ['future', 'option', 'nearFuture', 'nearOption', 'stock'];
   return (
     <Dialog
       open

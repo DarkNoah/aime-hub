@@ -28,6 +28,7 @@ import {
 import { MarketChartPanel } from './components/market-chart-panel';
 import { MarketWatchlist } from './components/market-watchlist';
 import { basisProduct, defaultBasisReferences } from '../rolling-basis';
+import { indexOptionSeries } from '../option-families';
 import { isBinanceAnalytics, supportsGex } from '../gex';
 import {
   groupWatchlist,
@@ -305,6 +306,7 @@ export function MarketPage({
         const data = await pluginRequest<{
           status: SyncStatus;
           engines: Engine[];
+          selectedNear?: WatchItem;
           quotes: Quote[];
           orderBooks: OrderBook[];
           basisReferences?: Record<string, string>;
@@ -316,6 +318,23 @@ export function MarketPage({
           { signal: controller.signal },
         );
         if (!controller.signal.aborted) {
+          const fresh = data.selectedNear;
+          if (fresh && !busyRef.current) {
+            setList((current) => {
+              const old = current.find(
+                (entry) => entry.symbol === fresh.symbol,
+              );
+              if (
+                !old ||
+                (old.historyOnly === fresh.historyOnly &&
+                  old.enabled === fresh.enabled &&
+                  old.expired === fresh.expired &&
+                  old.underlying === fresh.underlying)
+              )
+                return current;
+              return current.map((entry) => (entry === old ? fresh : entry));
+            });
+          }
           setQuotes(data.quotes);
           setOrderBooks(data.orderBooks ?? []);
           setStatus(data.status);
@@ -420,6 +439,8 @@ export function MarketPage({
     item?.kind === 'continuous'
       ? currentQuote?.underlying || item.underlying
       : selected;
+  const near = selected.startsWith(NEAR_PREFIX);
+  const nearIndex = near && !!indexOptionSeries(selected);
   const marketSymbol =
     item?.kind === 'continuous' ? optionSource || '' : selected;
   const paperTicket = paperSelection?.target ?? null;
@@ -532,9 +553,6 @@ export function MarketPage({
                     <span className="min-w-0 truncate font-mono">
                       {selected}
                     </span>
-                    {selected.startsWith(NEAR_PREFIX) && optionSource && (
-                      <Badge variant="secondary">近月 · {optionSource}</Badge>
-                    )}
                     <Badge variant="outline">{viewLabel}</Badge>
                     {currentQuote?.last != null && (
                       <span className="tabular-nums">
@@ -556,8 +574,16 @@ export function MarketPage({
                     )}
                   </>
                 )}
+                {near && !chartTarget?.monitor && (
+                  <Badge variant="secondary">
+                    当前标的
+                    <span className="font-mono">
+                      {optionSource || '等待近月合约'}
+                    </span>
+                  </Badge>
+                )}
                 {status?.engine === 'tqsdk' &&
-                  syncCoverage !== null &&
+                  (syncCoverage !== null || nearIndex) &&
                   !chartTarget?.monitor &&
                   !item.expired &&
                   !item.historyOnly &&
@@ -568,7 +594,7 @@ export function MarketPage({
                       pluginId={pluginId}
                       source={optionSource}
                       preferenceSymbol={selected}
-                      revision={syncCoverage}
+                      revision={syncCoverage ?? 0}
                       disabled={paperBusy}
                       onSelectContract={(symbol) =>
                         changePaperTicket({ symbol, optionSource })

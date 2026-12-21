@@ -4,7 +4,13 @@ import { paperQuantityUnit, type PaperFill } from '../paper-trading';
 import type { TradeRecord, TradeReplay } from '../strategy-types';
 import { tradeExitAnchor } from '../strategy-types';
 import { exitMarkerLabel } from './trade-exit';
-import { isPerpetual, MONTH_DURATION, type Bar, type Engine } from '../shared';
+import {
+  continuousFamily,
+  isPerpetual,
+  MONTH_DURATION,
+  type Bar,
+  type Engine,
+} from '../shared';
 import { barIndexAtOrBefore, barLabelTime } from './chart-time';
 import { pricePrecision } from './readout-format';
 
@@ -54,11 +60,14 @@ function matchesPaperChart(fill: PaperFill, symbol: string, engine: Engine) {
     if (contract === symbol) return sameEngine;
   } else if (fill.kind !== 'future') return false;
 
+  const family =
+    continuousFamily(symbol) ??
+    (symbol.startsWith('KQ.i@') ? symbol.slice(5) : undefined);
   return (
     sameEngine &&
-    /^KQ\.[im]@/.test(symbol) &&
+    !!family &&
     /^([A-Za-z]+\.[A-Za-z]+(?:-[A-Za-z]+)?)\d{3,4}$/.exec(contract)?.[1] ===
-      symbol.slice(5)
+      family
   );
 }
 

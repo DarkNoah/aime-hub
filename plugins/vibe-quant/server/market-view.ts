@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
 import { marketEngine, marketEngines, readByEngine } from './market-engines.js';
-import type { Engine, SyncStatus } from '../shared.js';
+import { NEAR_PREFIX, type Engine, type SyncStatus } from '../shared.js';
 import type { QuantConfig } from './config.js';
 import type { StateStore } from './state-store.js';
 import type { ProductSyncStore } from './product-sync/store.js';
@@ -248,6 +248,10 @@ export function marketViewRoutes(
     return c.json({
       status,
       engines: marketEngines(config),
+      // An imported series can enter a watchlist while the live catalog is still loading.
+      selectedNear: selected.data?.startsWith(NEAR_PREFIX)
+        ? list.find((item) => item.symbol === selected.data)
+        : undefined,
       quotes,
       orderBooks,
       basisReferences: parseBasisReferences(config.basisSpotReferences ?? ''),

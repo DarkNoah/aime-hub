@@ -1,4 +1,5 @@
 import { paperFutureProduct } from '../../paper-trading.js';
+import { continuousFamily } from '../../shared.js';
 import { marketEngine } from '../market-engines.js';
 import { TradeError, type PaperMarket } from './orders.js';
 
@@ -7,7 +8,9 @@ export async function mainFutureSymbol(
   symbol: string,
   time?: number,
 ) {
-  if (!symbol.startsWith('KQ.m@')) return symbol;
+  const family = continuousFamily(symbol);
+  if (family === undefined) return symbol;
+  if (!paperFutureProduct(symbol)) throw new TradeError('PAPER_UNTRADEABLE');
   const [quote] = await market.store.quotes(
     marketEngine(market.config, symbol),
     [symbol],
@@ -15,8 +18,8 @@ export async function mainFutureSymbol(
   const contract = quote?.underlying;
   if (
     !contract ||
-    contract.startsWith('KQ.') ||
-    !paperFutureProduct(symbol) ||
+    quote.symbol !== symbol ||
+    contract.includes('@') ||
     paperFutureProduct(contract) !== paperFutureProduct(symbol) ||
     (time !== undefined && !(quote.time >= time - 90 && quote.time <= time + 2))
   )

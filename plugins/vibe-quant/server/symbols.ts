@@ -13,7 +13,8 @@ export function searchTerms(value: string) {
     .trim()
     .slice(0, 80)
     .replace(/[%_\\]/g, '\\$&');
-  const near = /近月|主月|当月/.test(term);
+  const near =
+    term.toUpperCase().startsWith(NEAR_PREFIX) || /近月|主月|当月/.test(term);
   const continuous = near || /主连|主力连续/.test(term);
   return {
     term: term

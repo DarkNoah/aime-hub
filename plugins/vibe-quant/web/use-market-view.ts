@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { randomUUID } from '@aime/shared/uuid';
 import { pluginRequest } from '@app/plugin-sdk/web';
-import type { Engine, Instrument } from '../shared';
+import { NEAR_PREFIX, type Engine, type Instrument } from '../shared';
 
 interface MarketView {
   instrument: Instrument;
@@ -61,7 +61,7 @@ export function useMarketView(
         });
         historical = view.mode === 'history';
         if (!disposed) setResult({ key, view });
-        if (historical) return;
+        if (historical && !symbol.startsWith(NEAR_PREFIX)) return;
         if (view.mode === 'limit') interval = 10000;
       } catch (error) {
         interval = 10000;

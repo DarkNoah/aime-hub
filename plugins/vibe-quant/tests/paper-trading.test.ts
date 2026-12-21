@@ -142,6 +142,7 @@ test('percentage fees round half a cent up on each fill', () => {
 });
 test('paper picker resolves the same exchange product from continuous and dated futures', () => {
   assert.equal(paperFutureProduct('KQ.m@CFFEX.IM'), 'CFFEX.IM');
+  assert.equal(paperFutureProduct('NEAR@CFFEX.IM'), 'CFFEX.IM');
   assert.equal(paperFutureProduct(future), 'CFFEX.IM');
   assert.equal(paperFutureProduct('CZCE.SR701'), 'CZCE.SR');
   assert.equal(paperFutureProduct('KQ.i@SHFE.rb'), 'SHFE.RB');
@@ -377,6 +378,7 @@ test('paper contract fills appear on their own and underlying charts at the exec
     selectPaperChartFills(fills, symbol, engine).fills.map((fill) => fill.id);
   assert.deepEqual(ids(future), ['put', 'sale', 'future']);
   assert.deepEqual(ids('KQ.m@CFFEX.IM'), ['put', 'sale', 'call', 'future']);
+  assert.deepEqual(ids('NEAR@CFFEX.IM'), ['put', 'sale', 'call', 'future']);
   assert.deepEqual(ids('CFFEX.IM2701'), ['call']);
   assert.deepEqual(ids('CFFEX.IF2612'), ['io']);
   assert.deepEqual(ids('CFFEX.IH2612'), []);

@@ -273,5 +273,38 @@ test(
       false,
     );
     assert.deepEqual(await state.watchlist('viewer', 'tqsdk'), []);
+    const near = 'NEAR@CFFEX.IM';
+    await store.write(
+      'tqsdk',
+      [],
+      [
+        {
+          symbol: near,
+          time: 1797816600,
+          duration: 60,
+          open: 100,
+          high: 102,
+          low: 99,
+          close: 101,
+          volume: 10,
+        },
+      ],
+    );
+    assert.equal(await state.setWatch('viewer', near, false, 'add'), 'ok');
+    const snapshot = async (owner = 'viewer') =>
+      (
+        await app.request('/snapshot?symbol=' + encodeURIComponent(near), {
+          headers: { 'x-owner': owner },
+        })
+      ).json();
+    assert.equal((await snapshot()).selectedNear.historyOnly, true);
+    await state.saveCatalog('tqsdk', [
+      { ...live, symbol: near, kind: 'continuous', underlying: live.symbol },
+    ]);
+    const current = (await snapshot()).selectedNear;
+    assert.equal(current.historyOnly, undefined);
+    assert.equal(current.enabled, false);
+    assert.equal(current.underlying, live.symbol);
+    assert.equal((await snapshot('someone-else')).selectedNear, undefined);
   },
 );

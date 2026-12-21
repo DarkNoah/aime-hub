@@ -14,6 +14,9 @@ import { parseConfig } from '../server/config.js';
 import { StateStore } from '../server/state-store.js';
 import { StrategyFeed } from '../server/sdk/feed.js';
 import { historicalInstrument, searchTerms } from '../server/symbols.js';
+import { mainFutureSymbol } from '../server/paper-trading/main-future.js';
+import type { PaperMarket } from '../server/paper-trading/orders.js';
+import { indexOptionSeries } from '../option-families.js';
 
 const near = 'NEAR@CFFEX.IM';
 const main = 'KQ.m@CFFEX.IM';
@@ -21,6 +24,11 @@ const jan = 'CFFEX.IM2701';
 const mar = 'CFFEX.IM2703';
 
 test('near-month search and chart tools distinguish the local series from main and weighted indices', () => {
+  assert.deepEqual(searchTerms(near), {
+    term: near,
+    continuous: true,
+    near: true,
+  });
   for (const q of ['IM主月', 'IM当月', 'IM近月', ' IM 近月连续 ', 'IM近月连']) {
     assert.deepEqual(searchTerms(q), {
       term: 'IM',
@@ -38,6 +46,44 @@ test('near-month search and chart tools distinguish the local series from main a
   assert.equal(continuousFamily('KQ.i@CFFEX.IM'), undefined);
   assert.equal(basisProduct(near), 'CFFEX.IM');
   assert.equal(supportsGex(near, ['tqsdk']), true);
+});
+
+test('near month resolves only fresh dated quotes of the same family, independently of the main', async () => {
+  const now = 1797816900;
+  let quote = { symbol: near, underlying: jan, time: now };
+  const market = {
+    config: { engine: 'tqsdk' },
+    store: { quotes: async () => [quote] },
+  } as unknown as PaperMarket;
+  for (const [future, option] of [
+    ['IM', 'MO'],
+    ['IF', 'IO'],
+    ['IH', 'HO'],
+  ]) {
+    const alias = 'NEAR@CFFEX.' + future;
+    quote = {
+      symbol: alias,
+      underlying: 'CFFEX.' + future + '2701',
+      time: now,
+    };
+    const source = await mainFutureSymbol(market, alias, now);
+    assert.equal(source, quote.underlying);
+    assert.equal(indexOptionSeries(source)?.option, option);
+    assert.equal(indexOptionSeries(source)?.month, '2701');
+  }
+  for (const bad of [
+    { symbol: main, underlying: mar, time: now },
+    { symbol: near, underlying: jan, time: now - 91 },
+    { symbol: near, underlying: jan, time: now + 3 },
+    { symbol: near, underlying: main, time: now },
+    { symbol: near, underlying: 'CFFEX.IH2701', time: now },
+  ]) {
+    quote = bad;
+    await assert.rejects(
+      mainFutureSymbol(market, near, now),
+      /PAPER_UNTRADEABLE/,
+    );
+  }
 });
 
 test('a near-month feed includes only its observed contract and does not follow the main quote', () => {
@@ -106,6 +152,12 @@ test(
         (item) => item.symbol,
       );
     assert.deepEqual(await search('IM主月'), [near]);
+    assert.deepEqual(
+      (await state.searchPage(['tqsdk'], near, 'future')).items.map(
+        (x) => x.symbol,
+      ),
+      [near],
+    );
     assert.deepEqual(await search('IM主连'), [main]);
     assert.deepEqual(await search('IM'), [main, near]);
     assert.equal(await state.setWatch('viewer', near, true, 'add'), 'ok');

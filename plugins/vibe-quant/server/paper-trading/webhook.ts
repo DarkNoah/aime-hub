@@ -13,6 +13,7 @@ import {
   validPaperSize,
 } from '../../paper-trading.js';
 import { marketEngine } from '../market-engines.js';
+import { continuousFamily, NEAR_PREFIX } from '../../shared.js';
 import { symbolSchema } from '../symbols.js';
 import { demoOrders, webhookEvents } from './migration.js';
 import {
@@ -184,8 +185,10 @@ async function prepareOption(
       )
         throw error;
       throw new WebhookOptionError(
-        'MAIN_CONTRACT_UNAVAILABLE',
-        `${event.symbol} 缺少有效的主力合约映射或最新报价。`,
+        event.symbol.startsWith(NEAR_PREFIX)
+          ? 'NEAR_CONTRACT_UNAVAILABLE'
+          : 'MAIN_CONTRACT_UNAVAILABLE',
+        `${event.symbol} 缺少有效的实际合约映射或最新报价。`,
         undefined,
         error.message,
       );
@@ -249,11 +252,7 @@ async function submit(
     };
   }
 
-  if (
-    'contract' in event &&
-    event.contract &&
-    !event.symbol.startsWith('KQ.m@')
-  )
+  if ('contract' in event && event.contract && !continuousFamily(event.symbol))
     throw new TradeError('PAPER_INVALID_ORDER');
   if (
     event.action === 'open' &&

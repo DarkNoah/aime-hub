@@ -549,6 +549,35 @@ test(
           call: live.symbol,
           put,
         });
+        const near = 'NEAR@CFFEX.IM';
+        const saved = await app.request('/product-sync/option-preference', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ symbol: near, mode: 'time_value_third' }),
+        });
+        assert.equal(saved.status, 200);
+        const previewFor = async (actual: string, preference: string) =>
+          (
+            await app.request(
+              '/product-sync/option-preview?' +
+                new URLSearchParams({ symbol: actual, preference }),
+            )
+          ).json();
+        assert.deepEqual(await previewFor(source, near), {
+          available: true,
+          mode: 'time_value_third',
+          asOf: minute + 60,
+          call: live.symbol,
+          put,
+        });
+        assert.deepEqual(await previewFor(source, 'KQ.m@CFFEX.IM'), {
+          available: true,
+          mode: 'off',
+        });
+        assert.deepEqual(await previewFor('CFFEX.IM2702', near), {
+          available: false,
+          mode: 'time_value_third',
+        });
         assert.deepEqual(await read('CFFEX.IM2702'), { available: false });
         assert.deepEqual(await read('SSE.600000'), { available: false });
         await products.setSelected('tqsdk', 'another-user', 'CFFEX.MO', true);

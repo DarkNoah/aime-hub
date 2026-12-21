@@ -62,9 +62,11 @@ test(
     const fixture = demoExchangeFixture(db);
     const stock = 'SSE.600000',
       main = 'KQ.m@CFFEX.IM',
+      near = 'NEAR@CFFEX.IM',
       future = 'CFFEX.IM2612',
       option = 'CFFEX.MO2612-P-7000';
     let underlying = future;
+    let nearContract = future;
     const market: PaperMarket = {
       config: { engine: 'tqsdk', binanceEnabled: true },
       demo: fixture.broker,
@@ -101,7 +103,12 @@ test(
                 symbol,
                 last: 10,
                 time: Date.now() / 1000,
-                underlying: symbol === main ? underlying : '',
+                underlying:
+                  symbol === main
+                    ? underlying
+                    : symbol === near
+                      ? nearContract
+                      : '',
               }) as Quote,
           );
         },
@@ -639,6 +646,53 @@ test(
         assert.deepEqual(missing, []);
         assert.equal(selections, before + 2);
         assert.deepEqual(await send(account, key, event), filled);
+      },
+    );
+    await t.test(
+      'near-month futures and options use the live near mapping and close the original fill after rollover',
+      async () => {
+        underlying = 'CFFEX.IM2703';
+        const before = selections;
+        for (const contract of ['future', 'option', undefined]) {
+          nearContract = future;
+          const event = {
+            ...open,
+            eventId: 'near-' + (contract ?? 'default'),
+            symbol: near,
+            contract,
+            quantity: 1,
+          };
+          const filled = await send(account, key, event);
+          assert.equal(filled.status, 200);
+          assert.equal(
+            filled.body.symbol,
+            contract === 'option' ? option : future,
+          );
+          nearContract = 'CFFEX.IM2701';
+          assert.deepEqual(await send(account, key, event), filled);
+          const exit = await send(account, key, {
+            action: 'close',
+            eventId: event.eventId,
+          });
+          assert.equal(exit.status, 200);
+          assert.equal(exit.body.symbol, filled.body.symbol);
+        }
+        assert.equal(selections, before + 1);
+        for (const invalid of [
+          '',
+          main,
+          near,
+          'CFFEX.IF2612',
+          'KQ.i@CFFEX.IM',
+        ]) {
+          nearContract = invalid;
+          const rejected = await send(account, key, {
+            ...fut,
+            symbol: near,
+            eventId: 'invalid-near',
+          });
+          assert.equal(rejected.body.code, 'PAPER_UNTRADEABLE');
+        }
       },
     );
     await db.query("UPDATE users SET banned=true WHERE id='alice'");

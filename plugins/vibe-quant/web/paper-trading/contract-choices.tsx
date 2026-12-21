@@ -5,7 +5,7 @@ import {
   paperFutureProduct,
   paperTradable,
 } from '../../paper-trading';
-import type { Engine, Instrument } from '../../shared';
+import { NEAR_PREFIX, type Engine, type Instrument } from '../../shared';
 import { MarketOptionPreview } from '../components/market-option-preview';
 import type { PaperOrderTarget } from './order-ticket';
 
@@ -67,6 +67,7 @@ export function PaperContractChoices({
     engine !== 'tqsdk' ||
     !product ||
     source.startsWith('KQ.') ||
+    source.startsWith(NEAR_PREFIX) ||
     item?.expired ||
     item?.historyOnly
   )

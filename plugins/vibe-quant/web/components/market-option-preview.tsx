@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { pluginRequest } from '@app/plugin-sdk/web';
+import { indexOptionSeries } from '../../option-families';
+import { NEAR_PREFIX } from '../../shared';
 import {
   Badge,
   Button,
@@ -100,8 +102,11 @@ export function MarketOptionPreview({
     };
   }, [pluginId, source, preferenceSymbol, revision, saving]);
 
-  if (!current?.preview?.available) {
-    if (preferenceSymbol) return null;
+  const nearSeries = preferenceSymbol?.startsWith(NEAR_PREFIX)
+    ? indexOptionSeries(source)
+    : undefined;
+  if (!current?.preview || (!current.preview.available && !nearSeries?.month)) {
+    if (preferenceSymbol && !nearSeries) return null;
     return (
       <span role="status" className="text-sm text-muted-foreground">
         {current?.failed
@@ -134,7 +139,7 @@ export function MarketOptionPreview({
               setView({
                 source,
                 revision,
-                preview: { available: true, mode: next },
+                preview: { available: preview.available, mode: next },
               });
               toast.success('已保存此标的的智能选约规则');
             } catch {
@@ -157,7 +162,13 @@ export function MarketOptionPreview({
           </SelectContent>
         </Select>
       )}
-      {mode !== 'off' && (
+      {!preview.available && nearSeries?.month && (
+        <span role="status" className="text-xs text-muted-foreground">
+          请在「自动同步品种」中同步 {nearSeries.option}
+          {nearSeries.month} 期权
+        </span>
+      )}
+      {preview.available && mode !== 'off' && (
         <span
           role="status"
           className="flex flex-wrap items-center gap-2 text-xs"
