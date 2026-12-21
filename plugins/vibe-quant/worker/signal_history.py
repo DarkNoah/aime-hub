@@ -229,7 +229,7 @@ class MonitorHistory:
             observed_until = runner.data.now
             if runner.option_router and runner.data.instrument(lot.symbol).kind == 'option':
                 bars = runner.data.history(lot.symbol, 60, 1)
-                observed_until = bars[-1].end_time if bars else lot.entry_time
+                observed_until = max(lot.entry_time, bars[-1].end_time) if bars else lot.entry_time
             opened.append({'id': f'open:{lot.signal_id}:{lot.entry_time}:{index}', 'status': 'open',
                 'symbol': lot.symbol, 'side': 'long' if lot.quantity > 0 else 'short',
                 'quantity': abs(lot.quantity), 'entry_time': lot.entry_time, 'entry_price': lot.entry_price,

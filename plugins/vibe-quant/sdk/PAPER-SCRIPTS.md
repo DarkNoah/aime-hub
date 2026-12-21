@@ -14,7 +14,7 @@
 | `market.ticks` | 采集器提供的逐笔快照，含 symbol、timeNs、tickId（十进制字符串）、last、bid、ask、volume、amount、tradingDay。量额是累计值。主连的 Tick 使用实际合约代码。 |
 | `market.bars`、`market.orderBooks` | 新收盘的日内 K 线（time 是起始秒，duration 是周期秒）和盘口快照。 |
 | `market.receivedAt`、`market.gap` | 批次接收时间（Unix 秒）。服务重启、切换采集器或游标失效后，第一批新行情携带 gap；重新开始计时、区间计数等连续条件。 |
-| `enter("long", lots=1)`、`enter("short", lots=1)` | 国内账户的方向信号分别买入 Call、Put。后台将信号品种解析为实际合约，用用户已同步的期权链、最近已收盘的同一分钟行情和 SDK 的“三分之一时间价值”规则选约。每次调用是一次开仓，请用条件边沿或持仓判断控制重复。 |
+| `enter("long", lots=1)`、`enter("short", lots=1)` | 国内账户的方向信号分别买入 Call、Put。后台将信号品种解析为实际合约，用用户已同步的期权链和 SDK 的“三分之一时间价值”规则选约。刚收盘的行情尚未到齐时，尝试紧邻的前一分钟，成交按最新有效报价加账户滑点计算。每次调用是一次开仓，请用条件边沿或持仓判断控制重复。 |
 | `positions` | 本账户本策略名的实际持仓快照，包括 entryId、symbol（实际成交标的）、direction（信号方向）、quantity、entryPrice（开仓成本价）、leverage（永续开仓杠杆）、entryTime（该仓位首笔未平开仓的模拟成交时间，Unix 秒）。持仓合约自动加入监听。 |
 | `exit(entryId, lots?)` | 平指定的实际持仓，默认全部，按模拟交易模块的最新有效报价成交。可在信号价格、实际权利金或移动止盈止损条件到达时调用。 |
 | `lastOrders` | 最近一批委托结果，每条含 action 和 fill 或 error。Demo 委托也可返回 status=pending 和 order_id，确认前不要重复提交，后续行情批次可读取成交或拒单。无合格合约、报价过期等会拒单。positions 和 lastOrders 在下一批行情更新，以实际成交确认仓位。 |

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { DataSource, EntityManager } from 'typeorm';
 import { z } from 'zod';
-import { paperLedger } from '../../paper-trading.js';
+import { paperLedger, paperTradable } from '../../paper-trading.js';
 import { paperOrderMessages } from '../../paper-order-messages.js';
 import { monitorPaperEnabled } from '../../signal-types.js';
 import { marketEngine } from '../market-engines.js';
@@ -11,14 +11,21 @@ import { demoOrders } from '../paper-trading/migration.js';
 import {
   accountFills,
   groups,
+  paperOrderQuote,
   recordPaperOrder,
   TradeError,
   type PaperMarket,
 } from '../paper-trading/orders.js';
+import {
+  readOptionMarket,
+  waitForWebhookOption,
+  WebhookOptionError,
+} from '../paper-trading/webhook-option.js';
 import type { StoredMonitor } from './store.js';
 
 const executionSchema = z.object({
   id: z.string().min(1),
+  order_id: z.string().optional(),
   symbol: symbolSchema,
   entry_signal: z.string().min(1),
   entry_time: z.number().finite(),
@@ -28,6 +35,58 @@ const executionSchema = z.object({
   quantity: z.number().positive(),
 });
 type Execution = z.infer<typeof executionSchema>;
+
+export type MonitorQuotes = Map<
+  string,
+  Awaited<ReturnType<typeof paperOrderQuote>>
+>;
+const quoteRequest = z.object({
+  order_id: z.string().min(1),
+  symbol: symbolSchema,
+  observed: z.number().finite(),
+});
+
+/** Keep the server's actual observation until this event's checkpoint. The
+ * strategy process can reference an order but cannot supply a ledger price. */
+export async function monitorOptionQuote(
+  market: PaperMarket,
+  observations: MonitorQuotes,
+  request: unknown,
+  signal: AbortSignal,
+) {
+  const { symbol, order_id, observed } = quoteRequest.parse(request);
+  if (marketEngine(market.config, symbol) !== 'tqsdk') return null;
+  try {
+    return await waitForWebhookOption(signal, async (attempt) => {
+      const observation = await readOptionMarket(attempt, () =>
+        paperOrderQuote(market, 'tqsdk', symbol),
+      );
+      const { instrument, mark } = observation;
+      const now = Date.now() / 1000;
+      if (
+        now - observed >= 60 ||
+        observed > now + 2 ||
+        instrument?.kind !== 'option' ||
+        instrument.symbol !== symbol ||
+        !paperTradable(instrument)
+      )
+        return null;
+      if (!mark || now >= mark.validUntil)
+        throw new WebhookOptionError(
+          'OPTION_QUOTE_UNAVAILABLE',
+          '缺少有效期权报价。',
+        );
+      observations.set(order_id, observation);
+      return {
+        price: mark.price,
+        time: Math.max(now, observed, mark.executionTime),
+      };
+    });
+  } catch (error) {
+    if (error instanceof WebhookOptionError) return null;
+    throw error;
+  }
+}
 
 // The SDK persists its fill/trade sequence before delivery. Reuse the same
 // UUID on retries, including when Binance Demo has yet to confirm the order.
@@ -55,6 +114,7 @@ async function submit(
   name: string,
   execution: Execution,
   signal: AbortSignal,
+  observations?: MonitorQuotes,
 ) {
   const id = orderId(row.id, execution);
   const lot = JSON.stringify([
@@ -73,6 +133,11 @@ async function submit(
   const now = Date.now() / 1000;
   if (now - execution.observed > 90 || execution.observed > now + 2)
     throw new TradeError('PAPER_SIGNAL_EXPIRED');
+  const snapshot = execution.order_id
+    ? observations?.get(execution.order_id)
+    : undefined;
+  const observation =
+    snapshot?.mark?.symbol === execution.symbol ? snapshot : undefined;
   if (execution.offset === 'open') {
     const symbol = await mainFutureSymbol(market, execution.symbol);
     return recordPaperOrder(
@@ -88,6 +153,7 @@ async function submit(
         quantity: execution.quantity,
       },
       { monitor },
+      observation,
     );
   }
   const fills = await accountFills(tx, account);
@@ -125,6 +191,7 @@ async function submit(
           : undefined,
     },
     { monitor },
+    position.entry.symbol === execution.symbol ? observation : undefined,
   );
 }
 
@@ -136,6 +203,7 @@ export async function executeMonitorOrders(
   orders: unknown,
   signal: AbortSignal,
   currentMonitor?: () => Promise<StoredMonitor>,
+  observations?: MonitorQuotes,
 ) {
   const account = row.config.paper_account_id;
   if (!account || !monitorPaperEnabled(row.config)) return;
@@ -154,6 +222,7 @@ export async function executeMonitorOrders(
           name,
           execution,
           signal,
+          observations,
         );
         // A switch change while waiting for the account lock or quote must
         // roll back the local fill or Demo queue entry before it commits.

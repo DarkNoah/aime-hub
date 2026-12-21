@@ -87,7 +87,7 @@ export function MonitorFillFields({
       {fields.showParticipation && (
         <p className="text-xs text-muted-foreground">
           {fields.optionExecution
-            ? '参与率为 0.1 时，选约分钟和入场撮合分钟都至少需要 10 手成交量，才能买入 1 手期权。'
+            ? '参与率为 0.1 时，买入 1 手需选约分钟至少成交 10 手。实时缺数时可用前一分钟选约，按最新报价加滑点成交。历史计算还会检查下一分钟的成交量。'
             : '0.1 表示每根 K 线最多使用 10% 的成交量。'}
         </p>
       )}

@@ -132,6 +132,42 @@ def choose_option(instruments, right, reference, minute, participation_rate, mod
     return min(tied, key=lambda q: q['symbol']), ''
 
 
+def choose_live_option(instruments, right, underlying, end, day, minute_at, participation_rate, mode, *,
+                       quantity=1, rejections=None, previous=None):
+    """Prefer a current executable pick. Only a missing leg permits the preceding minute's pick."""
+    chain = [item for item in instruments if item.option_right == right and item.option_underlying == underlying
+             and item.tradable and (not item.expiry_day or item.expiry_day >= day)]
+
+    def minute(symbol, stamp):
+        bar = minute_at(symbol, stamp)
+        if bar and bar.is_final and bar.duration == 60 and bar.end_time == stamp and bar.trading_day == day:
+            return bar
+        return None
+
+    def pick(stamp, counts=None):
+        spot = minute(underlying, stamp)
+        if not spot or spot.close <= 0:
+            if counts is not None and chain:
+                counts['UNDERLYING_MINUTE_MISSING'] += len(chain)
+            return None, '缺少同分钟标的价格'
+        return choose_option(chain, right, spot, lambda s: minute(s, stamp), participation_rate, mode,
+                             quantity=quantity, rejections=counts)
+
+    choice, reason = pick(end, rejections)
+    if choice:
+        return dict(choice, selection_end=end), ''
+    if not previous or previous['selection_end'] != end - 60:
+        previous, _ = pick(end - 60)
+    if previous:
+        # Never sidestep a known volume, price or intrinsic-value rejection by using an older bar.
+        current = minute(previous['symbol'], end)
+        spot = minute(underlying, end)
+        if not current or ((not spot or spot.close <= 0) and current.close > 0 and current.day_volume is not None
+                           and floor(current.volume * participation_rate) >= quantity):
+            return dict(previous, selection_end=end - 60), ''
+    return None, reason
+
+
 class OptionRouter:
     def __init__(self, context, settings):
         self.allow_unsettled_expiry = False
@@ -145,6 +181,7 @@ class OptionRouter:
         # The binding survives a main-contract roll until the original option closes.
         self.state = {}
         self.minute_opens = {}
+        self.live_picks = {}
         self.known = set()
         self.by_underlying = {}
         self.by_month = {}
@@ -165,6 +202,9 @@ class OptionRouter:
 
     def actual(self):
         return self.ctx.data.resolve_contract(self.signal)
+
+    def holding(self):
+        return bool(self.state and self.broker.position(self.state['contract']))
 
     def handles(self, symbol):
         if symbol == self.state.get('source'):
@@ -207,7 +247,7 @@ class OptionRouter:
             return time, opening[2]
         prices = []
         for duration in dict.fromkeys((60, self.ctx.params.get('duration', 60))):
-            bars = self.ctx.data.history(symbol, duration, 1, as_of=time)
+            bars = self.ctx.data.history(symbol, duration, 1, as_of=min(time, self.ctx.now))
             if bars:
                 prices.append((bars[0].end_time, bars[0].close))
         quote = self.ctx.data.quote(symbol)
@@ -263,6 +303,24 @@ class OptionRouter:
         chain = index_chain(source)
         symbols = self.by_month.get(chain, ()) if chain else self.by_underlying.get(source, ())
 
+        if self.broker.option_quote:
+            key = (source, reference.trading_day, reference.end_time, direction)
+            if key in self.live_picks:
+                return self.live_picks[key]
+
+            def minute_at(symbol, end):
+                if symbol in self.ctx.data._instruments:
+                    rows = self.ctx.data.history(symbol, 60, 1, as_of=end)
+                    return rows[0] if rows else None
+                return None
+
+            underlying = CASH_INDEX[chain[6:8]] if chain else source
+            previous = self.live_picks.get((source, reference.trading_day, reference.end_time - 60, direction))
+            return choose_live_option((self.ctx.data.instrument(s) for s in symbols), 'C' if direction > 0 else 'P',
+                                      underlying, reference.end_time, reference.trading_day, minute_at,
+                                      self.broker.config.participation_rate, self.settings.mode,
+                                      previous=previous[0] if previous else None)
+
         def minute(symbol):
             if symbol in self.ctx.data._instruments:
                 return self._minute(symbol, reference.end_time)
@@ -299,7 +357,13 @@ class OptionRouter:
         binding['entry'] = signal
         order = self.broker.target_position(contract, 1, now=self.ctx.now, signal_id=signal,
                                             reason=reason, immediate_entry=True)
-        binding.update(entry_order=order, entry_deadline=ceil(self.ctx.now / 60) * 60 + 60)
+        binding['entry_order'] = order
+        if self.broker.option_quote:
+            self.broker.match_live_option(order, self.ctx.trading_day)
+            if self.state is binding and not self.broker.position(contract):
+                self.state = {}
+        else:
+            binding['entry_deadline'] = ceil(self.ctx.now / 60) * 60 + 60
         return order
 
     def target(self, symbol, quantity, reason, *, trigger_details=None):
@@ -332,14 +396,31 @@ class OptionRouter:
                         exit_target['order_symbol'] = binding['order_symbol']
                     chart = trigger_details or self._chart_decision()
                     exit_id = self.ctx._emit('target_position', exit_target, chart=chart)
-                    return self.broker.target_position(contract, 0, now=self.ctx.now, signal_id=exit_id, reason=reason,
-                                                       risk_level_id=chart.get('source_risk_level_id'), exit_note=chart.get('exit_note', ''))
+                    order = self.broker.target_position(contract, 0, now=self.ctx.now, signal_id=exit_id, reason=reason,
+                                                        risk_level_id=chart.get('source_risk_level_id'), exit_note=chart.get('exit_note', ''))
+                    if self.broker.option_quote:
+                        self.broker.match_live_option(order, self.ctx.trading_day)
+                        reversal = binding.pop('next', None)
+                        if self.state is binding and not self.broker.position(contract):
+                            self.state = {}
+                            if reversal:
+                                return self._open(*reversal)
+                    return order
             self.state = {}
         if direction:
             return self._open(source, direction, reason, symbol)
         return self.ctx.emit('option_flat', source_contract=source)
 
     def on_bar(self, bar):
+        if self.broker.option_quote and bar.duration == 60:
+            source = self.ctx.data._contracts.get(self.signal, self.signal)
+            if bar.symbol == source:
+                # Both sides are ready before the strategy callback. A cold start
+                # or a late update can still rebuild the pair from retained bars.
+                self.live_picks = {(source, bar.trading_day, bar.end_time, side): self._select(source, side)
+                                   for side in (1, -1)}
+            elif bar.symbol != self.signal and any(end == bar.end_time for _, _, end, _ in self.live_picks):
+                self.live_picks.clear()
         if not self.state:
             return
         if bar.duration != 60 and bar.symbol != self.signal:
@@ -377,7 +458,8 @@ class OptionRouter:
                 self.target(binding['source'], 0, hit[0], trigger_details=dict(
                     chart_symbol=self.signal, chart_time=bar.time, chart_price=hit[1] + offset if offset is not None else None,
                     source_risk_level_id=levels.get('id'), exit_note=levels.get(hit[0] + '_note', '')))
-                binding.pop('source_levels', None)
+                if not self.broker.option_quote or not self.broker.position(contract):
+                    binding.pop('source_levels', None)
         reversal = binding.get('next')
         if reversal and not held and bar.symbol == reversal[0]:
             self.state = {}

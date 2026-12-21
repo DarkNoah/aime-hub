@@ -4,7 +4,7 @@ from math import ceil, floor
 from typing import Callable
 
 from .data import DataView
-from .models import Bar, Instrument, RunConfig
+from .models import Bar, Instrument, Quote, RunConfig
 from .protection import ProtectionBook, trigger
 from .risk import exit_terms
 from . import crypto
@@ -85,6 +85,8 @@ class PaperBroker:
         self.trading_day = ''
         self.protection = ProtectionBook()
         self.risk_signal = risk_signal
+        # Installed only after the hosted monitor completes historical recovery.
+        self.option_quote: Callable[[Order, str, float], Quote | None] | None = None
         self.perpetual_minutes = {}
         self.funding_total = 0.0
 
@@ -210,6 +212,49 @@ class PaperBroker:
         ticks = ceil(raw / item.price_tick - 1e-8) if direction > 0 else floor(raw / item.price_tick + 1e-8)
         return ticks * item.price_tick
 
+    def _open_lot(self, order, observation, signed, price):
+        item = self.data.instrument(order.symbol)
+        fee = self._execution_fee(item, signed, price)
+        required = price * abs(signed) * item.multiplier * (item.margin_rate if item.kind == 'future' else 1)
+        if item.perpetual and not self.points:
+            required = price * abs(signed) / order.leverage
+        else:
+            self.marks[order.symbol] = price
+        if not self.points and self.account()['available'] + 1e-8 < required + fee:
+            self._status(order, 'rejected', 'INSUFFICIENT_FUNDS')
+            return False
+        self.cash -= fee + (price * signed * item.multiplier if item.cash_asset and not self.points else 0)
+        self.lots.append(Lot(order.symbol, signed, price, price, observation.time, observation.trading_day,
+                             fee, order.signal_id, leverage=order.leverage))
+        self._fill(order, signed, price, fee, observation, 'open')
+        return True
+
+    def match_live_option(self, order_id: str, day: str):
+        """Apply the hosted market observation to a routed one-lot order, without a synthetic bar."""
+        order = next(o for o in reversed(self.orders) if o.id == order_id)
+        if not self.option_quote or order.status != 'pending':
+            return
+        item = self.data.instrument(order.symbol)
+        if item.kind != 'option' or order.target not in (0, 1):
+            raise ValueError('Expected a routed option order')
+        quote = self.option_quote(order, day, self.data.now)
+        price = 0
+        if (quote and quote.symbol == order.symbol and quote.trading_day == day and quote.time >= self.data.now
+                and quote.last is not None and quote.last > 0):
+            price = self._price(item, quote.last, 1 if order.target else -1)
+        if price <= 0:
+            self._status(order, 'pending' if order.risk_entry_signal_id else 'rejected', 'OPTION_QUOTE_UNAVAILABLE')
+            return
+        if order.target:
+            if not self._open_lot(order, quote, 1, price):
+                return
+        else:
+            for lot in list(self.lots):
+                if lot.symbol == order.symbol and (not order.risk_entry_signal_id or lot.signal_id == order.risk_entry_signal_id):
+                    self._close_lot(order, lot, abs(lot.quantity), price, quote, quote.time, 'quote')
+        self.marks[order.symbol] = quote.last
+        self._status(order, 'filled')
+
     def on_bar(self, bar: Bar) -> None:
         item = self.data.instrument(bar.symbol)
         if not bar.is_final or (not self.points and not item.tradable) or bar.duration != self.config.execution_duration:
@@ -281,21 +326,9 @@ class PaperBroker:
                     if abs(order.target - self.position(bar.symbol)) < item.lot_size:
                         self._status(order, 'rejected', 'LOT_SIZE')
                     continue
-                signed = direction * size
-                fee = self._execution_fee(item, signed, price)
-                required = price * size * item.multiplier * (item.margin_rate if item.kind == 'future' else 1)
-                # Marks for margin must reflect the execution price, not a stale prior close.
-                if item.perpetual and not self.points:
-                    required = price * size / order.leverage
-                else:
-                    self.marks[bar.symbol] = price
-                if not self.points and self.account()['available'] + 1e-8 < required + fee:
-                    self._status(order, 'rejected', 'INSUFFICIENT_FUNDS')
+                if not self._open_lot(order, bar, direction * size, price):
                     continue
-                self.cash -= fee + (price * signed * item.multiplier if item.cash_asset and not self.points else 0)
-                self.lots.append(Lot(bar.symbol, signed, price, price, bar.time, bar.trading_day, fee, order.signal_id, leverage=order.leverage))
                 budget = crypto.add_quantity(budget, -size) if item.kind == 'crypto' and not self.points else budget - size
-                self._fill(order, signed, price, fee, bar, 'open')
                 if order.immediate_entry:
                     # The premium percentages were configured before the order.
                     # Only these levels can protect the opening fill in this bar.
@@ -342,6 +375,10 @@ class PaperBroker:
 
     def _protective_fill(self, order: Order, bar: Bar, budget: int | float, base: float, time: float, precision: str) -> int | float:
         item = self.data.instrument(bar.symbol)
+        if self.option_quote and item.kind == 'option' and any(
+                lot.signal_id == order.risk_entry_signal_id and lot.chart_symbol for lot in self.lots):
+            self.match_live_option(order.id, bar.trading_day)
+            return budget
         for lot in list(self.lots):
             if lot.signal_id != order.risk_entry_signal_id:
                 continue
@@ -365,7 +402,7 @@ class PaperBroker:
             self._status(order, 'filled')
         return budget
 
-    def _close_lot(self, order: Order, lot: Lot, size: int | float, price: float, bar: Bar, time: float, precision: str, *, insurance=0.0):
+    def _close_lot(self, order: Order, lot: Lot, size: int | float, price: float, bar: Bar | Quote, time: float, precision: str, *, insurance=0.0):
         item = self.data.instrument(bar.symbol)
         side = 1 if lot.quantity > 0 else -1
         signed = -side * size
@@ -414,7 +451,7 @@ class PaperBroker:
             self.lots.remove(lot)
         self._fill(order, signed, price, fee, bar, 'close', time=time, details=exit_details)
 
-    def _fill(self, order: Order, quantity: int | float, price: float, fee: float, bar: Bar, offset: str,
+    def _fill(self, order: Order, quantity: int | float, price: float, fee: float, bar: Bar | Quote, offset: str,
               *, time: float | None = None, details: dict | None = None) -> None:
         self.fill_sequence += 1
         fill = {'id': f'fill-{self.fill_sequence}', 'order_id': order.id, 'signal_id': order.signal_id,

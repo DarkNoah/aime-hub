@@ -213,7 +213,7 @@ export default function createServer(context: PluginContext): PluginServer {
       source,
       optionMode,
       signal,
-      { time, quantity },
+      { time, quantity, feed: paperFeeds.get('tqsdk') },
     );
     return selectedOption(picked, source, direction, quantity, time);
   };

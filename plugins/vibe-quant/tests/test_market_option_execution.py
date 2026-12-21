@@ -13,6 +13,7 @@ from quant_sdk.hub import DataError, HubClient, convert_bar, event_for, option_b
 from quant_sdk.models import InstrumentUpdate, Quote
 from quant_sdk.runtime import Runner
 from monitor_options import LiveOptionEvents, MarketOptionCoverage
+from monitor_paper import paper_orders
 from signal_history import history_events, MonitorHistory
 from strategy_monitor import SignalOutput
 from test_option_execution import fixture, Targets, START
@@ -144,6 +145,111 @@ class MarketOptionExecutionTest(unittest.TestCase):
     def test_stop_interrupts_retries_without_emitting_a_partial_minute(self):
         _, _, _, events, _ = self.live_minute('CFFEX.MO', cancel=True)
         self.assertFalse(any(isinstance(e.payload, Bar) for e in events))
+
+    def test_live_previous_snapshot_and_quote_fill_do_not_wait_for_another_bar(self):
+        raw, ticker = fixture()
+        source = raw['config']['symbol']
+        item = Instrument(source, 'future', .2, multiplier=200, margin_rate=.1)
+        calendar = TradingCalendar(raw['config']['calendar'])
+        market = Market(raw)
+        # Even on the first live observation, the preceding chain is available.
+        raw['bars'] = [row for row in raw['bars'] if row['time'] == START or row['symbol'] == source]
+        class Stream:
+            stop_event = Event()
+            def __iter__(self):
+                for row in market.history(source, 60, START+60, START+180):
+                    yield event_for(convert_bar(row, item, calendar), row['time'] + 60.25)
+        stream = Stream()
+        with tempfile.TemporaryDirectory() as directory:
+            runner = Runner(Targets(), [item], mode='paper', output_dir=directory,
+                            params={'symbol': source, 'targets': {'1': 1, '2': 0}},
+                            config=RunConfig(option_execution={'mode': 'time_value_third'},
+                                             slippage_ticks=1, participation_rate=.1))
+            self.addCleanup(runner.journal.close)
+            coverage = MarketOptionCoverage(runner)
+            prices = iter([107.4, 112.2])
+            runner.broker.option_quote = lambda order, trading_day, now: Quote(
+                order.symbol, now + .1, trading_day, next(prices))
+            with patch('monitor_options.time', return_value=START+120.25), \
+                    patch.object(stream.stop_event, 'wait', side_effect=AssertionError('unexpected wait')):
+                # Stop after the first IM bar, with no subsequent market event to complete a pending order.
+                live = LiveOptionEvents(stream, market, source, Fees(per_unit=2), calendar)
+                events = iter(live)
+                for raw_event in events:
+                    for event in coverage.accept(raw_event, live=True):
+                        runner.process(event)
+                    if raw_event.payload.symbol == source:
+                        break
+            self.assertEqual(runner.signals[-1]['selection_end'], START+60)
+            self.assertEqual(runner.signals[-1]['premium'], 100)
+            self.assertEqual(runner.broker.position(ticker), 1)
+            entry, = runner.broker.fills
+            self.assertEqual(entry['time'], START+120.35)
+            self.assertAlmostEqual(entry['price'], 107.6)
+            opening, = paper_orders(runner.broker, runner.data.now)
+            self.assertEqual(opening['order_id'], entry['order_id'])
+            # Source-driven flattening can use the bound contract with no new MO minute at all.
+            with patch('monitor_options.time', return_value=START+180.25), \
+                    patch.object(stream.stop_event, 'wait', side_effect=AssertionError('unexpected wait')):
+                live.holding = True
+                for raw_event in events:
+                    for event in coverage.accept(raw_event, live=True):
+                        runner.process(event)
+            self.assertEqual(runner.broker.position(ticker), 0)
+            trade, = runner.broker.trades
+            self.assertEqual(trade['exit_time_precision'], 'quote')
+            self.assertAlmostEqual(trade['exit_price'], 112)
+            self.assertAlmostEqual(trade['net_pnl'], 436)
+            self.assertEqual([order.status for order in runner.broker.orders], ['filled', 'filled'])
+            self.assertEqual([o['offset'] for o in paper_orders(runner.broker)], ['open', 'close'])
+
+    def test_live_option_quote_rejection_never_turns_into_a_bar_fill(self):
+        raw, ticker = fixture()
+        source = raw['config']['symbol']
+        market = Market(raw)
+        calendar = TradingCalendar(raw['config']['calendar'])
+        item = Instrument(source, 'future', .2, multiplier=200, margin_rate=.1)
+        with tempfile.TemporaryDirectory() as directory:
+            runner = Runner(Targets(), [item], mode='paper', output_dir=directory,
+                            params={'symbol': source, 'targets': {'0': 1}},
+                            config=RunConfig(option_execution={'mode': 'time_value_third'}, participation_rate=.1))
+            self.addCleanup(runner.journal.close)
+            coverage = MarketOptionCoverage(runner)
+            runner.broker.option_quote = lambda order, day, now: None
+            for raw_event in history_events(market, runner, source, 60, START, START+180, calendar, lambda *_: item):
+                for event in coverage.accept(raw_event, live=True):
+                    runner.process(event)
+            self.assertEqual(runner.broker.orders[0].reason, 'OPTION_QUOTE_UNAVAILABLE')
+            self.assertEqual(runner.broker.orders[0].status, 'rejected')
+            self.assertEqual(runner.broker.position(ticker), 0)
+            self.assertFalse(runner.broker.fills)
+
+    def test_cached_put_reversal_and_premium_exit_use_quotes(self):
+        raw, call = fixture()
+        put = call.replace('-C-5000', '-P-5140')
+        raw['instruments'][put] = dict(raw['instruments'][call], symbol=put)
+        raw['bars'] += [dict(b, symbol=put) for b in raw['bars'] if b['symbol'] == call and b['time'] != START+60]
+        source = raw['config']['symbol']
+        item = Instrument(source, 'future', .2, multiplier=200, margin_rate=.1)
+        calendar = TradingCalendar(raw['config']['calendar'])
+        with tempfile.TemporaryDirectory() as directory:
+            runner = Runner(Targets(), [item], mode='paper', output_dir=directory,
+                            params={'symbol': source, 'targets': {'0': 1, '1': -1}, 'option_take_profit_pct': 10},
+                            config=RunConfig(option_execution={'mode': 'time_value_third'}, participation_rate=.1))
+            self.addCleanup(runner.journal.close)
+            coverage = MarketOptionCoverage(runner)
+            prices = iter([102, 103, 100, 117])
+            runner.broker.option_quote = lambda order, day, now: Quote(order.symbol, now+.1, day, next(prices))
+            for raw_event in history_events(Market(raw), runner, source, 60, START, START+240, calendar, lambda *_: item):
+                for event in coverage.accept(raw_event, live=True):
+                    runner.process(event)
+            self.assertEqual([(f['symbol'], f['price']) for f in runner.broker.fills],
+                             [(call, 102), (call, 103), (put, 100), (put, 117)])
+            self.assertEqual([s['selection_end'] for s in runner.signals if s.get('target') == 1], [START+60]*2)
+            self.assertEqual([f['time'] for f in runner.broker.fills[1:3]], [START+120.1]*2)
+            self.assertEqual(runner.broker.trades[-1]['exit_reason'], 'take_profit')
+            self.assertEqual(runner.broker.trades[-1]['exit_time_precision'], 'quote')
+            self.assertFalse(runner.broker.lots)
 
     def simulate(self, *, live=False, dry=False, omit=None, targets=None, mappings=None, observations=None):
         raw, ticker = fixture('IF', main=not live, right='P')

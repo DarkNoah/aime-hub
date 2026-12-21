@@ -24,7 +24,11 @@ import { StrategyError } from '../strategies/schema.js';
 import { ensurePython } from '../python.js';
 import type { MonitorStore, StoredMonitor } from './store.js';
 import { runSignalProcess } from './process.js';
-import { executeMonitorOrders } from './paper-orders.js';
+import {
+  executeMonitorOrders,
+  monitorOptionQuote,
+  type MonitorQuotes,
+} from './paper-orders.js';
 import type { PaperMarket } from '../paper-trading/orders.js';
 import type { SignalHistoryBatch } from '../../signal-history.js';
 
@@ -334,6 +338,7 @@ export class SignalWorker {
         ? '天勤历史已计算，TqSim 实时模拟交易中'
         : '全量历史已计算，实时更新入场与离场记录';
       const currentMonitor = () => this.monitors.get(row.id, row.user_id);
+      const optionQuotes: MonitorQuotes = new Map();
       const saveCheckpoint = async (checkpoint: unknown) => {
         const data = JSON.stringify(checkpoint);
         if (data.length > 32 * 1024 * 1024)
@@ -377,6 +382,7 @@ export class SignalWorker {
           paper_orders,
           signal,
           currentMonitor,
+          optionQuotes,
         );
         run.message = paperNotice ?? liveMessage;
         return saveCheckpoint(acknowledged);
@@ -422,6 +428,21 @@ export class SignalWorker {
           return true;
         }
         if (message.kind === 'pulse' && native) return true;
+
+        if (
+          message.kind === 'option_quote' &&
+          !native &&
+          row.config.option_execution &&
+          run.status === 'running'
+        ) {
+          if (!this.paperMarket) throw new Error('模拟交易服务不可用');
+          return monitorOptionQuote(
+            this.paperMarket(),
+            optionQuotes,
+            message,
+            signal,
+          );
+        }
 
         if (message.kind === 'market') {
           if (
@@ -486,6 +507,7 @@ export class SignalWorker {
           if (checkpoint.paper_orders && run.status !== 'running')
             throw new Error('仅允许实时策略进行模拟交易');
           await persistCheckpoint(checkpoint);
+          optionQuotes.clear();
           return true;
         }
         if (message.kind === 'history') {

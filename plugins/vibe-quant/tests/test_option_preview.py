@@ -54,6 +54,20 @@ class OptionPreviewTest(unittest.TestCase):
         }}))
         self.assertEqual(pick([CALL], [bar(CALL, 75)], quantity=1)['rejections'], {'put': {}})
 
+    def test_execution_can_use_only_the_previous_complete_pair_and_keeps_volume_filters(self):
+        old = bar(CALL, 75, 20, TIME-60)
+        spots = [bar(INDEX, 5050, time=TIME-60), bar(INDEX, 5100)]
+        def select(bars, quantity=1):
+            return pick([CALL, PUT], bars, spots, quantity=quantity)
+        choice = select([old, bar(PUT, 25)], 2)
+        self.assertEqual((choice['call'], choice['put']), (CALL, PUT))
+        self.assertEqual(choice['fallback'], {'call': dict(basis='recent', asOf=TIME)})
+        self.assertIsNone(select([old], 3)['call'])
+        self.assertIsNone(select([bar(CALL, 75, time=TIME-120)])['call'])
+        for current in (bar(CALL, 99), bar(CALL, 150, 0), bar(CALL, 150, 9)):
+            self.assertIsNone(select([old, current])['call'])
+        self.assertNotIn('fallback', select([old, bar(CALL, 150), bar(PUT, 25)]))
+
     def test_low_volume_ranks_by_ratio_then_cumulative_volume_including_unpaired_minutes(self):
         other = CALL.replace('5000', '4950')
         symbols = [CALL, other]

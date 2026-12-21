@@ -13,6 +13,7 @@ if __name__ == '__main__':
     sys.path.insert(0, sys.argv[1])
 from quant_sdk.crypto import instrument_from_catalog
 from quant_sdk.hub import event_for
+from quant_sdk.models import Quote
 from quant_sdk import Bar, Fees, HubClient, Instrument, RunConfig, Strategy, TradingCalendar
 from quant_sdk.runtime import Runner
 from strategy_entrypoint import resolve_strategy
@@ -64,6 +65,10 @@ class BridgeClient(HubClient):
         if path == '/history' and params and params.get('symbol') == self.simulated_symbol:
             params = {**params, 'execution_model': self.execution_model}
         return self.call('market', path=path, method=method, params=params, body=body)
+
+    def option_quote(self, order, day, observed):
+        row = self.call('option_quote', order_id=order.id, symbol=order.symbol, observed=observed)
+        return Quote(order.symbol, row['time'], day, row['price']) if row else None
 
 
 class ExchangeCalendar(TradingCalendar):
@@ -383,6 +388,9 @@ def main():
             output.flush_overlay(config['symbol'])
             runner.checkpoint()
             client.call('ready')
+            if runner.option_router:
+                runner.broker.option_quote = client.option_quote
+                source.holding = runner.option_router.holding()
             runner.start()
             for raw in live:
                 if stop.is_set():
@@ -392,7 +400,13 @@ def main():
                     if (runner.option_router and isinstance(event.payload, Bar)
                             and event.payload.symbol == config['symbol']):
                         history.state['through'] = event.payload.end_time
-                    runner.process(event)
+                    # Startup may read the adjacent, pre-cutoff minute to seed selection.
+                    # It cannot activate a strategy callback or a historical order.
+                    seed = bool(runner.option_router and isinstance(event.payload, Bar)
+                                and event.payload.end_time <= stream.cutoff)
+                    runner.process(event, warmup=seed)
+                    if runner.option_router:
+                        source.holding = runner.option_router.holding()
                     output.flush_overlay(config['symbol'])
                     history.flush(force=bool(history.pending))
                 if runner.option_router and isinstance(raw.payload, Bar) and raw.payload.symbol == config['symbol']:

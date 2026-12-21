@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 import { Hono } from 'hono';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
-import type { Instrument } from '../shared.js';
+import type { Bar, Instrument } from '../shared.js';
 import { parseConfig } from '../server/config.js';
 import { MarketStore } from '../server/clickhouse.js';
 import { StateStore } from '../server/state-store.js';
@@ -17,6 +17,10 @@ import {
 } from '../server/product-sync/option-preview.js';
 import { watchlistRoutes } from '../server/watchlist-routes.js';
 import { paperInstruments } from '../server/paper-trading/instruments.js';
+import {
+  selectedOption,
+  waitForWebhookOption,
+} from '../server/paper-trading/webhook-option.js';
 
 const previewPython = resolve(
   process.env.QUANT_PYTHON ??
@@ -128,6 +132,7 @@ test(
     let earlierTrades = true;
     let spotBars = [bar(index, 5050, time - 60), bar(index, 5050)];
     let futureBars = [bar(source, 5200)];
+    let confirmed: Bar[] = [];
     const calculate = createPreviewCalculator(
       resolve(import.meta.dirname, '..'),
       async () => previewPython,
@@ -177,7 +182,7 @@ test(
         source,
         'time_value_third',
         new AbortController().signal,
-        execution,
+        execution && { ...execution, feed: { closedMinutes: () => confirmed } },
       );
     assert.deepEqual(await read(), {
       available: true,
@@ -190,17 +195,35 @@ test(
       },
     });
     const signal = { time: time + 75, quantity: 1 };
-    assert.deepEqual(await read(signal), {
+    const picked = await read(signal);
+    assert.deepEqual(picked, {
       available: true,
       asOf: time + 60,
       call: null,
-      put: null,
+      put,
+      fallback: { put: { basis: 'recent', asOf: time } },
       participationRate: 0.1,
       rejections: {
         call: { INSUFFICIENT_VOLUME: 1 },
-        put: { OPTION_MINUTE_MISSING: 1 },
       },
     });
+    let attempts = 0;
+    assert.equal(
+      await waitForWebhookOption(new AbortController().signal, async () => {
+        assert.equal(++attempts, 1);
+        return selectedOption(picked, source, 'short', 1, signal.time);
+      }),
+      put,
+    );
+    assert.equal((await read({ ...signal, quantity: 3 })).put, null);
+    confirmed = [bar(put, 75, time, 30)];
+    assert.equal((await read({ ...signal, quantity: 3 })).put, put);
+    confirmed = [bar(put, 75, time, 0)];
+    assert.equal((await read(signal)).put, null);
+    confirmed = [];
+    spotBars = [bar(index, 5050, time - 60)];
+    assert.equal((await read(signal)).put, put);
+    spotBars.push(bar(index, 5050));
     optionBars = [bar(call, 75, time, 0), bar(put, 10, time, 100)];
     assert.deepEqual((await read(signal)).rejections, {
       call: { NO_TRADES: 1 },
@@ -214,6 +237,16 @@ test(
       put,
     });
     assert.deepEqual(await read({ ...signal, time: time + 120 }), {
+      available: true,
+      asOf: time + 60,
+      call,
+      put,
+      fallback: {
+        call: { basis: 'recent', asOf: time + 60 },
+        put: { basis: 'recent', asOf: time + 60 },
+      },
+    });
+    assert.deepEqual(await read({ ...signal, time: time + 180 }), {
       available: true,
       waitingFor: source,
     });

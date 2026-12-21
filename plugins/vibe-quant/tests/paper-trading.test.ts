@@ -49,7 +49,11 @@ import {
 } from '../server/paper-strategies/migration.js';
 import { paperTradingRoutes } from '../server/paper-trading/routes.js';
 import { paperTradeRecords } from '../server/paper-trading/records.js';
-import { executeMonitorOrders } from '../server/signals/paper-orders.js';
+import {
+  executeMonitorOrders,
+  monitorOptionQuote,
+  type MonitorQuotes,
+} from '../server/signals/paper-orders.js';
 import type { StoredMonitor } from '../server/signals/store.js';
 
 const future = 'CFFEX.IM2612',
@@ -1774,6 +1778,68 @@ test(
           );
           assert.equal(remaining[0].entry.monitor?.id, other.id);
           assert.equal(remaining[1].entry.id, manual.id);
+          // Both ledgers must use the host's observation even if a tick
+          // arrives while the SDK is persisting its checkpoint.
+          const snapshots: MonitorQuotes = new Map();
+          const abort = new AbortController().signal;
+          const request = {
+            ...enter,
+            id: 'fill-3',
+            order_id: 'opt-live',
+            quantity: 1,
+            entry_time: 200,
+          };
+          prices.set(option, 97);
+          const exec = await monitorOptionQuote(
+            market,
+            snapshots,
+            request,
+            abort,
+          );
+          assert.equal(exec?.price, 97);
+          prices.set(option, 200);
+          const deliver = (order: typeof request) =>
+            executeMonitorOrders(
+              db,
+              market,
+              row,
+              '同名策略',
+              [order],
+              abort,
+              undefined,
+              snapshots,
+            );
+          assert.equal(await deliver(request), undefined);
+          const last = (await read()).at(-1)!;
+          assert.equal(last.price, 97.2);
+          snapshots.clear();
+          assert.equal(await deliver(request), undefined);
+          assert.equal((await read()).at(-1)!.id, last.id);
+          const close = {
+            ...request,
+            id: 'trade-3',
+            order_id: 'opt-exit',
+            offset: 'close',
+          };
+          prices.set(option, 102);
+          assert.equal(
+            (await monitorOptionQuote(market, snapshots, close, abort))?.price,
+            102,
+          );
+          prices.set(option, 203);
+          assert.equal(await deliver(close), undefined);
+          const sale = (await read()).at(-1)!;
+          assert.equal(sale.entryId, last.id);
+          assert.equal(sale.price, 101.8);
+          assert.equal(
+            await monitorOptionQuote(
+              market,
+              snapshots,
+              { ...request, observed: 1 },
+              abort,
+            ),
+            null,
+          );
         },
       );
     } finally {

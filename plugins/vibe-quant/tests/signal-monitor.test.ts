@@ -498,6 +498,132 @@ test('editing market parameters uses the loaded version and rebuilds only when e
   assert.deepEqual(cfg.parameters, { fast: 5 });
 });
 
+test('hosted IM monitor submits on the first source event with only the previous MO minute', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'signal-option-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const option = 'CFFEX.MO2611-C-5000';
+  const cutoff = start + 60;
+  const received = cutoff + 60.25;
+  const bar = (symbol: string, time: number, price: number) => ({
+    symbol,
+    time,
+    duration: 60,
+    open: price,
+    high: price,
+    low: price,
+    close: price,
+    volume: 20,
+  });
+  await writeFile(
+    join(directory, 'config.json'),
+    JSON.stringify({
+      ...config(),
+      slippage_ticks: 1,
+      option_execution: { mode: 'time_value_third' },
+      calendar: { '2026-10-19': true, '2026-10-20': true },
+    }),
+  );
+  await writeFile(
+    join(directory, 'strategy.py'),
+    `from quant_sdk import Strategy
+class Enter(Strategy):
+    def on_start(self, ctx):
+        ctx.data.subscribe(ctx.params['symbol'], 60)
+    def on_bar(self, ctx, bar):
+        ctx.orders.target_position(bar.symbol, 1)
+    def on_fill(self, ctx, fill):
+        assert fill['execution_symbol'] == '${option}'
+        assert abs(fill['execution_price'] - 84.2) < 1e-8
+        assert ctx.position(ctx.params['symbol']) == 1
+`,
+  );
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 10000);
+  t.after(() => clearTimeout(timer));
+  let ready = false,
+    sent = false;
+  const orders: { symbol: string; order_id: string; entry_time: number }[] = [];
+  const quotes: unknown[] = [];
+  const signals: unknown[] = [];
+  await assert.rejects(
+    runSignalProcess(
+      'python3',
+      [
+        fileURLToPath(
+          new URL('../worker/strategy_monitor.py', import.meta.url),
+        ),
+        fileURLToPath(new URL('../sdk', import.meta.url)),
+        directory,
+      ],
+      directory,
+      abort.signal,
+      async (message) => {
+        if (message.kind === 'ready') return (ready = true);
+        if (message.kind === 'history' || message.kind === 'overlay')
+          return true;
+        if (message.kind === 'checkpoint') {
+          const saved = message.checkpoint as { paper_orders?: typeof orders };
+          orders.push(...(saved.paper_orders ?? []));
+          return true;
+        }
+        if (message.kind === 'option_quote') {
+          assert.ok(ready);
+          assert.equal(message.observed, received);
+          assert.equal(message.symbol, option);
+          quotes.push(message.order_id);
+          return { price: 84, time: received + 0.25 };
+        }
+        if (message.kind === 'signal') {
+          signals.push(message.signal);
+          setTimeout(() => abort.abort(), 20);
+          return true;
+        }
+        switch (message.path) {
+          case '/instruments/' + actual:
+            return { symbol: actual, kind: 'future', priceTick: 0.2 };
+          case '/history/range':
+            return { start: cutoff };
+          case '/sessions':
+            return { id: 'a1', cursor: '0', serverTime: cutoff };
+          case '/sessions/a1':
+            return {};
+          case '/sessions/a1/events': {
+            const batches = sent
+              ? []
+              : [
+                  {
+                    quotes: [],
+                    bars: [bar(actual, cutoff, 5050)],
+                    receivedAt: received,
+                  },
+                ];
+            sent = true;
+            return { cursor: '1', status: { state: 'syncing' }, batches };
+          }
+          case '/option-chain':
+            return [{ symbol: option, kind: 'option', priceTick: 0.2 }];
+          case '/option-volume-prefix':
+            return [];
+          case '/option-minutes':
+            assert.equal((message.params as { start: number }).start, start);
+            return {
+              bars: [bar(option, start, 75), bar('SSE.000852', start, 5050)],
+              next: null,
+            };
+          default:
+            throw new Error('Unexpected market request ' + message.path);
+        }
+      },
+    ),
+    /用户中止/,
+  );
+  assert.equal(orders.length, 1);
+  assert.equal(orders[0].symbol, option);
+  assert.equal(orders[0].entry_time, received + 0.25);
+  assert.deepEqual(quotes, [orders[0].order_id]);
+  assert.equal(signals.length, 1);
+});
+
 for (const [monitorSymbol, executionModel] of [
   [actual, 'actual_contract'],
   ['BINANCE.BTCUSDT-PERP', 'actual_contract'],

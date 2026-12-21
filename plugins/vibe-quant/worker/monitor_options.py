@@ -38,7 +38,7 @@ class MarketOptionCoverage:
         signal = self.router.signal
         return self.data._contracts.get(signal) if self.data.instrument(signal).kind == 'continuous' else signal
 
-    def has_prices(self, day):
+    def has_prices(self, day, *, live=False):
         router = self.router
         actual = self._actual()
         if actual not in self.minutes:
@@ -49,11 +49,27 @@ class MarketOptionCoverage:
         if bound and router.broker.position(bound):
             expiry = self.data.instrument(bound).expiry_day
             if not expiry or expiry >= day:
+                if live and router.broker.option_quote:
+                    # A source exit needs only the bound contract's live quote.
+                    return True
                 candidates = (bound,)
         for symbol in candidates:
             bar = self.minutes.get(symbol)
             if bar and bar.day_volume is not None and self.data.instrument(symbol).option_underlying in self.minutes:
                 return True
+        if live:
+            end = self.minute_end - 60
+
+            def previous(symbol):
+                rows = self.data.history(symbol, 60, 1, as_of=min(end, self.data.now))
+                if rows and rows[0].end_time == end and rows[0].trading_day == day and rows[0].close > 0:
+                    return rows[0]
+                return None
+
+            for symbol in candidates:
+                bar = previous(symbol)
+                if bar and bar.day_volume is not None and previous(self.data.instrument(symbol).option_underlying):
+                    return True
         return False
 
     def _gap(self):
@@ -75,6 +91,10 @@ class MarketOptionCoverage:
             return (event,)
         if isinstance(bar, Quote):
             return (event,) if not self.pending and self.covered_end is not None and 0 <= event.available_at - self.covered_end < 60 else ()
+        if (live and bar.is_final and bar.duration == 60 and bar.symbol not in (self.router.signal, self._actual())
+                and 60 <= event.available_at - bar.end_time < 120):
+            # A late auxiliary row can complete the previous snapshot. Never re-run the previous source.
+            return (event,)
         if not bar.is_final or (self.minute_end is not None and bar.end_time < self.minute_end):
             return ()
         if self.live_pending and self.pending and (
@@ -96,7 +116,7 @@ class MarketOptionCoverage:
         if bar.symbol == self.router.signal:
             self.signal_seen = True
             self.live_pending = live
-        if not self.signal_seen or not self.has_prices(bar.trading_day):
+        if not self.signal_seen or not self.has_prices(bar.trading_day, live=live):
             if (self.live_pending and event.available_at >= self.minute_end + JOIN_WAIT_SECONDS
                     and self.router.signal in self.minutes and self._actual() in self.minutes):
                 self._gap()
@@ -122,14 +142,16 @@ class LiveOptionEvents:
         self.stop_event = stream.stop_event
         self.fees, self.calendar = fees, calendar
         self.retained = retained
+        self.holding = False
         self.actual = None if signal.startswith('KQ.m@') else signal
         self.catalog_key = None
         self.refresh_at = 0
         self.items = {}
         self.last_minute = {}
+        self.paired = None
         self.seen_bars = {}
 
-    def _snapshot(self, bar, previous):
+    def _snapshot(self, bar):
         # The collector may publish the source, index and the two halves of
         # the chain separately. Retry only missing rows, not the whole archive.
         remaining = min(JOIN_WAIT_SECONDS, bar.end_time + JOIN_WAIT_SECONDS - time())
@@ -138,15 +160,28 @@ class LiveOptionEvents:
         expected = {s for s, item in self.items.items()
                     if item.kind == 'option' and (not item.expiry_day or item.expiry_day >= bar.trading_day)
                     and (s.startswith(chain) if chain else item.option_underlying == self.actual)}
-        expected.update({self.items[s].option_underlying for s in expected} & self.items.keys())
+        options = expected.copy()
+        expected.update({self.items[s].option_underlying for s in options} & self.items.keys())
         rows = {}
+
+        def paired(stamp):
+            symbols = {s for (t, s), row in rows.items() if t == stamp and row.close > 0}
+            return any(self.items[s].option_underlying == self.actual or
+                       self.items[s].option_underlying in symbols for s in options & symbols)
+
         requested = self.items
         delay = .25
         while not self.stop_event.is_set():
-            for row in option_bars(self.client, requested, previous, bar.end_time, self.calendar):
+            for row in option_bars(self.client, requested, bar.time - 60, bar.end_time, self.calendar):
+                if row.trading_day != bar.trading_day:
+                    continue
                 rows[row.time, row.symbol] = row
                 if row.end_time == bar.end_time:
                     expected.discard(row.symbol)
+            # Read both minutes together, including on startup. Do not wait for a
+            # late or partial chain when an adjacent snapshot is already available.
+            if self.holding or self.paired == (self.actual, bar.trading_day, bar.time) or paired(bar.time - 60):
+                break
             left = deadline - monotonic()
             if not expected or left <= 0:
                 break
@@ -154,6 +189,8 @@ class LiveOptionEvents:
                 break
             delay = min(2, delay * 2)
             requested = {s: self.items[s] for s in expected}
+        if paired(bar.time):
+            self.paired = (self.actual, bar.trading_day, bar.end_time)
         return [rows[k] for k in sorted(rows)]
 
     def __iter__(self):
@@ -166,7 +203,6 @@ class LiveOptionEvents:
             if (isinstance(bar, Bar) and bar.is_final and bar.duration == 60 and bar.symbol == self.actual
                     and bar.time > self.last_minute.get(self.actual, 0)):
                 started = time()
-                previous = self.last_minute.get(self.actual, bar.time)
                 self.last_minute[self.actual] = bar.time
                 key = self.actual, bar.trading_day
                 if key != self.catalog_key or bar.time >= self.refresh_at:
@@ -183,7 +219,7 @@ class LiveOptionEvents:
                         if item.symbol not in self.items:
                             self.items[item.symbol] = item
                             yield event_for(InstrumentUpdate(item.symbol, bar.time, bar.trading_day, item), received)
-                snapshot = self._snapshot(bar, previous)
+                snapshot = self._snapshot(bar)
                 if self.stop_event.is_set():
                     return
                 # Keep queued quotes monotonic. Never re-stamp stale input as a

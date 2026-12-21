@@ -7,6 +7,7 @@ import { indexOptionSeries } from '../../option-families.js';
 import { optionMode, type OptionPreview } from '../../option-selection.js';
 import { monitorFillSettings } from '../../signal-types.js';
 import type { MarketStore } from '../clickhouse.js';
+import type { StrategyFeed } from '../sdk/feed.js';
 import { optionVolumePrefix } from '../strategies/option-chain.js';
 import type { ProductSyncStore } from './store.js';
 
@@ -28,6 +29,7 @@ interface PreviewInput {
   participationRate: number;
   mode: typeof optionMode;
   executionQuantity?: number;
+  executionEnd?: number;
 }
 
 export function createPreviewCalculator(
@@ -83,21 +85,44 @@ export async function readOptionPreview(
   symbol: string,
   mode: typeof optionMode | undefined,
   signal: AbortSignal,
-  execution?: { time: number; quantity: number },
+  execution?: {
+    time: number;
+    quantity: number;
+    feed?: Pick<StrategyFeed, 'closedMinutes'>;
+  },
 ): Promise<SelectionPreview> {
   const contracts = await products.syncedOptions(userId, symbol, !mode);
   signal.throwIfAborted();
   if (!contracts.length || !mode) return { available: !!contracts.length };
   const underlying = indexOptionSeries(symbol)?.underlying ?? symbol;
   const before = Math.floor((execution?.time ?? Date.now() / 1000) / 60) * 60;
-  const readMinutes = async (ticker: string, end: number, limit: number) =>
-    (
-      await market.bars('tqsdk', ticker, 60, {
-        before: end,
-        limit,
-        rebuildTicks: false,
-      })
-    ).filter((bar) => bar.close > 0);
+  // As in the monitor, a confirmed collector row can precede its archive write.
+  const live =
+    execution?.feed?.closedMinutes(
+      new Set([symbol, underlying, ...contracts.map((item) => item.symbol)]),
+      before - 120,
+      before,
+    ) ?? [];
+  const mergeMinutes = (saved: Bar[], symbols: Set<string>, end: number) => {
+    if (!live.length) return saved;
+    const merged = new Map(
+      saved.map((bar) => [`${bar.symbol}:${bar.time}`, bar]),
+    );
+    for (const bar of live)
+      if (symbols.has(bar.symbol) && bar.time < end)
+        merged.set(`${bar.symbol}:${bar.time}`, bar);
+    return [...merged.values()].sort((a, b) => a.time - b.time);
+  };
+  const readMinutes = async (ticker: string, end: number, limit: number) => {
+    const saved = await market.bars('tqsdk', ticker, 60, {
+      before: end,
+      limit,
+      rebuildTicks: false,
+    });
+    return mergeMinutes(saved, new Set([ticker]), end).filter(
+      (bar) => bar.close > 0,
+    );
+  };
   const futures = await readMinutes(
     symbol,
     before,
@@ -105,7 +130,8 @@ export async function readOptionPreview(
   );
   const latest = futures.at(-1);
   signal.throwIfAborted();
-  if (execution && latest?.time !== before - 60)
+  const missingSource = execution && latest?.time !== before - 60;
+  if (missingSource && latest?.time !== before - 120)
     return { available: true, waitingFor: symbol };
   const spotBars =
     underlying === symbol
@@ -119,7 +145,8 @@ export async function readOptionPreview(
   if (!source) return { available: true, waitingFor: underlying };
   const since = source.time - (previewMinutes - 1) * 60;
   const spots = spotBars.filter((bar) => bar.time >= since);
-  if (execution && spots.at(-1)?.time !== source.time)
+  const missingSpot = execution && spots.at(-1)?.time !== source.time;
+  if (missingSpot && spots.at(-1)?.time !== before - 120)
     return { available: true, waitingFor: underlying };
 
   const bars: Bar[] = [];
@@ -129,19 +156,17 @@ export async function readOptionPreview(
     const symbols = contracts
       .slice(offset, offset + 100)
       .map((item) => item.symbol);
-    const batch = await market.minuteSnapshot(
-      'tqsdk',
-      symbols,
-      source.time,
-      since,
-    );
+    const [batch, volumes] = await Promise.all([
+      market.minuteSnapshot('tqsdk', symbols, source.time, since),
+      optionVolumePrefix(market, 'tqsdk', symbols, since),
+    ]);
     signal.throwIfAborted();
     bars.push(
-      ...batch.filter(
-        (bar) => bar.volume > 0 || (execution && bar.time === source.time),
+      ...mergeMinutes(batch, new Set(symbols), source.time + 60).filter(
+        (bar) => bar.volume > 0 || (execution && bar.time >= source.time - 60),
       ),
     );
-    prefix.push(...(await optionVolumePrefix(market, 'tqsdk', symbols, since)));
+    prefix.push(...volumes);
   }
   const { participation_rate } = monitorFillSettings({
     symbol,
@@ -158,12 +183,17 @@ export async function readOptionPreview(
       participationRate: participation_rate,
       mode,
       executionQuantity: execution?.quantity,
+      executionEnd: execution ? before : undefined,
     },
     signal,
   );
   return {
     available: true,
     asOf: source.time + 60,
+    ...((missingSource || missingSpot) &&
+      (!picked.call || !picked.put) && {
+        waitingFor: missingSource ? symbol : underlying,
+      }),
     ...picked,
     ...(picked.rejections && { participationRate: participation_rate }),
   };
