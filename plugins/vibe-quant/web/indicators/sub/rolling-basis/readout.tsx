@@ -82,6 +82,15 @@ export function BasisReadout({
               ? `${price.format(row.basis)}（${row.rate.toFixed(3)}%）`
               : '—'}
             {row?.provisional && ' 暂估'}
+            {row?.spotCloseOnly && (
+              <span
+                className="text-muted-foreground"
+                title="现货只有分时收盘价，缺少高低价时不生成波动信号"
+              >
+                {' '}
+                · 通达信分时
+              </span>
+            )}
           </dd>
         </div>
         <div

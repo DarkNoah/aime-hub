@@ -7,12 +7,15 @@ import {
 } from '../rolling-basis.js';
 import {
   continuousFamily,
+  isNearIndex,
   type Bar,
   type Engine,
   type Instrument,
   type Quote,
 } from '../shared.js';
 import type { MarketStore } from './clickhouse.js';
+import { nearIndexResolver, type CalendarLoader } from './near-index.js';
+import { dateAt } from './trades/types.js';
 import { symbolSchema } from './symbols.js';
 import { attachBasisPreviousClose } from './basis-previous-close.js';
 
@@ -48,6 +51,7 @@ export async function readRollingBasis(
   signal: AbortSignal,
   now = Date.now() / 1000,
   spotEngine = engine,
+  calendar?: CalendarLoader,
 ) {
   const { symbol, minutes, from, to } = query;
   const current = Math.floor(now / 60) * 60;
@@ -58,7 +62,8 @@ export async function readRollingBasis(
     Math.max(minutes, ...windows, 14) + 2,
   );
   const upper = Math.min(to, current - 60);
-  const main = !!continuousFamily(symbol);
+  const near = isNearIndex(symbol);
+  const main = !near && !!continuousFamily(symbol);
   const product = basisProduct(symbol);
   const validContract = (s: string) =>
     !!s && !continuousFamily(s) && basisProduct(s) === product;
@@ -71,36 +76,73 @@ export async function readRollingBasis(
           limit: Math.ceil((upper - lower) / 60) + 1,
           rebuildTicks: false,
         });
-  const [spots, spans, direct] = await Promise.all([
+  const [storedSpots, spans, direct, resolveNear] = await Promise.all([
     read(spot),
     main && upper >= lower
       ? store.contractChanges(engine, symbol, lower, upper + 60)
       : [],
     main ? [] : read(symbol),
+    near
+      ? nearIndexResolver(symbol, instrument.underlying, signal, now, calendar)
+      : undefined,
   ]);
   signal.throwIfAborted();
-  // Only observations available by that minute can select its actual contract.
+  const spots: Pick<Bar, 'time' | 'close' | 'high' | 'low'>[] = [
+    ...storedSpots,
+  ];
+  const fromTdx = new Set<number>();
+  if (resolveNear && store.nearIndexSpot) {
+    const available = new Set(storedSpots.map((s) => s.time));
+    const today = dateAt(now);
+    const missing = new Set(
+      direct.filter((b) => !available.has(b.time)).map((b) => dateAt(b.time)),
+    );
+    for (const date of missing) {
+      if (date >= today || !resolveNear(date)) continue;
+      const closes = await store.nearIndexSpot.read(spot, date, signal);
+      for (const [time, close] of closes ?? []) {
+        if (time < lower || time > upper || available.has(time)) continue;
+        spots.push({ time, close, high: close, low: close });
+        fromTdx.add(time);
+      }
+    }
+    if (fromTdx.size) spots.sort((a, b) => a.time - b.time);
+  }
+  // Main contracts require observed changes. Near contracts roll by trading date.
   const contracts = new Map<string, Map<number, Bar>>();
   const indexBars = (rows: Bar[]) =>
     new Map(rows.map((row) => [row.time, row]));
-  if (main) {
+  const directBars = indexBars(direct);
+  if (main || resolveNear) {
+    const underlying = resolveNear
+      ? spots.map((row) => resolveNear(dateAt(row.time)))
+      : spans.map((s) => s.underlying);
     const names = [
-      ...new Set(spans.map((s) => s.underlying).filter(validContract)),
+      ...new Set(
+        underlying.filter((s): s is string => !!s && validContract(s)),
+      ),
     ];
     await Promise.all(
       names.map(async (s) => contracts.set(s, indexBars(await read(s)))),
     );
-  } else contracts.set(symbol, indexBars(direct));
+  } else contracts.set(symbol, directBars);
   const pairs: Parameters<typeof rollingBasis>[0] = [];
   let active = -1;
   for (const row of spots) {
     while (active + 1 < spans.length && spans[active + 1].time <= row.time)
       active++;
-    const contract = main ? spans[active]?.underlying : symbol;
+    const contract = resolveNear
+      ? resolveNear(dateAt(row.time))
+      : main
+        ? spans[active]?.underlying
+        : symbol;
     // A minute containing a roll cannot be attributed to either contract.
     if (!contract || (main && spans[active + 1]?.time < row.time + 60))
       continue;
-    const future = contracts.get(contract)?.get(row.time)?.close;
+    // Backfilled NEAR candles retain the dated contract's unadjusted prices.
+    const future =
+      contracts.get(contract)?.get(row.time)?.close ??
+      (resolveNear ? directBars.get(row.time)?.close : undefined);
     if (future === undefined || !Number.isFinite(future) || !(row.close > 0))
       continue;
     pairs.push({
@@ -111,6 +153,7 @@ export async function readRollingBasis(
       spot: row.close,
       high: row.high,
       low: row.low,
+      spotCloseOnly: fromTdx.has(row.time),
     });
   }
   if (query.live === '1' && to === current) {
@@ -126,7 +169,11 @@ export async function readRollingBasis(
           ).flat();
     const source = quotes.find((q) => q.symbol === symbol);
     const cash = quotes.find((q) => q.symbol === spot);
-    const contract = main ? source?.underlying : symbol;
+    const contract = resolveNear
+      ? resolveNear(dateAt(current))
+      : main
+        ? source?.underlying
+        : symbol;
     const fresh = (q?: Quote): q is Quote & { last: number } =>
       !!q &&
       q.last != null &&
@@ -138,12 +185,21 @@ export async function readRollingBasis(
       contract &&
       validContract(contract) &&
       (!main || fresh(source)) &&
+      (!resolveNear ||
+        !fresh(source) ||
+        !source.underlying ||
+        source.underlying === contract) &&
       fresh(cash) &&
       cash.last > 0
     ) {
-      const future = main
-        ? (await store.quotes(engine, [contract]))[0]
-        : source;
+      const actual =
+        main || resolveNear
+          ? (await store.quotes(engine, [contract]))[0]
+          : source;
+      const future =
+        resolveNear && !fresh(actual) && source?.underlying === contract
+          ? source
+          : actual;
       if (fresh(future) && Math.abs(future.time - cash.time) <= 5) {
         pairs.push({
           time: current,
@@ -172,8 +228,9 @@ export async function readRollingBasis(
       engine,
       spot,
       signal,
-      undefined,
+      calendar,
       spotEngine,
+      resolveNear ? { symbol, contract: resolveNear } : undefined,
     );
   return points;
 }

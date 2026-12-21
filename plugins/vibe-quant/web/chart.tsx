@@ -28,7 +28,7 @@ import {
   type MouseEventParams,
   type UTCTimestamp,
 } from 'lightweight-charts';
-import { MONTH_DURATION, type Bar } from '../shared';
+import { MONTH_DURATION, isNearIndex, type Bar } from '../shared';
 import { IndicatorRenderer } from './indicators/renderer';
 import type {
   IndicatorDashboard,
@@ -251,6 +251,7 @@ export function MarketChart({
     intraday,
     bars.length ? bars[bars.length - 1].time + duration : undefined,
     identity,
+    isNearIndex(symbol),
   );
   useEffect(() => {
     if (!container.current) return;

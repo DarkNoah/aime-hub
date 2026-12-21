@@ -1,7 +1,7 @@
 import { marketEngine, marketEngines } from '../market-engines.js';
 import type { ChartImageExtras } from '../../chart-image.js';
 import { basisProduct, parseBasisReferences } from '../../rolling-basis.js';
-import type { Bar, Instrument } from '../../shared.js';
+import { isNearIndex, type Bar, type Instrument } from '../../shared.js';
 import {
   profileWindow,
   PROFILE_RANGES,
@@ -127,6 +127,7 @@ export async function readChartExtras(
       PROFILE_RANGES[range],
       asOf,
       Boolean(settings.showCurrent),
+      isNearIndex(symbol),
     );
     if (window.clipped)
       extras.warnings.push('成交量分布仅显示所选范围右侧最多 60 天 / 240 段。');
@@ -144,9 +145,13 @@ export async function readChartExtras(
         },
         trades,
         signal,
+        instrument.underlying,
       );
     }
-    if (!extras.volumeProfile?.segments.length)
+    if (
+      !extras.volumeProfile?.segments.length &&
+      !extras.volumeProfile?.warnings.length
+    )
       extras.warnings.push('所选范围没有可绘制的完整成交量分布区间。');
   }
   if (indicators.includes(rollingBasisIndicator.id)) {
@@ -182,6 +187,10 @@ export async function readChartExtras(
           )),
         );
       }
+      if (extras.basis.some((p) => p.spotCloseOnly))
+        extras.warnings.push(
+          '部分现货指数采用通达信历史分时收盘价，缺少高低价时不生成波动信号。',
+        );
       if (!extras.basis.length)
         extras.warnings.push('所选范围缺少同一分钟的期现配对行情。');
     }

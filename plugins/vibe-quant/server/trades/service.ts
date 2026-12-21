@@ -3,8 +3,19 @@ import { TdxTradeProvider } from './provider.js';
 import { TradeStore } from './store.js';
 import { TradeDataError, withSignal, type TradeDay } from './types.js';
 
+interface TradeReadOptions {
+  /** Stop requesting failed historical pages, but keep checking the local archive. */
+  savedOnly?: boolean;
+  /** Only sessions with a known close may reuse a snapshot past this boundary. */
+  sessionClose?: number;
+}
 export interface TradeReader {
-  readDay(symbol: string, date: string, signal: AbortSignal): Promise<TradeDay>;
+  readDay(
+    symbol: string,
+    date: string,
+    signal: AbortSignal,
+    options?: TradeReadOptions,
+  ): Promise<TradeDay>;
 }
 
 /** Shared across charts; only requested days are fetched, as in stock-rl.
@@ -39,6 +50,7 @@ export class TradeService implements TradeReader {
     symbol: string,
     date: string,
     signal: AbortSignal,
+    options?: TradeReadOptions,
   ): Promise<TradeDay> {
     signal = AbortSignal.any([signal, this.lifetime.signal]);
     signal.throwIfAborted();
@@ -46,10 +58,15 @@ export class TradeService implements TradeReader {
     if (
       saved &&
       (saved.isFinal ||
+        options?.savedOnly ||
+        (options?.sessionClose !== undefined &&
+          saved.fetchedAt >= options.sessionClose) ||
         this.config.clickhouseReadOnly ||
         Date.now() / 1000 - saved.fetchedAt < 15)
     )
       return saved;
+    if (options?.savedOnly)
+      throw new TradeDataError('连续读取分笔失败，当前仅显示已保存的分笔。');
     if (this.config.clickhouseReadOnly)
       throw new TradeDataError(
         `${date} 尚无已保存的通达信分笔；当前服务处于行情只读模式。`,

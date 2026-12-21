@@ -398,8 +398,8 @@ export function marketViewRoutes(
     if (!symbol.success || !query.success)
       return c.json({ code: 'VALIDATION_ERROR' }, 400);
     const engine = marketEngine(config, symbol.data);
-    if (!(await state.viewInstrument(engine, symbol.data)))
-      return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
+    const item = await state.viewInstrument(engine, symbol.data);
+    if (!item) return c.json({ code: 'INSTRUMENT_NOT_FOUND' }, 404);
     if (symbol.data.startsWith('BINANCE.'))
       return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
     return c.json(
@@ -410,6 +410,7 @@ export function marketViewRoutes(
         query.data,
         trades,
         c.req.raw.signal,
+        item.underlying,
       ),
     );
   });

@@ -30,6 +30,7 @@ export function useVolumeProfile(
   intraday: boolean,
   historyEnd: number | undefined,
   identity: string,
+  nearIndex: boolean,
 ) {
   const enabled = !!preference?.visible && !intraday;
   const range = String(preference?.parameters.range ?? '1d') as ProfileRange;
@@ -53,7 +54,7 @@ export function useVolumeProfile(
   const window =
     first === undefined || lastEnd === undefined
       ? null
-      : profileWindow(first, lastEnd, span, asOf, showCurrent);
+      : profileWindow(first, lastEnd, span, asOf, showCurrent, nearIndex);
   const supported =
     duration <= PROFILE_DAY &&
     !(duration === PROFILE_DAY && span < PROFILE_DAY);
@@ -93,8 +94,18 @@ export function useVolumeProfile(
           };
         },
         '成交量分布读取失败，请稍后重试或检查通达信分笔数据源。',
+        nearIndex,
       ),
-    [identity, pluginId, path, duration, range, rowSize, valueAreaVolume],
+    [
+      identity,
+      pluginId,
+      path,
+      duration,
+      range,
+      rowSize,
+      valueAreaVolume,
+      nearIndex,
+    ],
   );
   const available = enabled && supported && !!path;
   const intervals = useMemo(() => {

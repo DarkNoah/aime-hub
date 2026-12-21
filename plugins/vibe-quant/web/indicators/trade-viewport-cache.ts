@@ -39,6 +39,7 @@ export class TradeViewportCache<T> {
       signal: AbortSignal,
     ) => Promise<BatchResult<T>>,
     private readonly errorMessage: string,
+    private readonly clearMissing = false,
   ) {}
 
   subscribe = (listener: () => void) => {
@@ -161,7 +162,8 @@ export class TradeViewportCache<T> {
         checkedAt: checked,
         liveWhenRead: end * 1000 >= now - REFRESH,
         retry: value === undefined,
-        value: value ?? (incomplete ? old?.value : undefined),
+        value:
+          value ?? (incomplete && !this.clearMissing ? old?.value : undefined),
         valueEnd: value !== undefined ? end : old?.valueEnd,
         warnings: result.warnings,
       });

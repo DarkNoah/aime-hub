@@ -11,6 +11,7 @@ import {
   type Tick,
 } from '../shared.js';
 import type { QuantConfig } from './config.js';
+import { NearIndexSpotHistory } from './near-index-spot.js';
 import { ReadCache } from './read-cache.js';
 import {
   BinanceIndicators,
@@ -35,6 +36,7 @@ import {
 /** Only identifiers validated by parseConfig are interpolated; values use CH parameters. */
 export class MarketStore extends ClickHouseClient {
   readonly cryptoFactors: CryptoFactorData;
+  readonly nearIndexSpot: NearIndexSpotHistory;
   readonly perpetualMinutes: PerpetualMinutes;
   readonly binanceIndicators: BinanceIndicators;
   private readonly live = new LiveMarket();
@@ -72,6 +74,7 @@ export class MarketStore extends ClickHouseClient {
 
   constructor(config: QuantConfig) {
     super(config);
+    this.nearIndexSpot = new NearIndexSpotHistory(config.tdxTradeStockHost);
     this.cryptoFactors = new CryptoFactorData(
       demoTransport(config.binanceProxyUrl),
     );

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { pluginRequest } from '@app/plugin-sdk/web';
 import type { BasisMinute } from '../../../../rolling-basis';
-import type { Bar } from '../../../../shared';
+import { isNearIndex, type Bar } from '../../../../shared';
 import { useMarketView } from '../../../use-market-view';
 
 export interface BasisSource {
@@ -154,6 +154,8 @@ export function useRollingBasis(
           ? '配对行情实时订阅暂不可用'
           : !current
             ? '正在读取配对行情…'
-            : ''),
+            : isNearIndex(symbol) && !current.points.size
+              ? `所选范围缺少近月与 ${spot} 同分钟的配对行情`
+              : ''),
   };
 }

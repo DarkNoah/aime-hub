@@ -42,6 +42,7 @@ export interface PriceProfile {
   coverage: number;
 }
 export interface ProfileSegment {
+  contract?: string;
   start: number;
   end: number;
   profile: PriceProfile;
@@ -61,10 +62,16 @@ export function profileWindow(
   span: number,
   asOf: number,
   showCurrent: boolean,
+  nearIndex = false,
 ) {
+  const dayClose = profileRangeStart(asOf, PROFILE_DAY) + 15 * 3600;
+  const completed =
+    nearIndex && span === PROFILE_DAY && asOf >= dayClose
+      ? dayClose
+      : profileRangeStart(asOf, span);
   const to = Math.min(
     profileRangeStart(lastEnd - 0.001, span) + span,
-    showCurrent ? asOf : profileRangeStart(asOf, span),
+    showCurrent ? asOf : completed,
   );
   const start = profileRangeStart(first, span);
   const from = Math.max(

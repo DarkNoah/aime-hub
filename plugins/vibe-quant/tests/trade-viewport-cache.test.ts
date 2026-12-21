@@ -7,7 +7,7 @@ import {
 
 const ranges = (...starts: number[]) =>
   starts.map((start) => ({ start, end: start + 1 }));
-function fixture(t: TestContext, capacity = 10) {
+function fixture(t: TestContext, capacity = 10, clearMissing = false) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000000 });
   const requests: {
     ranges: TradeInterval[];
@@ -32,6 +32,7 @@ function fixture(t: TestContext, capacity = 10) {
         });
       }),
     'offline',
+    clearMissing,
   );
   t.after(() => cache.stop());
   const tick = async (ms = 150) => {
@@ -130,4 +131,22 @@ test('live refresh preserves the previous result and requests only unsettled int
   await tick(60000);
   assert.equal(requests.length, 2);
   assert.deepEqual(cache.view(view).values, ['original200', 'final999']);
+});
+
+test('near profile gaps clear older partial values when a longer interval fails', async (t) => {
+  const { cache, requests, tick } = fixture(t, 10, true);
+  cache.setViewport([{ start: 100, end: 105 }], true);
+  await tick();
+  requests[0].finish('old');
+  await tick();
+  const longer = [{ start: 100, end: 108 }];
+  cache.setViewport(longer, true);
+  await tick();
+  requests[1].fail();
+  await tick();
+  assert.deepEqual(cache.view(longer), {
+    values: [],
+    warnings: ['offline'],
+    pending: false,
+  });
 });

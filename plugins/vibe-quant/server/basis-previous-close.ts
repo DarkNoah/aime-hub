@@ -26,6 +26,10 @@ export async function attachBasisPreviousClose(
   signal: AbortSignal,
   calendar = loadCalendar,
   spotEngine = engine,
+  near?: {
+    symbol: string;
+    contract: (date: string) => string | null | undefined;
+  },
 ) {
   const groups = new Map<string, { date: string; rows: BasisMinute[] }>();
   for (const p of points) {
@@ -85,11 +89,25 @@ export async function attachBasisPreviousClose(
           ? 14 * 60 + 59
           : undefined;
       const read = async (previous: string): Promise<Close | undefined> => {
-        const [cash, future] = await Promise.all([
+        const [storedCash, actual] = await Promise.all([
           closePrice(spot, previous, closeMinute),
           closePrice(contract, previous, closeMinute),
         ]);
-        if (cash === undefined || cash <= 0 || future === undefined) return;
+        // Never substitute the expiring leg's close on the first day after a roll.
+        const future =
+          actual ??
+          (near?.contract(previous) === contract
+            ? await closePrice(near.symbol, previous, closeMinute)
+            : undefined);
+        if (future === undefined) return;
+        const cash =
+          storedCash ??
+          (near && near.contract(previous)
+            ? (await store.nearIndexSpot?.read(spot, previous, signal))?.get(
+                midnight(previous) + 899 * 60,
+              )
+            : undefined);
+        if (cash === undefined || cash <= 0) return;
         const basis = cash - future;
         return { date: previous, basis, rate: (basis / cash) * 100 };
       };

@@ -19,6 +19,7 @@ export interface BasisMinute {
   changeBp?: number;
   signal?: BasisSignal;
   provisional?: boolean;
+  spotCloseOnly?: boolean;
 }
 
 export const defaultBasisReferences: Record<string, string> = {
@@ -108,6 +109,7 @@ interface Pair {
   high: number;
   low: number;
   provisional?: boolean;
+  spotCloseOnly?: boolean;
 }
 
 export function rollingBasis(
@@ -122,6 +124,7 @@ export function rollingBasis(
   let start = 0;
   const ranges: number[] = [];
   let rangeSum = 0;
+  let lastCloseOnly = -Infinity;
   for (const [i, p] of pairs.entries()) {
     const previous = pairs[i - 1];
     const basis = p.spot - p.future;
@@ -140,6 +143,10 @@ export function rollingBasis(
       rangeSum = 0;
     }
     if (p.provisional) point.provisional = true;
+    if (p.spotCloseOnly) {
+      point.spotCloseOnly = true;
+      lastCloseOnly = i;
+    }
     const n = i - start + 1;
     const prevClose = n > 1 ? previous.spot : p.spot;
     ranges[i] = Math.max(
@@ -163,6 +170,8 @@ export function rollingBasis(
       const move = p.spot - pairs[i - minutes].spot;
       const atr = rangeSum / Math.min(n, 14);
       if (
+        // TDX historical minute pages have no highs/lows for ATR signals.
+        (lastCloseOnly < start || i - lastCloseOnly >= 14) &&
         Math.abs(point.changeBp) > Math.max(1, (priceTick / p.spot) * 10000)
       ) {
         const strong = point.changeBp < 0;

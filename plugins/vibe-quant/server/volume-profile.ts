@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { continuousFamily, type Engine } from '../shared.js';
+import { continuousFamily, isNearIndex, type Engine } from '../shared.js';
 import {
   buildPriceProfile,
   PROFILE_RANGES,
@@ -9,6 +9,7 @@ import {
   profileRangeStart,
   type VolumeProfileData,
 } from '../volume-profile.js';
+import { nearIndexProfile } from './near-index-profile.js';
 import { ClickHouseClient, ClickHouseError } from './clickhouse-client.js';
 import { readContractSpans, type ContractSpan } from './contract-spans.js';
 import type { TradeReader } from './trades/service.js';
@@ -151,6 +152,7 @@ export async function readVolumeProfile(
   query: VolumeProfileQuery,
   trades: TradeReader,
   signal: AbortSignal = new AbortController().signal,
+  underlying?: string,
 ): Promise<VolumeProfileData> {
   const empty = (message: string): VolumeProfileData => ({
     segments: [],
@@ -166,6 +168,14 @@ export async function readVolumeProfile(
     sourceSignal.throwIfAborted();
     if (!family)
       return await contractProfile(symbol, query, trades, sourceSignal);
+    if (isNearIndex(symbol))
+      return await nearIndexProfile(
+        symbol,
+        query,
+        trades,
+        sourceSignal,
+        underlying,
+      );
     const spans = await readContractSpans(client, symbol, query.from, query.to);
     const contracts = [...new Set(spans.map((s) => s.underlying))].filter(
       (s) => s.startsWith(family) && /^\d+$/.test(s.slice(family.length)),

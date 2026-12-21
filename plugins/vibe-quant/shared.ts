@@ -2,6 +2,8 @@ export type InstrumentKind =
   'stock' | 'future' | 'option' | 'continuous' | 'crypto';
 export type Engine = 'tqsdk' | 'tushare' | 'tdx' | 'binance';
 export const NEAR_PREFIX = 'NEAR@';
+export const isNearIndex = (symbol: string) =>
+  /^NEAR@CFFEX\.(IM|IH|IF)$/.test(symbol);
 export const MAIN_PREFIX = 'KQ.m@';
 
 /** Weighted indices do not have a single dated contract. */
