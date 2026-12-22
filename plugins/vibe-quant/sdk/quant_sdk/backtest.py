@@ -23,7 +23,8 @@ def run(strategy, data: Dataset, *, params=None, config=None, output_dir='.quant
             runner.option_router.known.update(data.metadata.get('option_underlyings', ()))
         data.save(runner.directory / 'dataset.json')
         runner.manifest['data_snapshot_hash'] = data.fingerprint
-        for key in ('execution_model', 'simulated_execution_symbol', 'execution_policy', 'mapping_policy', 'data_policy'):
+        for key in ('execution_model', 'simulated_execution_symbol', 'execution_policy', 'mapping_policy', 'data_policy',
+                    'near_execution_minutes'):
             if key in data.metadata:
                 runner.manifest[key] = data.metadata[key]
         _write(runner.directory / 'manifest.json', runner.manifest)

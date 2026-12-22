@@ -95,6 +95,7 @@ export interface BarWindow {
   bars: Bar[];
   targetTime: number | null;
   priceTick?: number;
+  basisSpot?: string;
 }
 export const BAR_PAGE_SIZE = 1000;
 export const BAR_JUMP_RADIUS = 100;

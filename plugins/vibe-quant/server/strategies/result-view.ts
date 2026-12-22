@@ -227,6 +227,7 @@ export class BacktestViewReader {
               'tq_rules',
               'data_snapshot_hash',
               'risk_model',
+              'near_execution_minutes',
             ]
               .filter((key) => metadata[key] !== undefined)
               .map((key) => [key, metadata[key]]),

@@ -11,6 +11,7 @@ import { z } from 'zod';
 import type { PluginHttpEnv } from '@app/plugin-sdk/server';
 import {
   continuousFamily,
+  isNearIndex,
   DURATIONS,
   type Bar,
   type SyncStatus,
@@ -255,7 +256,8 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
     if (!item) return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
     if (
       parsed.data.execution_model === 'continuous_price' &&
-      (item.kind !== 'continuous' || !symbol.startsWith('KQ.m@'))
+      (item.kind !== 'continuous' ||
+        (!symbol.startsWith('KQ.m@') && !isNearIndex(symbol)))
     )
       return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
     const bars = (

@@ -5,6 +5,8 @@ import type {
   RiskLevelRecord,
   TradeRecord,
 } from '../../strategy-types';
+import { indexOptionSeries } from '../../option-families';
+import { isNearIndex } from '../../shared';
 import { tradeExitAnchor } from '../../strategy-types';
 import { TradeExitBadge } from '../trade-exit-badge';
 import { parseChartPeriod } from '../chart-period';
@@ -41,8 +43,16 @@ export default function BacktestMarketChart({
       ? `/strategies/runs/${run.id}/view/risk?trade=${encodeURIComponent(trade.id)}`
       : null,
   );
-  const symbol = trade?.symbol ?? run.config.symbol;
   const native = run.config.backtest_engine === 'tqsdk';
+  // Dated fills belong on their near series even when only that series
+  // was archived. Keep option premiums on their own price axis.
+  const leg = trade && indexOptionSeries(trade.symbol);
+  const nearFill =
+    !native &&
+    isNearIndex(run.config.symbol) &&
+    leg?.month &&
+    leg.future === indexOptionSeries(run.config.symbol)?.future;
+  const symbol = trade && !nearFill ? trade.symbol : run.config.symbol;
   const points = run.config.execution_model === 'points';
   const exitTime = trade ? tradeExitAnchor(trade) : null;
   const levels = useMemo(
@@ -79,6 +89,9 @@ export default function BacktestMarketChart({
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-medium">行情图</h3>
           <span className="font-mono text-xs">{symbol}</span>
+          {nearFill && trade && (
+            <Badge variant="outline">成交合约 {trade.symbol}</Badge>
+          )}
           {trade && (
             <Badge variant="outline">
               {trade.side === 'long' ? '多头' : '空头'} · {trade.quantity}
@@ -208,6 +221,17 @@ export default function BacktestMarketChart({
           period={period}
           onPeriodChange={setPeriod}
           priceTick={view.priceTick ?? 0.01}
+          basisSource={
+            !native && view.basisSpot
+              ? {
+                  pluginId,
+                  symbol,
+                  spot: view.basisSpot,
+                  engine: run.engine,
+                  live: false,
+                }
+              : undefined
+          }
           volumeProfileSource={
             native
               ? undefined

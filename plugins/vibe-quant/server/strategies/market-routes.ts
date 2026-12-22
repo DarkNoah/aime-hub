@@ -6,6 +6,9 @@ import { resultTradeRecords } from '../../strategy-trades.js';
 import { marketBarsQuery, readMarketBars } from '../market-bars.js';
 import { readVolumeProfile, volumeProfileQuery } from '../volume-profile.js';
 import type { MarketStore } from '../clickhouse.js';
+import { isNearIndex } from '../../shared.js';
+import { basisProduct, parseBasisReferences } from '../../rolling-basis.js';
+import type { QuantConfig } from '../config.js';
 import type { StateStore } from '../state-store.js';
 import type { TradeReader } from '../trades/service.js';
 import type { StrategyStore } from './store.js';
@@ -17,6 +20,7 @@ export function backtestMarketRoutes(
   getRecords: () => StrategyStore,
   getMarket: () => {
     store: MarketStore;
+    config: QuantConfig;
     state: StateStore;
     trades: TradeReader;
   },
@@ -59,7 +63,11 @@ export function backtestMarketRoutes(
           c.req.query('snapshot_intraday') === 'true',
         ),
       );
-    const { store, state } = getMarket();
+    const { store, state, config } = getMarket();
+    const product = isNearIndex(symbol) && basisProduct(symbol);
+    const basisSpot = product
+      ? parseBasisReferences(config.basisSpotReferences ?? '')[product]
+      : undefined;
     const [data, instrument] = await Promise.all([
       readMarketBars(store, run.engine, symbol, query.data),
       query.data.around === undefined
@@ -69,7 +77,7 @@ export function backtestMarketRoutes(
     return c.json(
       Array.isArray(data)
         ? data
-        : { ...data, priceTick: instrument?.priceTick ?? 0.01 },
+        : { ...data, priceTick: instrument?.priceTick ?? 0.01, basisSpot },
     );
   });
   api.get('/runs/:runId/volume-profile', async (c) => {

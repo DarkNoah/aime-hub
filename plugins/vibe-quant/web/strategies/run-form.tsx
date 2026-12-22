@@ -28,6 +28,7 @@ import type {
   StrategyVersion,
 } from '../../strategy-types';
 import { normalizeOptionParameters } from '../../strategy-types';
+import { isNearIndex } from '../../shared';
 import { InstrumentInput } from '../components/instrument-input';
 import { errorText, parseObject } from './format';
 import {
@@ -48,6 +49,7 @@ import {
 
 const localTime = (seconds: number) =>
   new Date((seconds + 8 * 3600) * 1000).toISOString().slice(0, 16);
+const nearMultiplier = (symbol: string) => (symbol.endsWith('.IM') ? 200 : 300);
 export function RunForm({
   pluginId,
   strategyId,
@@ -136,6 +138,8 @@ export function RunForm({
     (version) => version.id === config.version_id,
   );
   const crypto = config.symbol.startsWith('BINANCE.');
+  const near = isNearIndex(config.symbol);
+  const continuousLabel = near ? '近月' : '主连';
   const points = !crypto && config.execution_model === 'points';
   const native = !optimize && config.backtest_engine === 'tqsdk';
   const currentOptimization = {
@@ -373,7 +377,7 @@ export function RunForm({
                         实际合约价格
                       </SelectItem>
                       <SelectItem value="continuous_price">
-                        主连价格模拟
+                        {continuousLabel}价格模拟
                       </SelectItem>
                       <SelectItem value="points">点数回测</SelectItem>
                     </SelectContent>
@@ -381,7 +385,8 @@ export function RunForm({
                 </Label>
                 {config.execution_model === 'continuous_price' && (
                   <p className="text-xs text-muted-foreground">
-                    使用主连价格模拟成交，不计实际合约价差和换月成交成本。仅用于历史回测，策略需支持此模式。
+                    使用{continuousLabel}
+                    价格模拟成交，不计实际合约价差和换月成交成本。
                   </p>
                 )}
                 {points && (
@@ -399,6 +404,19 @@ export function RunForm({
                     setConfig((old) => ({
                       ...old,
                       symbol,
+                      ...(!native && old.benchmark_symbol === old.symbol
+                        ? { benchmark_symbol: symbol }
+                        : {}),
+                      ...(!native && isNearIndex(symbol)
+                        ? {
+                            rules: {
+                              ...old.rules,
+                              multiplier: nearMultiplier(symbol),
+                              lot_size: 1,
+                              t_plus_one: false,
+                            },
+                          }
+                        : {}),
                       ...(symbol.startsWith('BINANCE.')
                         ? {
                             backtest_engine: 'builtin',
@@ -435,9 +453,12 @@ export function RunForm({
                         ...old.rules,
                         multiplier: stock
                           ? 1
-                          : item.symbol.includes('CFFEX.IM')
-                            ? 200
-                            : old.rules.multiplier,
+                          : isNearIndex(item.symbol)
+                            ? (item.volumeMultiple ??
+                              nearMultiplier(item.symbol))
+                            : item.symbol.includes('CFFEX.IM')
+                              ? 200
+                              : old.rules.multiplier,
                         lot_size: stock ? 100 : 1,
                         margin_rate: stock ? 1 : old.rules.margin_rate,
                         t_plus_one: stock,
@@ -462,13 +483,18 @@ export function RunForm({
                     : native
                       ? '信号与成交均使用所选实际合约；历史合约可手动输入，回测日期须位于合约存续期内。'
                       : points
-                        ? '信号与成交使用所选标的价格，结果单位为点。主连不做实际合约映射。'
+                        ? '信号与成交使用所选标的价格，结果单位为点。不做实际合约映射。'
                         : config.execution_model === 'continuous_price'
-                          ? '主连同时用于信号和模拟成交。'
-                          : config.option_execution
-                            ? '主连按信号时点的主力合约匹配期权月份。'
-                            : '主连产生信号，交易历史映射的实际合约。'}
+                          ? `${continuousLabel}同时用于信号和模拟成交。`
+                          : near
+                            ? config.option_execution
+                              ? '按信号当日的近月合约匹配同月期权。缺少可交易期权行情时跳过开仓。'
+                              : '交割日保留当月合约，下一交易日切换。旧仓不会自动移仓。'
+                            : config.option_execution
+                              ? '主连按信号时点的主力合约匹配期权月份。'
+                              : '主连产生信号，交易历史映射的实际合约。'}
                   {!crypto &&
+                    !near &&
                     !points &&
                     !native &&
                     '股票数量单位为股，期货为手；商品期货请核对合约乘数。'}

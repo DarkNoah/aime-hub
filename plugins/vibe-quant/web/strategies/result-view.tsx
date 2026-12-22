@@ -1,3 +1,4 @@
+import { isNearIndex } from '../../shared';
 import { optionSelectionLabel } from '../../option-selection';
 import { runVersionName } from '../../strategy-version';
 import { lazy, Suspense, useRef, useState } from 'react';
@@ -102,6 +103,9 @@ export function ResultView({
       : (tradePage.data ?? tradePage.previousData ?? result?.trades);
   const tradesLoading = page > 0 && !tradePage.data && !tradePage.error;
   const tradeCount = result?.trades.total ?? 0;
+  const continuousLabel = isNearIndex(run.config.symbol)
+    ? '近月价格模拟'
+    : '主连价格模拟';
   if (error)
     return (
       <div role="alert" className="space-y-3 p-6 text-sm">
@@ -128,7 +132,7 @@ export function ResultView({
           </Badge>
           {points && <Badge variant="secondary">点数回测 · 固定 1 单位</Badge>}
           {run.config.execution_model === 'continuous_price' && (
-            <Badge variant="secondary">主连价格模拟</Badge>
+            <Badge variant="secondary">{continuousLabel}</Badge>
           )}
           <span className="font-mono">{run.config.symbol}</span>
           <span className="text-muted-foreground">
@@ -167,11 +171,18 @@ export function ResultView({
             {points
               ? '点数回测（固定 1 单位，按多空价格点差记账）'
               : run.config.execution_model === 'continuous_price'
-                ? '主连价格模拟（不计实际合约价差和换月成交成本）'
+                ? `${continuousLabel}（不计实际合约价差和换月成交成本）`
                 : run.config.option_execution
                   ? optionSelectionLabel(run.config.option_execution)
                   : '实际合约价格'}
           </div>
+          {typeof data.manifest?.near_execution_minutes === 'number' && (
+            <div className="sm:col-span-2">
+              近月按交易日映射实际合约，优先使用实际合约分钟线。
+              {data.manifest.near_execution_minutes > 0 &&
+                `其中 ${data.manifest.near_execution_minutes.toLocaleString('zh-CN')} 根缺失的分钟线使用同合约的近月未复权原价。`}
+            </div>
+          )}
           <div>
             区间：{dateTime(run.config.start)} — {dateTime(run.config.end)}
           </div>

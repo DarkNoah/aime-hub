@@ -9,6 +9,7 @@ from typing import Iterable
 from .models import Bar, Event, Fees, Instrument, InstrumentUpdate, Quote, Roll, instrument_payload
 
 CONTINUOUS_PREFIXES = ('KQ.m@', 'NEAR@')
+NEAR_INDEX_SYMBOLS = frozenset(('NEAR@CFFEX.IM', 'NEAR@CFFEX.IH', 'NEAR@CFFEX.IF'))
 
 
 class DataView:

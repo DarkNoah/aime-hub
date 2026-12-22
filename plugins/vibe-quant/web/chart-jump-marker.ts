@@ -1,5 +1,6 @@
 import type { IChartApi, UTCTimestamp } from 'lightweight-charts';
 import { barLabelTime } from './chart-time';
+import { paneLeft } from './chart-navigation';
 
 export function flashJumpMarker(
   chart: IChartApi,
@@ -21,7 +22,7 @@ export function flashJumpMarker(
     const { width, height } = chart.paneSize();
     marker.hidden = x === null || x < 0 || x >= width;
     if (x !== null && !marker.hidden) {
-      marker.style.left = `${chart.priceScale('left').width() + x}px`;
+      marker.style.left = `${paneLeft(chart) + x}px`;
       marker.style.height = `${height}px`;
     }
     frame = requestAnimationFrame(position);

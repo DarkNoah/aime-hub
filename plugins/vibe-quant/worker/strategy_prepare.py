@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 if __name__ == '__main__':
     sys.path.insert(0, sys.argv[1])
+from quant_sdk.data import NEAR_INDEX_SYMBOLS
 from quant_sdk.options import index_chain
 from quant_sdk.crypto import instrument_from_catalog
 from quant_sdk import DataError, Fees, HubClient, Instrument, TradingCalendar
@@ -20,8 +21,10 @@ def prepare(raw, *, skip_option_gaps=False):
         raise ValueError('Unknown execution model')
     points = execution_model == 'points'
     proxy_symbol = config['symbol'] if execution_model in ('continuous_price', 'points') else None
-    if execution_model == 'continuous_price' and (not proxy_symbol.startswith('KQ.m@') or raw['instruments'][proxy_symbol]['kind'] != 'continuous'):
-        raise ValueError('Continuous-price simulation requires a main continuous series')
+    if execution_model == 'continuous_price':
+        supported = proxy_symbol.startswith('KQ.m@') or proxy_symbol in NEAR_INDEX_SYMBOLS
+        if not supported or raw['instruments'][proxy_symbol]['kind'] != 'continuous':
+            raise ValueError('Continuous-price simulation requires a main continuous series or a supported near-month index')
     bars = [bar for bar in raw['bars'] if config['start'] <= bar['time'] < config['end']]
     if not bars and not (config.get('option_execution') and skip_option_gaps):
         raise ValueError('所选回测区间内没有可用行情，请调整日期或先采集/导入数据')
@@ -101,6 +104,10 @@ def prepare(raw, *, skip_option_gaps=False):
             return (item for item in raw['instruments'].values() if item['kind'] == 'option'
                     and (item.get('underlying') == source or (prefix and item['symbol'].startswith(prefix))))
 
+        def requires_initial_mapping(self, symbol):
+            # A frozen near series can start after a weekend or before listing.
+            return symbol not in NEAR_INDEX_SYMBOLS
+
         def contracts(self, symbol, start, end):
             return raw['mappings'][symbol]
 
@@ -127,6 +134,9 @@ def prepare(raw, *, skip_option_gaps=False):
     if raw['engine'] == 'binance':
         data.metadata.update(calendar_source='Binance 24/7', account_currency='USDT',
                              rule_source='catalog at preparation time; configured fees and maintenance rate')
+    if NEAR_INDEX_SYMBOLS.intersection(raw['mappings']):
+        data.metadata.update(mapping_policy='Near index futures use trading dates and holiday-adjusted delivery dates. Dated execution minutes take precedence over matching unadjusted near minutes.',
+                             near_execution_minutes=raw.get('near_execution_minutes', 0))
     if raw.get('derived_bars'):
         data.metadata['derived_bars'] = raw['derived_bars']
         data.metadata['signal_bar_policy'] = 'Five-minute signals use five consecutive closed minute bars when available, sharing the execution price series; stored five-minute bars are fallback; snapshot only'

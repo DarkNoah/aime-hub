@@ -12,7 +12,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .calendar import TradingCalendar
-from .data import CONTINUOUS_PREFIXES, Dataset
+from .data import CONTINUOUS_PREFIXES, NEAR_INDEX_SYMBOLS, Dataset
 from .options import catalog_option, index_reference
 from .models import Bar, Event, Instrument, Roll, event_payload
 
@@ -61,6 +61,12 @@ def convert_bar(row: dict, item: Instrument, calendar: TradingCalendar) -> Bar:
         end, day = row['time'] + row['duration'], crypto_day(item.symbol, row['time'])
     else:
         end, day = calendar.bar_end(row['time'], row['duration'], futures=item.kind != 'stock')
+        # TqSdk labels the last morning hour at 11:00. Its final minute
+        # closes at the lunch break, so no noon execution bar can exist.
+        if item.symbol in NEAR_INDEX_SYMBOLS and row['duration'] == 3600:
+            local = datetime.fromtimestamp(row['time'], calendar.timezone)
+            if local.hour == 11 and local.minute == 0:
+                end = local.replace(minute=30).timestamp()
     return Bar(row['symbol'], row['time'], end, day, row['duration'],
                row['open'], row['high'], row['low'], row['close'], row['volume'], amount=row.get('amount'),
                mark_ohlc=row.get('mark_ohlc'), funding=row.get('funding', ()),
@@ -227,6 +233,9 @@ class HubClient:
                 raise DataError('Contract pagination did not advance')
             params['after'] = after
 
+    def requires_initial_mapping(self, symbol):
+        return True
+
     def snapshot(self, symbols, *, start: float, end: float, calendar: TradingCalendar,
                  rules: RuleResolver, duration=60, option_execution=False, skip_option_gaps=False) -> Dataset:
         """Freeze latest-corrected bars and historically observed mappings, never current mappings."""
@@ -242,7 +251,7 @@ class HubClient:
                 requests.add((symbol, 60))
             if item.kind == 'continuous':
                 mappings = list(self.contracts(symbol, start, end))
-                if (not mappings or mappings[0]['time'] > start) and not sparse:
+                if (not mappings or (mappings[0]['time'] > start and self.requires_initial_mapping(symbol))) and not sparse:
                     raise DataError(f'No observed contract mapping at start for {symbol}')
                 for mapping in mappings:
                     contract = mapping['underlying']

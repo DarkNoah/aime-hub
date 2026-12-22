@@ -155,7 +155,7 @@ export const agentBacktestSchema = z.object({
     .enum(['actual_contract', 'continuous_price', 'points'])
     .optional()
     .describe(
-      '默认 actual_contract 使用历史实际合约；continuous_price 用主连价格模拟；points 按固定 1 单位计算价格点差，支持指数，忽略资金、保证金、乘数、成交量和 T+1，结果单位为点。',
+      '默认 actual_contract 使用历史实际合约；continuous_price 用主连或 IM、IH、IF 近月连续价格模拟；points 按固定 1 单位计算价格点差，支持指数，忽略资金、保证金、乘数、成交量和 T+1，结果单位为点。',
     ),
   point_cost: z
     .number()

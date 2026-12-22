@@ -19,6 +19,7 @@ interface BarsView {
   windowRevision: number;
   targetTime: number | null;
   priceTick?: number;
+  basisSpot?: string;
 }
 
 const emptyView = (identity: string): BarsView => ({
@@ -261,6 +262,7 @@ export function useMarketBars({
         hasBefore: !intraday,
         hasAfter: !intraday && time !== null,
         priceTick: result.priceTick ?? active.view.priceTick,
+        basisSpot: result.basisSpot ?? active.view.basisSpot,
         windowRevision: active.view.windowRevision + 1,
       });
       return true;
@@ -300,6 +302,7 @@ export function useMarketBars({
       targetTime:
         bars.findLast((bar) => bar.time <= time)?.time ?? bars[0]?.time ?? null,
       priceTick: daily.priceTick,
+      basisSpot: daily.basisSpot,
     };
   }
 

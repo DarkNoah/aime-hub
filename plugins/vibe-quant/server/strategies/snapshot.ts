@@ -1,4 +1,9 @@
-import type { Bar, Engine, Instrument } from '../../shared.js';
+import {
+  isNearIndex,
+  type Bar,
+  type Engine,
+  type Instrument,
+} from '../../shared.js';
 import type { BacktestInput } from '../../strategy-types.js';
 import type { MarketStore } from '../clickhouse.js';
 import type { StateStore } from '../state-store.js';
@@ -8,6 +13,13 @@ import { MAX_BACKTEST_BARS } from './limits.js';
 import { indexOptionSeries } from '../../option-families.js';
 import { historicalInstrument } from '../symbols.js';
 import { optionChain, optionVolumePrefix } from './option-chain.js';
+import type { CalendarLoader } from '../near-index.js';
+import {
+  nearLegs,
+  addNearExecutionBars,
+  nearContractInstrument,
+  type NearLeg,
+} from './near-index.js';
 import { completeFiveMinuteBars } from './signal-bars.js';
 
 export interface RawSnapshot {
@@ -16,6 +28,7 @@ export interface RawSnapshot {
   instruments: Record<string, Instrument>;
   mappings: Record<string, { time: number; underlying: string }[]>;
   bars: Bar[];
+  near_execution_minutes?: number;
   option_volume_prefix?: { symbol: string; stamp: number; lots: number }[];
   derived_bars?: {
     symbol: string;
@@ -33,6 +46,7 @@ export async function collectSnapshot(
   config: BacktestInput,
   signal: AbortSignal,
   skipOptionGaps = false,
+  calendar?: CalendarLoader,
 ): Promise<RawSnapshot> {
   const result: RawSnapshot = {
     engine,
@@ -57,6 +71,58 @@ export async function collectSnapshot(
       }
     }
   };
+  const loaded = new Set<string>();
+  const loadSeries = async (
+    symbol: string,
+    duration: number,
+    start = config.start,
+    end = config.end,
+  ) => {
+    const key = `${symbol}:${duration}`;
+    if (loaded.has(key)) return;
+    loaded.add(key);
+    // Match the market table's Shanghai monthly partitions. A LIMIT alone
+    // still merges every remaining FINAL partition on a multi-year request.
+    let windowStart = start;
+    while (windowStart < end) {
+      const local = new Date((windowStart + 8 * 3600) * 1000);
+      const before = Math.min(
+        end,
+        Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + 1, 1) / 1000 -
+          8 * 3600,
+      );
+      let after = windowStart - 1;
+      while (true) {
+        signal.throwIfAborted();
+        const rows = await read(() =>
+          store.bars(engine, symbol, duration, {
+            after,
+            before,
+            limit: 1000,
+            singleThread: true,
+            // Continuous-price research freezes the stored main bars and
+            // deliberately has no dependency on actual-contract Tick history.
+            rebuildTicks:
+              !isNearIndex(symbol) &&
+              !(
+                ['continuous_price', 'points'].includes(
+                  config.execution_model ?? '',
+                ) && symbol === config.symbol
+              ),
+          }),
+        );
+        result.bars.push(...rows);
+        if (result.bars.length > MAX_BACKTEST_BARS)
+          throw new Error('单次回测最多 500,000 根数据 K 线，请缩短区间');
+        if (rows.length < 1000) break;
+        const next = rows.at(-1)!.time;
+        if (next <= after) throw new Error('历史数据分页未前进');
+        after = next;
+      }
+      windowStart = before;
+    }
+  };
+  const legs: NearLeg[] = [];
   const instrument = async (symbol: string) => {
     signal.throwIfAborted();
     const item =
@@ -65,7 +131,9 @@ export async function collectSnapshot(
     if (
       !item ||
       item.kind === 'option' ||
-      (item.kind === 'continuous' && !symbol.startsWith('KQ.m@'))
+      (item.kind === 'continuous' &&
+        !symbol.startsWith('KQ.m@') &&
+        !isNearIndex(symbol))
     )
       throw new Error(`不支持的回测标的：${symbol}`);
     result.instruments[symbol] = item;
@@ -88,7 +156,34 @@ export async function collectSnapshot(
         symbol === config.symbol)
     )
       request(symbol, 60);
-    else {
+    else if (isNearIndex(symbol)) {
+      const offset = result.bars.length;
+      await loadSeries(symbol, 60);
+      const runs = await nearLegs(
+        item,
+        result.bars.slice(offset),
+        config.start,
+        config.end,
+        signal,
+        calendar,
+      );
+      result.mappings[symbol] = runs.map(({ time, underlying }) => ({
+        time,
+        underlying,
+      }));
+      for (const leg of runs) {
+        const contract = leg.underlying;
+        const known =
+          result.instruments[contract] ??
+          (await read(() => state.instrument(engine, contract)));
+        result.instruments[contract] = nearContractInstrument(
+          item,
+          contract,
+          known,
+        );
+        legs.push(leg);
+      }
+    } else {
       const initial = await store.rows<{ time: number; underlying: string }>(
         `SELECT time, underlying FROM ${store.table('quotes')} FINAL
         WHERE engine={engine:String} AND symbol={symbol:String} AND time <= {start:Float64} ORDER BY time DESC LIMIT 1`,
@@ -199,50 +294,17 @@ export async function collectSnapshot(
       for (const bar of bars) result.bars.push(bar);
     }
   }
-  const loaded = new Set<string>();
-  for (const [symbol, duration] of requests.values()) {
-    const key = `${symbol}:${duration}`;
-    if (loaded.has(key)) continue;
-    loaded.add(key);
-    // Match the market table's Shanghai monthly partitions. A LIMIT alone
-    // still merges every remaining FINAL partition on a multi-year request.
-    let windowStart = config.start;
-    while (windowStart < config.end) {
-      const local = new Date((windowStart + 8 * 3600) * 1000);
-      const before = Math.min(
-        config.end,
-        Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + 1, 1) / 1000 -
-          8 * 3600,
-      );
-      let after = windowStart - 1;
-      while (true) {
-        signal.throwIfAborted();
-        const rows = await read(() =>
-          store.bars(engine, symbol, duration, {
-            after,
-            before,
-            limit: 1000,
-            singleThread: true,
-            // Continuous-price research freezes the stored main bars and
-            // deliberately has no dependency on actual-contract Tick history.
-            rebuildTicks: !(
-              ['continuous_price', 'points'].includes(
-                config.execution_model ?? '',
-              ) && symbol === config.symbol
-            ),
-          }),
-        );
-        result.bars.push(...rows);
-        if (result.bars.length > MAX_BACKTEST_BARS)
-          throw new Error('单次回测最多 500,000 根数据 K 线，请缩短区间');
-        if (rows.length < 1000) break;
-        const next = rows.at(-1)!.time;
-        if (next <= after) throw new Error('历史数据分页未前进');
-        after = next;
-      }
-      windowStart = before;
-    }
+  for (const [symbol, duration] of requests.values())
+    await loadSeries(symbol, duration);
+  for (const leg of legs) {
+    await loadSeries(
+      leg.underlying,
+      60,
+      leg.minutes[0].time,
+      leg.minutes.at(-1)!.time + 60,
+    );
   }
+  if (legs.length) addNearExecutionBars(result, legs);
   if (config.duration === 300) {
     for (const symbol of new Set([
       config.symbol,

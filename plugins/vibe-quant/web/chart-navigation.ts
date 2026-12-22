@@ -1,7 +1,19 @@
+import type { IChartApi } from 'lightweight-charts';
 import { BAR_JUMP_RADIUS, type Bar } from '../shared';
 import { barStartTime } from './chart-time';
 
 export type PageDirection = 'before' | 'after';
+
+// When basis enables the left axis its widget is mounted on the next frame.
+// Measure the existing layout so pending jump markers and drags stay aligned.
+export function paneLeft(chart: IChartApi) {
+  return Math.max(
+    0,
+    chart.chartElement().clientWidth -
+      chart.paneSize().width -
+      chart.priceScale('right').width(),
+  );
+}
 
 export function mergeBars(current: Bar[], incoming: Bar[]): Bar[] {
   if (!incoming.length) return current;

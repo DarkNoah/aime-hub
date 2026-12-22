@@ -3,6 +3,7 @@ import type { IChartApi } from 'lightweight-charts';
 import { toast } from 'sonner';
 import type { Bar } from '../../shared';
 import { barStartTime } from '../chart-time';
+import { paneLeft } from '../chart-navigation';
 import { DrawingPrimitive, type PriceSeries } from './primitive';
 import {
   drawingStorageKey,
@@ -311,7 +312,7 @@ export class DrawingController {
   private point(event: PointerEvent): Point {
     const rect = this.container.getBoundingClientRect();
     return {
-      x: event.clientX - rect.left - this.chart.priceScale('left').width(),
+      x: event.clientX - rect.left - paneLeft(this.chart),
       y: event.clientY - rect.top,
     };
   }

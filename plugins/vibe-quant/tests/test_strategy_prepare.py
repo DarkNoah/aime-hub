@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'sdk'))
-from quant_sdk import Bar, Dataset, RunConfig, Strategy, backtest
+from quant_sdk import Bar, DataError, Dataset, Roll, RunConfig, Strategy, backtest
 
 spec = importlib.util.spec_from_file_location('strategy_prepare', ROOT / 'worker/strategy_prepare.py')
 module = importlib.util.module_from_spec(spec)
@@ -19,19 +19,19 @@ MAIN = 'KQ.m@CFFEX.IM'
 
 
 class PrepareTest(unittest.TestCase):
-    def fixture(self, model):
+    def fixture(self, model, signal=MAIN):
         start = 1792373400  # 2026-10-19 09:30 Asia/Shanghai
         return {
             'engine': 'tqsdk', 'mappings': {},
-            'instruments': {MAIN: {'symbol': MAIN, 'kind': 'continuous', 'priceTick': .2}},
+            'instruments': {signal: {'symbol': signal, 'kind': 'continuous', 'priceTick': .2}},
             'config': {
-                'symbol': MAIN, 'benchmark_symbol': MAIN, 'duration': 60,
+                'symbol': signal, 'benchmark_symbol': signal, 'duration': 60,
                 'execution_model': model, 'start': start, 'end': start + 120,
                 'calendar': {'2026-10-19': True},
                 'rules': {'multiplier': 200, 'margin_rate': .12, 'lot_size': 1, 't_plus_one': False,
                           'fees': {'per_unit': 20}},
             },
-            'bars': [{'symbol': MAIN, 'duration': 60, 'time': start + i * 60,
+            'bars': [{'symbol': signal, 'duration': 60, 'time': start + i * 60,
                       'open': 6000, 'high': 6010, 'low': 5990, 'close': 6005, 'volume': 1000}
                      for i in range(2)],
         }
@@ -56,6 +56,83 @@ class PrepareTest(unittest.TestCase):
     def test_actual_contract_mode_still_requires_mapping(self):
         with self.assertRaises(KeyError):
             module.prepare(self.fixture('actual_contract'))
+
+    def near_fixture(self, product, model):
+        symbol = 'NEAR@CFFEX.' + product
+        raw = self.fixture(model, symbol)
+        if model == 'actual_contract':
+            contract = 'CFFEX.' + product + '2611'
+            raw['instruments'][contract] = {'symbol': contract, 'kind': 'future', 'priceTick': .2}
+            raw['mappings'][symbol] = [{'time': raw['config']['start'], 'underlying': contract}]
+            raw['bars'] += [{**bar, 'symbol': contract} for bar in raw['bars']]
+            raw['near_execution_minutes'] = 2
+        return raw
+
+    def test_near_weekend_start_uses_first_session_and_still_checks_each_close(self):
+        for product in ('IM', 'IH', 'IF'):
+            with self.subTest(product=product):
+                raw = self.near_fixture(product, 'actual_contract')
+                first = raw['config']['start']
+                raw['config']['start'] -= 2 * 86400
+                data = module.prepare(raw)
+                roll = data.events[0].payload
+                self.assertIsInstance(roll, Roll)
+                self.assertEqual((roll.time, roll.contract), (first, 'CFFEX.' + product + '2611'))
+                self.assertEqual(data.metadata['near_execution_minutes'], 2)
+                raw['bars'].pop()
+                with self.assertRaisesRegex(DataError, 'Missing actual-contract execution bar'):
+                    module.prepare(raw)
+
+    def test_near_hour_before_lunch_uses_the_1129_execution_minute(self):
+        raw = self.near_fixture('IF', 'actual_contract')
+        hour = raw['config']['start'] + 90 * 60
+        raw['config'].update(duration=3600, end=hour + 1800)
+        raw['bars'] = [dict(raw['bars'][0], time=hour, duration=3600),
+                       dict(raw['bars'][-1], time=hour + 29 * 60)]
+        data = module.prepare(raw)
+        self.assertEqual([e.available_at for e in data.events if isinstance(e.payload, Bar)],
+                         [hour + 1800, hour + 1800])
+
+    def test_near_resolves_and_fills_the_contract_active_when_the_signal_arrives(self):
+        raw = self.near_fixture('IM', 'actual_contract')
+        config = raw['config']
+        signal = config['symbol']
+        friday = config['start'] - 3 * 86400
+        config['calendar']['2026-10-16'] = True
+        config['start'] = friday
+        expiry = 'CFFEX.IM2610'
+        raw['mappings'][signal].insert(0, {'time': friday, 'underlying': expiry})
+        raw['instruments'][expiry] = {'symbol': expiry, 'kind': 'future', 'priceTick': .2}
+        raw['bars'] += [dict(bar, time=bar['time'] - 3 * 86400,
+                             symbol=signal if bar['symbol'] == signal else expiry)
+                        for bar in raw['bars']]
+        raw['near_execution_minutes'] = 4
+
+        class SelectNear(Strategy):
+            def on_start(self, ctx):
+                ctx.data.subscribe(signal, 60)
+
+            def on_bar(self, ctx, bar):
+                ctx.orders.target_position(ctx.data.resolve_contract(bar.symbol), 1)
+
+        with tempfile.TemporaryDirectory() as directory:
+            result = backtest.run(SelectNear(), module.prepare(raw), output_dir=directory,
+                                  config=RunConfig(initial_cash=1_000_000, start=friday, end=config['end']))
+            self.assertEqual(result['status'], 'succeeded', result['message'])
+            self.assertEqual([fill['symbol'] for fill in result['fills']], [expiry, 'CFFEX.IM2611'])
+            manifest = json.loads((Path(directory) / result['run_id'] / 'manifest.json').read_text())
+            self.assertEqual(manifest['near_execution_minutes'], 4)
+
+    def test_near_price_and_points_do_not_require_mappings(self):
+        for product in ('IM', 'IH', 'IF'):
+            for model in ('continuous_price', 'points'):
+                with self.subTest(product=product, model=model):
+                    data = module.prepare(self.near_fixture(product, model))
+                    self.assertEqual(data.metadata['simulated_execution_symbol'], 'NEAR@CFFEX.' + product)
+                    self.assertEqual(len(data.events), 2)
+                    self.assertTrue(data.instruments[0].tradable)
+        with self.assertRaisesRegex(ValueError, 'supported near-month index'):
+            module.prepare(self.near_fixture('IC', 'continuous_price'))
 
     def test_expanded_window_keeps_available_bars_and_requested_bounds(self):
         raw = self.fixture('continuous_price')

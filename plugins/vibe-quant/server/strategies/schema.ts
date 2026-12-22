@@ -1,3 +1,4 @@
+import { isNearIndex } from '../../shared.js';
 import type { BacktestInput } from '../../strategy-types.js';
 import { z } from 'zod';
 import { optionMode } from '../../option-selection.js';
@@ -120,8 +121,10 @@ export const backtestSchema = z
   )
   .refine(
     (v) =>
-      v.execution_model !== 'continuous_price' || v.symbol.startsWith('KQ.m@'),
-    '主连价格模拟仅支持主连标的',
+      v.execution_model !== 'continuous_price' ||
+      v.symbol.startsWith('KQ.m@') ||
+      isNearIndex(v.symbol),
+    '连续价格模拟仅支持主连或 IM、IH、IF 近月',
   )
   .refine(
     (v) =>

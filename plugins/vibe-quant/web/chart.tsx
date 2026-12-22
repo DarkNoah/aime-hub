@@ -35,7 +35,11 @@ import type {
   IndicatorPreferences,
 } from './indicators/types';
 import { IndicatorDashboards } from './indicators/indicator-dashboards';
-import { centeredRange, type PageDirection } from './chart-navigation';
+import {
+  centeredRange,
+  paneLeft,
+  type PageDirection,
+} from './chart-navigation';
 import { flashJumpMarker } from './chart-jump-marker';
 import { DrawingController } from './drawings/controller';
 import { DrawingHint, DrawingToolbar } from './drawings/toolbar';
@@ -141,9 +145,7 @@ export function MarketChart({
       ...(hideBasis
         ? { rollingBasis: { ...indicators.rollingBasis, visible: false } }
         : {}),
-      ...(hideAtmIv
-        ? { atmIv: { ...indicators.atmIv, visible: false } }
-        : {}),
+      ...(hideAtmIv ? { atmIv: { ...indicators.atmIv, visible: false } } : {}),
     };
   }, [indicators, basisEnabled, atmIvEnabled]);
   const container = useRef<HTMLDivElement>(null);
@@ -234,8 +236,7 @@ export function MarketChart({
     !!gexSource &&
     !!indicators.gex?.visible &&
     indicators.gex?.parameters.showProfile !== false;
-  const gexProfileVisible =
-    gexProfileReserved && !!gexSnapshot?.strikes.length;
+  const gexProfileVisible = gexProfileReserved && !!gexSnapshot?.strikes.length;
   const trackTradeViewport = useRef(false);
   trackTradeViewport.current =
     footprintEnabled ||
@@ -253,6 +254,9 @@ export function MarketChart({
     identity,
     isNearIndex(symbol),
   );
+  const profileWarnings = isNearIndex(symbol)
+    ? profile.context.volumeProfile?.warnings
+    : undefined;
   useEffect(() => {
     if (!container.current) return;
     const formatTime = (time: number) => {
@@ -783,7 +787,9 @@ export function MarketChart({
             atmIvEnabled
               ? {
                   ...atmIv,
-                  color: String(indicators.atmIv?.parameters.color || '#8b5cf6'),
+                  color: String(
+                    indicators.atmIv?.parameters.color || '#8b5cf6',
+                  ),
                 }
               : undefined
           }
@@ -805,12 +811,9 @@ export function MarketChart({
               userInput.current = true;
               // Drawing drags consume native chart events; keep their readout live too.
               const bounds = event.currentTarget.getBoundingClientRect();
-              const x =
-                event.clientX -
-                bounds.left -
-                (chart.current?.priceScale('left').width() ?? 0);
-              const y = event.clientY - bounds.top;
               const api = chart.current;
+              const x = event.clientX - bounds.left - (api ? paneLeft(api) : 0);
+              const y = event.clientY - bounds.top;
               const inside =
                 !!api &&
                 x >= 0 &&
@@ -883,6 +886,18 @@ export function MarketChart({
             </div>
           )}
         </div>
+        {!!profileWarnings?.length && (
+          <div
+            role="status"
+            title={profileWarnings.join('\n')}
+            className="border-t px-3 py-1 text-xs text-muted-foreground"
+          >
+            <span className="font-medium text-foreground">成交量分布</span>
+            {' · '}
+            {profileWarnings[0]}
+            {profileWarnings.length > 1 && <> {profileWarnings.at(-1)}</>}
+          </div>
+        )}
         {basisEnabled && (
           <BasisReadout
             key={identity}
