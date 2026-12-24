@@ -131,6 +131,8 @@ class PrepareTest(unittest.TestCase):
                     self.assertEqual(data.metadata['simulated_execution_symbol'], 'NEAR@CFFEX.' + product)
                     self.assertEqual(len(data.events), 2)
                     self.assertTrue(data.instruments[0].tradable)
+        replay = module.prepare(self.near_fixture('IC', 'continuous_price'), monitor_replay=True)
+        self.assertEqual(replay.metadata['simulated_execution_symbol'], 'NEAR@CFFEX.IC')
         with self.assertRaisesRegex(ValueError, 'supported near-month index'):
             module.prepare(self.near_fixture('IC', 'continuous_price'))
 

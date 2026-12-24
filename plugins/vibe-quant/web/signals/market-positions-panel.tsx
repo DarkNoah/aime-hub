@@ -21,7 +21,10 @@ import type {
   MarketPosition,
   MarketPositionMonitor,
 } from '../../market-positions';
-import { monitorExecutionModel } from '../../signal-types';
+import {
+  continuousPriceLabel,
+  monitorExecutionModel,
+} from '../../signal-types';
 import { durationLabel } from '../../shared';
 import type { Quote } from '../../shared';
 import {
@@ -193,7 +196,7 @@ function PositionRow({
             : model === 'points'
               ? '点数模拟'
               : model === 'continuous_price'
-                ? '主连价格模拟'
+                ? continuousPriceLabel(monitor.config.symbol)
                 : '策略模拟'}
         </Badge>
         {open ? (

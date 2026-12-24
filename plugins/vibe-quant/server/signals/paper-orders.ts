@@ -3,6 +3,7 @@ import type { DataSource, EntityManager } from 'typeorm';
 import { z } from 'zod';
 import { paperLedger, paperTradable } from '../../paper-trading.js';
 import { paperOrderMessages } from '../../paper-order-messages.js';
+import { NEAR_PREFIX } from '../../shared.js';
 import { monitorPaperEnabled } from '../../signal-types.js';
 import { marketEngine } from '../market-engines.js';
 import { mainFutureSymbol } from '../paper-trading/main-future.js';
@@ -139,7 +140,11 @@ async function submit(
   const observation =
     snapshot?.mark?.symbol === execution.symbol ? snapshot : undefined;
   if (execution.offset === 'open') {
-    const symbol = await mainFutureSymbol(market, execution.symbol);
+    const symbol = await mainFutureSymbol(
+      market,
+      execution.symbol,
+      execution.symbol.startsWith(NEAR_PREFIX) ? now : undefined,
+    );
     return recordPaperOrder(
       tx,
       market,

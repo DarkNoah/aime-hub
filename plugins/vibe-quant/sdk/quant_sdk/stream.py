@@ -96,6 +96,12 @@ class HubStream:
             # The collector may return newest-first pages; normalize ordering first.
             rows = sorted(batch['bars'], key=lambda b: (b['time'] + min(b['duration'], 86400),
                           b['symbol'].startswith(CONTINUOUS_PREFIXES), (self.reference_minutes or b['symbol'].startswith('BINANCE.')) and b['duration'] != 60, b['symbol']))
+            # Near quotes and the first closed minute of a new leg can arrive
+            # together. Only the dated bar paired with its own recent alias
+            # minute is eligible before activation, never the backfilled page.
+            near_minutes = {(self._contracts[row['symbol']], row['time']) for row in rows
+                            if row['duration'] == 60 and row['symbol'].startswith('NEAR@')
+                            and row['symbol'] in self._contracts and 0 <= received - row['time'] - 60 < 60}
             for row in rows:
                 symbol = row['symbol']
                 if symbol not in self._instruments:
@@ -124,7 +130,8 @@ class HubStream:
                     marks, funding = self._perpetual_marks[key]
                     row = {**row, 'mark_ohlc': marks, 'funding': funding}
                 bar = convert_bar(row, item, self.calendar)
-                if bar.end_time < self._activation.get(symbol, cutoff):
+                if (bar.end_time < self._activation.get(symbol, cutoff)
+                        and not (bar.duration == 60 and (symbol, bar.time) in near_minutes)):
                     continue  # Initial history of a newly mapped contract is not a new live bar.
                 # A later source update containing this bar after its close confirms it.
                 # Do not finalize a pre-close snapshot on a local wall-clock timer.

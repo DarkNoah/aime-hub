@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'sdk'), str(ROOT / 'worker')]
 from quant_sdk import Bar, Fees, Instrument, RunConfig, TradingCalendar
 from quant_sdk.hub import DataError, HubClient, convert_bar, event_for, option_bars
-from quant_sdk.models import InstrumentUpdate, Quote
+from quant_sdk.models import InstrumentUpdate, Quote, Roll
 from quant_sdk.runtime import Runner
 from monitor_options import LiveOptionEvents, MarketOptionCoverage
 from monitor_paper import paper_orders
@@ -18,6 +18,7 @@ from signal_history import history_events, MonitorHistory
 from strategy_monitor import SignalOutput
 from test_option_execution import fixture, Targets, START
 from test_signal_history import Sink
+from test_sdk_data import FixtureClient, epoch, row
 
 
 class Market(HubClient):
@@ -50,6 +51,102 @@ class Market(HubClient):
 
 
 class MarketOptionExecutionTest(unittest.TestCase):
+    def test_near_history_prefers_dated_minutes_and_recovers_delisted_legs_without_lookahead(self):
+        raw, ticker = fixture(main=True)
+        signal, actual = 'NEAR@CFFEX.IM', 'CFFEX.IM2611'
+        old = 'CFFEX.IM2610'
+        before = epoch('2026-10-16T14:59:00')
+        raw['instruments'][signal] = dict(symbol=signal, kind='continuous', priceTick=.2)
+        raw['mappings'][signal] = [dict(time=before, underlying=old), dict(time=START, underlying=actual)]
+        raw['bars'] = [b for b in raw['bars'] if b['symbol'] != actual or b['time'] == START]
+        raw['bars'] += [dict(row(signal, 0, 4925), time=before), row(signal, 0, 5001), row(signal, 1, 5002)]
+        calendar = TradingCalendar({'2026-10-16': True, '2026-10-19': True})
+        class DelistedMarket(Market):
+            def rules(self, name, resolver):
+                if name == old:
+                    raise DataError('INSTRUMENT_NOT_FOUND')
+                return super().rules(name, resolver)
+        def rules(name, meta):
+            return Instrument(name, meta['kind'], meta['priceTick'], multiplier=200, margin_rate=.12)
+        market = DelistedMarket(raw)
+        with tempfile.TemporaryDirectory() as directory:
+            runner = Runner(Targets(), [market.rules(signal, rules)], output_dir=directory, mode='paper',
+                            params={'symbol': signal, 'targets': {'0': 1}},
+                            config=RunConfig(option_execution={'mode': 'time_value_third'}))
+            self.addCleanup(runner.journal.close)
+            coverage = MarketOptionCoverage(runner)
+            events = list(history_events(market, runner, signal, 60, before, START+120, calendar, rules))
+            prices = [(e.payload.symbol, e.payload.close) for e in events
+                      if isinstance(e.payload, Bar) and e.payload.symbol in (old, actual)]
+            self.assertEqual(prices, [(old, 4925), (actual, 5000), (actual, 5002)])
+            for raw_event in events:
+                for event in coverage.accept(raw_event):
+                    runner.process(event)
+            self.assertEqual([f['symbol'] for f in runner.broker.fills], [ticker])
+            self.assertEqual(runner.data.resolve_contract(signal), actual)
+            self.assertEqual(runner.signals[0]['chart_symbol'], signal)
+
+    def test_live_near_roll_switches_chains_and_keeps_old_fills_bound(self):
+        for future, option, index in [('IM', 'MO', 'SSE.000852'), ('IF', 'IO', 'SSE.000300'), ('IH', 'HO', 'SSE.000016')]:
+            with self.subTest(future=future), tempfile.TemporaryDirectory() as directory:
+                signal = 'NEAR@CFFEX.' + future
+                old, new = ['CFFEX.' + future + month for month in ('2611', '2612')]
+                calls = ['CFFEX.' + option + month + '-C-5000' for month in ('2611', '2612')]
+                first = epoch('2026-11-20T14:59:00')
+                following = epoch('2026-11-23T09:30:00')
+                calendar = TradingCalendar({'2026-11-20': True, '2026-11-23': True})
+                client = FixtureClient()
+                samples, observed = [], []
+                def minute(symbol, stamp, price):
+                    return dict(row(symbol, 0, price), time=stamp)
+                for actual, stamp, call in [(old, first, calls[0]), (new, following, calls[1])]:
+                    samples.extend([minute(call, stamp, 100), minute(index, stamp, 5066)])
+                    quote = dict(symbol=signal, time=stamp, underlying=actual, last=5000)
+                    batch = {'receivedAt': stamp+60.25, 'quotes': [], 'bars': [minute(signal, stamp, 5000), minute(actual, stamp, 5000)]}
+                    # The first quote of the new leg can arrive with its first closed minute.
+                    if actual == new:
+                        batch['quotes'] = [quote]
+                        batches = [batch]
+                    else:
+                        batches = [{'receivedAt': stamp+1, 'quotes': [quote], 'bars': []}, batch]
+                    client.polls.append({'cursor': str(stamp), 'status': {'state': 'syncing'}, 'batches': batches})
+                class Options(Market):
+                    def option_chain(self, source, start, end):
+                        observed.append(source)
+                        return [dict(symbol=calls[[old, new].index(source)], kind='option', priceTick=.2)]
+                def rules(name, meta):
+                    return Instrument(name, meta['kind'], .2, multiplier=200, margin_rate=.12)
+                with client.stream([signal], calendar=calendar, rules=rules) as stream:
+                    stream.reference_minutes = True
+                    class Polls:
+                        stop_event = stream.stop_event
+                        def __iter__(self):
+                            # No mapping yet. An alias must never be sent to the option-chain API.
+                            yield event_for(convert_bar(minute(signal, first-60, 5000), stream.instruments[0], calendar))
+                            yield from stream.poll()
+                            yield from stream.poll()
+                    targets = {str(int((t-START)/60)): 1 for t in (first, following)}
+                    runner = Runner(Targets(), stream.instruments, mode='paper', output_dir=directory,
+                                    params={'symbol': signal, 'targets': targets},
+                                    config=RunConfig(option_execution={'mode': 'time_value_third'}))
+                    self.addCleanup(runner.journal.close)
+                    runner.broker.option_quote = lambda order, day, now: Quote(order.symbol, now, day, 100)
+                    coverage = MarketOptionCoverage(runner)
+                    rolls = []
+                    live = LiveOptionEvents(Polls(), Options({'bars': samples}), signal, Fees(), calendar)
+                    for raw_event in live:
+                        for event in coverage.accept(raw_event, live=True):
+                            if isinstance(event.payload, Roll):
+                                rolls.append(event.payload.contract)
+                            runner.process(event)
+                            live.holding = runner.option_router.holding()
+                    self.assertEqual(rolls, [old, new])
+                    self.assertEqual(observed, [old, new])
+                    self.assertEqual([f['symbol'] for f in runner.broker.fills], calls)
+                    self.assertEqual(runner.option_router.state['source'], new)
+                    self.assertEqual([lot.symbol for lot in runner.broker.lots], calls)
+                    self.assertEqual([s['source_contract'] for s in runner.signals if s.get('target')], [old, new])
+
     def live_minute(self, late, lag=2.372, cancel=False):
         raw, ticker = fixture()
         source = raw['config']['symbol']

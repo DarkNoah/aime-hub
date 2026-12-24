@@ -12,6 +12,7 @@ from threading import Event as StopEvent, Lock
 if __name__ == '__main__':
     sys.path.insert(0, sys.argv[1])
 from quant_sdk.crypto import instrument_from_catalog
+from quant_sdk.data import CONTINUOUS_PREFIXES, NEAR_INDEX_SYMBOLS
 from quant_sdk.hub import event_for
 from quant_sdk.models import Quote
 from quant_sdk import Bar, Fees, HubClient, Instrument, RunConfig, Strategy, TradingCalendar
@@ -60,6 +61,8 @@ class BridgeClient(HubClient):
         return response.get('value')
 
     def request(self, path, *, method='GET', params=None, body=None):
+        if path == '/contracts' and params and params.get('symbol') in NEAR_INDEX_SYMBOLS:
+            params = {**params, 'mapping': 'near_index'}
         if path == '/history' and params:
             params = {**params, 'limit': 5000}
         if path == '/history' and params and params.get('symbol') == self.simulated_symbol:
@@ -240,8 +243,8 @@ def main():
         raise ValueError('Unknown execution model')
     points = execution_model == 'points'
     simulated = execution_model in ('continuous_price', 'points')
-    if execution_model == 'continuous_price' and not config['symbol'].startswith('KQ.m@'):
-        raise ValueError('主连价格模拟仅适用于主连标的')
+    if execution_model == 'continuous_price' and not config['symbol'].startswith(CONTINUOUS_PREFIXES):
+        raise ValueError('连续价格模拟仅适用于主连或近月标的')
     if saved and saved['runner']['manifest']['params'].get('execution_model', 'actual_contract') != execution_model:
         raise ValueError('历史计算口径已变更，请移除后重新添加策略提示')
     stop = StopEvent()
@@ -266,7 +269,7 @@ def main():
             return instrument_from_catalog(symbol, metadata, values['fees'], config.get('crypto', {}))
         if metadata['kind'] == 'stock':
             values['multiplier'] = values['margin_rate'] = 1
-        # This monitor alone treats the main-price series as a synthetic future.
+        # This monitor alone treats the continuous price series as a synthetic future.
         kind = 'future' if simulated and symbol == config['symbol'] else metadata['kind']
         return Instrument(symbol, kind, price_tick=metadata['priceTick'], **values)
 

@@ -1,4 +1,5 @@
 import {
+  continuousFamily,
   isNearIndex,
   type Bar,
   type Engine,
@@ -45,7 +46,7 @@ export async function collectSnapshot(
   engine: Engine,
   config: BacktestInput,
   signal: AbortSignal,
-  skipOptionGaps = false,
+  monitorReplay = false,
   calendar?: CalendarLoader,
 ): Promise<RawSnapshot> {
   const result: RawSnapshot = {
@@ -132,8 +133,10 @@ export async function collectSnapshot(
       !item ||
       item.kind === 'option' ||
       (item.kind === 'continuous' &&
-        !symbol.startsWith('KQ.m@') &&
-        !isNearIndex(symbol))
+        (!continuousFamily(symbol) ||
+          (!monitorReplay &&
+            !symbol.startsWith('KQ.m@') &&
+            !isNearIndex(symbol))))
     )
       throw new Error(`不支持的回测标的：${symbol}`);
     result.instruments[symbol] = item;
@@ -190,7 +193,7 @@ export async function collectSnapshot(
         { engine, symbol, start: String(config.start) },
       );
       const sparse =
-        skipOptionGaps && config.option_execution && symbol === config.symbol;
+        monitorReplay && config.option_execution && symbol === config.symbol;
       if (sparse) request(symbol, 60);
       if (!initial[0]?.underlying && !sparse)
         throw new Error(

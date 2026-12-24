@@ -18,6 +18,7 @@ import sys
 from threading import RLock
 from zoneinfo import ZoneInfo
 
+from .data import CONTINUOUS_PREFIXES
 from .factors import Factor
 
 _LOCK = RLock()
@@ -91,7 +92,7 @@ def summarize_paths(close_paths, reference, *, flat_return=0.0):
 def _future_times(bar, horizon):
     # IM/IF/IH/IC share known daytime sessions. Stay within this trading day:
     # tomorrow's exchange holidays must never be guessed from future prices.
-    symbol = bar.symbol.removeprefix('KQ.m@')
+    symbol = bar.symbol.partition('@')[2] if bar.symbol.startswith(CONTINUOUS_PREFIXES) else bar.symbol
     if not symbol.startswith(('CFFEX.IM', 'CFFEX.IF', 'CFFEX.IH', 'CFFEX.IC')) or bar.duration >= 86400:
         raise ValueError('Provide future_times (bar OPEN epochs) from the exchange calendar for this market')
     zone = ZoneInfo('Asia/Shanghai')

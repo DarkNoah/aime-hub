@@ -8,13 +8,13 @@ from zoneinfo import ZoneInfo
 
 if __name__ == '__main__':
     sys.path.insert(0, sys.argv[1])
-from quant_sdk.data import NEAR_INDEX_SYMBOLS
+from quant_sdk.data import CONTINUOUS_PREFIXES, NEAR_INDEX_SYMBOLS
 from quant_sdk.options import index_chain
 from quant_sdk.crypto import instrument_from_catalog
 from quant_sdk import DataError, Fees, HubClient, Instrument, TradingCalendar
 
 
-def prepare(raw, *, skip_option_gaps=False):
+def prepare(raw, *, monitor_replay=False):
     config = raw['config']
     execution_model = config.get('execution_model', 'actual_contract')
     if execution_model not in ('actual_contract', 'continuous_price', 'points'):
@@ -22,11 +22,12 @@ def prepare(raw, *, skip_option_gaps=False):
     points = execution_model == 'points'
     proxy_symbol = config['symbol'] if execution_model in ('continuous_price', 'points') else None
     if execution_model == 'continuous_price':
-        supported = proxy_symbol.startswith('KQ.m@') or proxy_symbol in NEAR_INDEX_SYMBOLS
+        supported = (proxy_symbol.startswith(CONTINUOUS_PREFIXES) if monitor_replay else
+                     proxy_symbol.startswith('KQ.m@') or proxy_symbol in NEAR_INDEX_SYMBOLS)
         if not supported or raw['instruments'][proxy_symbol]['kind'] != 'continuous':
             raise ValueError('Continuous-price simulation requires a main continuous series or a supported near-month index')
     bars = [bar for bar in raw['bars'] if config['start'] <= bar['time'] < config['end']]
-    if not bars and not (config.get('option_execution') and skip_option_gaps):
+    if not bars and not (config.get('option_execution') and monitor_replay):
         raise ValueError('所选回测区间内没有可用行情，请调整日期或先采集/导入数据')
     supplied = config.get('calendar')
     if supplied is None and raw['engine'] == 'binance':
@@ -38,7 +39,7 @@ def prepare(raw, *, skip_option_gaps=False):
         observations.update((row['stamp'], True) for row in raw.get('option_volume_prefix', ()))
         for symbol, mappings in raw['mappings'].items():
             if symbol != proxy_symbol:
-                observations.update((row['time'] if skip_option_gaps and config.get('option_execution') else max(config['start'], row['time']), True) for row in mappings
+                observations.update((row['time'] if monitor_replay and config.get('option_execution') else max(config['start'], row['time']), True) for row in mappings
                                     if row['time'] < config['end'])
         supplied = {}
         # Only observed bars/mappings need calendar dates. Empty portions of a
@@ -128,7 +129,7 @@ def prepare(raw, *, skip_option_gaps=False):
     symbols = list(dict.fromkeys(filter(None, [config['symbol'], config['benchmark_symbol']])))
     data = FrozenClient().snapshot(symbols, start=config['start'], end=config['end'],
                                   duration=config['duration'], calendar=calendar, rules=rules,
-                                  option_execution=bool(config.get('option_execution')), skip_option_gaps=skip_option_gaps)
+                                  option_execution=bool(config.get('option_execution')), skip_option_gaps=monitor_replay)
     data.metadata.update(engine=raw['engine'], execution_model=execution_model,
                          calendar_source='explicit override' if config.get('calendar') is not None else 'chinese-calendar; weekends excluded')
     if raw['engine'] == 'binance':

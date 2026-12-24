@@ -25,6 +25,7 @@ import {
   ScrollArea,
 } from '@app/plugin-ui';
 import { InstrumentInput } from '../components/instrument-input';
+import { NEAR_PREFIX } from '../../shared';
 import type { PaperAccount } from '../../paper-trading';
 import { MonitorAccountSelect } from './monitor-account-select';
 import type { SignalMonitor } from '../../signal-types';
@@ -73,6 +74,7 @@ export function StrategyPicker({
   }>({});
   const [cryptoRules, setCryptoRules] = useState<CryptoStrategySettings>({});
   const crypto = sourceSymbol.trim().startsWith('BINANCE.');
+  const near = sourceSymbol.trim().startsWith(NEAR_PREFIX);
   const native = simulationEngine === 'tqsdk';
   const available = useOptionAvailability(
     pluginId,
@@ -231,6 +233,10 @@ export function StrategyPicker({
               !optionExecution &&
               sourceSymbol.startsWith('KQ.m@') &&
               '主连按主连价格模拟，不计实际合约价差与换月成本。'}
+            {near &&
+              (optionExecution
+                ? '近月自动换月，新信号按当时的实际合约选期权，已有持仓保留原合约。'
+                : '按近月连续价格模拟，自动换月，不计换月成本。')}
           </DialogDescription>
         </DialogHeader>
         <ScrollArea
@@ -245,7 +251,10 @@ export function StrategyPicker({
               onChange={(value) => {
                 if (value.trim() !== sourceSymbol.trim()) setAccount(undefined);
                 setSourceSymbol(value);
-                if (value.trim().startsWith('BINANCE.'))
+                if (
+                  value.trim().startsWith('BINANCE.') ||
+                  value.trim().startsWith(NEAR_PREFIX)
+                )
                   setSimulationEngine('builtin');
               }}
               onSelect={(item) => {
@@ -270,7 +279,7 @@ export function StrategyPicker({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="builtin">内置模拟</SelectItem>
-                  <SelectItem value="tqsdk" disabled={crypto}>
+                  <SelectItem value="tqsdk" disabled={crypto || near}>
                     天勤 TqSim
                   </SelectItem>
                 </SelectContent>

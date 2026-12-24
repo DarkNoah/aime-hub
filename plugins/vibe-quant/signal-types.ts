@@ -6,7 +6,12 @@ import type {
   TradeRecord,
 } from './strategy-types.js';
 import type { Engine } from './shared.js';
-import { DURATIONS, MONTH_DURATION } from './shared.js';
+import {
+  continuousFamily,
+  DURATIONS,
+  MONTH_DURATION,
+  NEAR_PREFIX,
+} from './shared.js';
 
 /** Strategy parameters set the calculation period independently of chart zoom. */
 export function strategyHintDuration(parameters?: Record<string, unknown>) {
@@ -74,11 +79,15 @@ export function monitorExecutionModel(
     config.execution_model ??
     (isIndexSymbol(config.symbol)
       ? 'points'
-      : config.symbol.startsWith('KQ.m@')
+      : continuousFamily(config.symbol)
         ? 'continuous_price'
         : 'actual_contract')
   );
 }
+export function continuousPriceLabel(symbol: string) {
+  return symbol.startsWith(NEAR_PREFIX) ? '近月价格模拟' : '主连价格模拟';
+}
+
 export const indexSymbolPattern = /^(SSE\.000|SZSE\.399)/;
 export function isIndexSymbol(symbol: string) {
   return indexSymbolPattern.test(symbol);

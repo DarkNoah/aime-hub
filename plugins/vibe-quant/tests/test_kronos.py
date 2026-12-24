@@ -74,7 +74,8 @@ class KronosTests(unittest.TestCase):
         bar = bars()[-1]
         at = lambda clock: datetime.fromisoformat('2026-10-28T'+clock+'+08:00').timestamp()
         last = replace(bar, time=at('11:29:00'), end_time=at('11:30:00'))
-        self.assertEqual(_future_times(last, 2), (at('13:00:00'), at('13:01:00')))
+        for symbol in (last.symbol, 'KQ.m@CFFEX.IM', 'NEAR@CFFEX.IM'):
+            self.assertEqual(_future_times(replace(last, symbol=symbol), 2), (at('13:00:00'), at('13:01:00')))
         last = replace(bar, time=at('14:59:00'), end_time=at('15:00:00'))
         self.assertIsNone(_future_times(last, 2))
         with self.assertRaisesRegex(ValueError, 'exchange calendar'):

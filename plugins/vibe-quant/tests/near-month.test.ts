@@ -12,10 +12,19 @@ import {
 import { MarketStore } from '../server/clickhouse.js';
 import { parseConfig } from '../server/config.js';
 import { StateStore } from '../server/state-store.js';
+import { strategyDataRoutes } from '../server/sdk/routes.js';
 import { StrategyFeed } from '../server/sdk/feed.js';
 import { historicalInstrument, searchTerms } from '../server/symbols.js';
 import { mainFutureSymbol } from '../server/paper-trading/main-future.js';
 import type { PaperMarket } from '../server/paper-trading/orders.js';
+import { monitorNearMappings } from '../server/strategies/near-index.js';
+import { hasOptionProduct } from '../server/strategies/option-chain.js';
+import { TradeCalendar } from '../server/trades/calendar.js';
+import { midnight } from '../server/trades/types.js';
+import {
+  continuousPriceLabel,
+  monitorExecutionModel,
+} from '../signal-types.js';
 import { indexOptionSeries } from '../option-families.js';
 
 const near = 'NEAR@CFFEX.IM';
@@ -84,6 +93,126 @@ test('near month resolves only fresh dated quotes of the same family, independen
       /PAPER_UNTRADEABLE/,
     );
   }
+});
+
+test('near monitor history uses each trading day, including delayed delivery, even before the first quote', async () => {
+  const dates = ['2026-06-18', '2026-06-22', '2026-06-23', '2026-06-24'];
+  const start = midnight(dates[0]) + 570 * 60;
+  const end = midnight(dates[3]) + 600 * 60;
+  const store = {
+    table: (name: string) => name,
+    rows: async (sql: string, params: Record<string, string>) => {
+      if (sql.includes('FROM quotes FINAL'))
+        return [
+          { first: start, contract: 'CFFEX.IM2606' },
+          { first: midnight(dates[1]) + 570 * 60, contract: 'CFFEX.IF2606' },
+          { first: midnight(dates[3]) + 571 * 60, contract: 'CFFEX.IM2607' },
+        ];
+      assert.match(sql, /FROM bars FINAL/);
+      assert.equal(params.symbol, near);
+      assert.equal(params.start, String(start));
+      return dates.map((day) => ({ first: midnight(day) + 570 * 60 }));
+    },
+  } as unknown as MarketStore;
+  const signal = new AbortController().signal;
+  assert.deepEqual(
+    await monitorNearMappings(
+      store,
+      'tqsdk',
+      near,
+      start,
+      end,
+      signal,
+      async () => new TradeCalendar(dates),
+    ),
+    [
+      { time: start, underlying: 'CFFEX.IM2606' },
+      { time: midnight('2026-06-23'), underlying: 'CFFEX.IM2607' },
+    ],
+  );
+  assert.deepEqual(
+    await monitorNearMappings(
+      store,
+      'tqsdk',
+      near,
+      start,
+      end,
+      signal,
+      async () => {
+        throw new Error('offline');
+      },
+    ),
+    [
+      { time: start, underlying: 'CFFEX.IM2606' },
+      { time: midnight(dates[1]), underlying: '' },
+      { time: midnight(dates[3]) + 571 * 60, underlying: 'CFFEX.IM2607' },
+    ],
+  );
+});
+
+test('commodity near monitors detect options by dated family and keep weighted indices unsupported', async () => {
+  const symbol = 'NEAR@SHFE.cu';
+  assert.equal(monitorExecutionModel({ symbol }), 'continuous_price');
+  assert.equal(continuousPriceLabel(symbol), '近月价格模拟');
+  assert.equal(continuousPriceLabel(main), '主连价格模拟');
+  const store = {
+    table: (name: string) => name,
+    rows: async (_sql: string, params: Record<string, string>) =>
+      params.family === 'SHFE.cu' ? [{}] : [],
+  } as unknown as MarketStore;
+  assert.equal(await hasOptionProduct(store, 'tqsdk', symbol), true);
+  assert.equal(await hasOptionProduct(store, 'tqsdk', 'KQ.i@SHFE.cu'), false);
+});
+
+test('near monitor follows the new dated feed without leasing expired deliveries', async () => {
+  const actual = 'CFFEX.IM2611';
+  const quote = (symbol: string, underlying = '') =>
+    ({ symbol, underlying }) as Quote;
+  const next = 'CFFEX.IM2612';
+  const feed = new StrategyFeed();
+  const leases: string[][] = [];
+  const routes = strategyDataRoutes(
+    () =>
+      ({
+        config: { engine: 'tqsdk' },
+        feed,
+        status: () => ({ state: 'syncing' }),
+        state: {
+          instrument: async (_engine: string, symbol: string) => ({
+            ...historicalInstrument(symbol),
+            historyOnly: false,
+          }),
+        },
+        store: { quotes: async () => [quote(near, actual)] },
+        subscriptions: {
+          retain: async (_owner: string, _id: string, symbols: string[]) => {
+            leases.push(symbols);
+            return symbols.length === 1;
+          },
+        },
+      }) as unknown as ReturnType<Parameters<typeof strategyDataRoutes>[0]>,
+  );
+  const response = await routes.request('/sessions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ symbols: [near] }),
+  });
+  assert.equal(response.status, 201);
+  const session = await response.json();
+  const poll = async (cursor: string) =>
+    (
+      await routes.request(`/sessions/${session.id}/events?cursor=${cursor}`)
+    ).json();
+  feed.publish({ quotes: [quote(near, next), quote(next)], bars: [] });
+  const rolled = await poll(session.cursor);
+  assert.equal(rolled.batches[0].quotes[1].symbol, next);
+  feed.publish({ quotes: [quote(actual), quote(next)], bars: [] });
+  const following = await poll(rolled.cursor);
+  assert.deepEqual(
+    following.batches[0].quotes.map((q: Quote) => q.symbol),
+    [next],
+  );
+  assert.deepEqual(leases, [[near], [near], [near]]);
 });
 
 test('a near-month feed includes only its observed contract and does not follow the main quote', () => {

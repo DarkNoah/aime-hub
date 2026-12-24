@@ -12,6 +12,7 @@ import type { PluginHttpEnv } from '@app/plugin-sdk/server';
 import {
   continuousFamily,
   isNearIndex,
+  NEAR_PREFIX,
   DURATIONS,
   type Bar,
   type SyncStatus,
@@ -24,6 +25,7 @@ import {
   optionChain,
   optionVolumePrefix,
 } from '../strategies/option-chain.js';
+import { monitorNearMappings } from '../strategies/near-index.js';
 import { historicalInstrument, supports } from '../symbols.js';
 import type { StrategyFeed } from './feed.js';
 import type { StrategySubscriptions } from './subscriptions.js';
@@ -48,7 +50,7 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
   const api = new Hono<PluginHttpEnv>();
   const sessions = new Map<
     string,
-    { owner: string; symbols: Set<string>; expires: number }
+    { owner: string; symbols: Set<string>; near?: string; expires: number }
   >();
   const pending = new Map<string, number>();
   async function retain(owner: string, id: string, symbols: string[]) {
@@ -257,7 +259,10 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
     if (
       parsed.data.execution_model === 'continuous_price' &&
       (item.kind !== 'continuous' ||
-        (!symbol.startsWith('KQ.m@') && !isNearIndex(symbol)))
+        !continuousFamily(symbol) ||
+        (!symbol.startsWith('KQ.m@') &&
+          !isNearIndex(symbol) &&
+          !supports(config.engine, item)))
     )
       return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
     const bars = (
@@ -266,6 +271,7 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
         before: Math.ceil(before),
         limit,
         ...(item.kind === 'option' ||
+        isNearIndex(symbol) ||
         ['continuous_price', 'points'].includes(
           parsed.data.execution_model ?? '',
         )
@@ -295,7 +301,7 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
       start: number | null;
       end: number | null;
     }>(
-      `SELECT minOrNull(time) AS start, maxOrNull(time) AS end FROM ${store.table('bars')} FINAL
+      `SELECT toFloat64(minOrNull(time)) AS start, toFloat64(maxOrNull(time)) AS end FROM ${store.table('bars')} FINAL
        WHERE engine={engine:String} AND symbol={symbol:String} AND duration={duration:UInt32}`,
       {
         engine: config.engine,
@@ -312,6 +318,7 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
     const parsed = z
       .object({
         symbol: symbolSchema,
+        mapping: z.literal('near_index').optional(),
         from: z.coerce.number().finite().nonnegative(),
         to: z.coerce.number().finite().positive(),
         after: z.coerce.number().finite().optional(),
@@ -324,6 +331,26 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
     const item = await state.instrument(config.engine, symbol);
     if (item?.kind !== 'continuous' || !continuousFamily(symbol))
       return c.json({ code: 'UNSUPPORTED_INSTRUMENT' }, 400);
+    if (
+      parsed.data.mapping === 'near_index' &&
+      isNearIndex(symbol) &&
+      after === undefined
+    ) {
+      const mappings = await monitorNearMappings(
+        store,
+        config.engine,
+        symbol,
+        from,
+        to,
+        c.req.raw.signal,
+      );
+      return c.json({
+        mappings,
+        next: null,
+        dataPolicy:
+          'front month by adjusted delivery date or same-day observed quote',
+      });
+    }
     const rows = await store.rows<{ time: number; underlying: string }>(
       `SELECT time, underlying FROM ${store.table('quotes')} FINAL
        WHERE engine = {engine:String} AND symbol = {symbol:String}
@@ -400,12 +427,19 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
         if (contract?.kind === 'future' && !contract.expired)
           retained.add(contract.symbol);
       }
+      // The collector already subscribes to the dated future for a near alias.
+      // Keep it in the feed filter, without leasing every past delivery forever.
+      const near =
+        symbols.length === 1 && symbols[0].startsWith(NEAR_PREFIX)
+          ? symbols[0]
+          : undefined;
       const id = randomUUID();
-      if (!(await retain(owner, id, [...retained])))
+      if (!(await retain(owner, id, near ? [near] : [...retained])))
         return c.json({ code: 'SUBSCRIPTION_LIMIT' }, 409);
       sessions.set(id, {
         owner,
         symbols: retained,
+        near,
         expires: Date.now() + 120_000,
       });
       return c.json(
@@ -445,7 +479,24 @@ export function strategyDataRoutes(get: (symbol?: string) => Dependencies) {
         },
         409,
       );
-    if (!(await retain(session.owner, c.req.param('id'), [...symbols])))
+    const { near } = session;
+    if (near) {
+      for (const batch of result.batches) {
+        for (const quote of batch.quotes) {
+          if (quote.symbol !== near || !quote.underlying) continue;
+          symbols.clear();
+          symbols.add(near);
+          symbols.add(quote.underlying);
+        }
+      }
+    }
+    if (
+      !(await retain(
+        session.owner,
+        c.req.param('id'),
+        near ? [near] : [...symbols],
+      ))
+    )
       return c.json({ code: 'SUBSCRIPTION_LIMIT' }, 409);
     session.symbols = symbols;
     session.expires = Date.now() + 120_000;

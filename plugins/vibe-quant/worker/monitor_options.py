@@ -5,6 +5,7 @@ from time import monotonic, time
 from zoneinfo import ZoneInfo
 
 from quant_sdk import Bar
+from quant_sdk.data import CONTINUOUS_PREFIXES
 from quant_sdk.hub import DataError, event_for, option_bars
 from quant_sdk.models import InstrumentUpdate, Quote, Roll
 from quant_sdk.options import catalog_option, index_reference, index_chain
@@ -143,7 +144,7 @@ class LiveOptionEvents:
         self.fees, self.calendar = fees, calendar
         self.retained = retained
         self.holding = False
-        self.actual = None if signal.startswith('KQ.m@') else signal
+        self.actual = None if signal.startswith(CONTINUOUS_PREFIXES) else signal
         self.catalog_key = None
         self.refresh_at = 0
         self.items = {}

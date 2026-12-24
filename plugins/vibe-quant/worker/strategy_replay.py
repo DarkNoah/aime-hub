@@ -37,7 +37,7 @@ def replay(directory):
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     strategy = resolve_strategy(module, Strategy)()
-    dataset = prepare(raw, skip_option_gaps=True)
+    dataset = prepare(raw, monitor_replay=True)
     output = Output(saved.get('overlay') if saved else None)
     signals = SignalOutput(output, float('-inf'), saved.get('targets') if saved else None,
                            saved.get('risk_times') if saved else None)

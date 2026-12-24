@@ -81,9 +81,11 @@ test('monitor creation uses shared strategies and enforces administrator, versio
         groups: async (owner) => (owner === 'alice' ? [account, crypto] : []),
       },
       state: {
-        instrument: async () => ({
-          symbol: actual,
-          kind: 'future',
+        instrument: async (_engine: string, symbol: string) => ({
+          symbol,
+          kind: symbol.includes('@') ? 'continuous' : 'future',
+          volumeMultiple:
+            symbol.endsWith('.IH') || symbol.endsWith('.IF') ? 300 : 200,
           exchange: 'CFFEX',
           expired: false,
         }),
@@ -225,6 +227,57 @@ test('monitor creation uses shared strategies and enforces administrator, versio
   assert.equal(monitorExecutionModel(optionConfig), 'actual_contract');
   assert.equal(
     (await request({ ...optionMonitor, simulation_engine: 'tqsdk' })).status,
+    400,
+  );
+  for (const product of ['IM', 'IF', 'IH']) {
+    const symbol = 'NEAR@CFFEX.' + product;
+    const near = {
+      version_id: value.version_id,
+      simulation_engine: 'builtin',
+      symbol,
+      display_symbol: symbol,
+      paper_account_id: account.id,
+    };
+    for (const extra of [
+      {},
+      { execution_model: 'continuous_price' },
+      { option_execution },
+    ]) {
+      const response = await request({ ...near, ...extra });
+      assert.equal(response.status, 201, await response.text());
+      const created = (calls.at(-2) as unknown[])[4] as ReturnType<
+        typeof config
+      >;
+      assert.equal(created.symbol, symbol);
+      assert.equal(created.display_symbol, symbol);
+      assert.equal(created.rules.multiplier, product === 'IM' ? 200 : 300);
+      assert.equal(created.paper_account_id, account.id);
+      assert.equal(
+        monitorExecutionModel(created),
+        extra.option_execution ? 'actual_contract' : 'continuous_price',
+      );
+      assert.equal(
+        created.option_execution?.mode,
+        extra.option_execution ? 'time_value_third' : undefined,
+      );
+    }
+    assert.equal(
+      (await request({ ...near, simulation_engine: 'tqsdk' })).status,
+      400,
+    );
+    assert.equal(
+      (
+        await request({
+          ...near,
+          option_execution,
+          execution_model: 'continuous_price',
+        })
+      ).status,
+      400,
+    );
+  }
+  assert.equal(
+    (await request({ ...value, symbol: 'KQ.i@CFFEX.IM' })).status,
     400,
   );
   const current = {
@@ -629,6 +682,8 @@ for (const [monitorSymbol, executionModel] of [
   ['BINANCE.BTCUSDT-PERP', 'actual_contract'],
   ['KQ.m@CFFEX.IM', 'actual_contract'],
   ['KQ.m@CFFEX.IM', 'continuous_price'],
+  ['NEAR@CFFEX.IM', 'continuous_price'],
+  ['NEAR@CFFEX.IM', 'actual_contract'],
   ['SSE.000852', 'points'],
   ['SZSE.399006', 'points'],
 ] as const)
@@ -786,7 +841,7 @@ class Signals(Strategy):
                       : {}),
                     kind: perpetual
                       ? 'crypto'
-                      : path.includes('KQ')
+                      : path.includes('KQ') || path.includes('NEAR')
                         ? 'continuous'
                         : points
                           ? 'stock'
@@ -819,6 +874,11 @@ class Signals(Strategy):
                     false,
                     'main-price simulation never requires actual mapping',
                   );
+                  if (monitorSymbol.startsWith('NEAR@'))
+                    assert.equal(
+                      (message.params as { mapping: string }).mapping,
+                      'near_index',
+                    );
                   return {
                     mappings: [{ time: start - 86400, underlying: actual }],
                     next: null,

@@ -26,7 +26,10 @@ import {
 } from '@app/plugin-ui';
 import { Loader2, LocateFixed } from 'lucide-react';
 import { toast } from 'sonner';
-import { monitorExecutionModel } from '../../signal-types';
+import {
+  continuousPriceLabel,
+  monitorExecutionModel,
+} from '../../signal-types';
 import type { MarketStrategyHint } from '../../signal-types';
 import type { SignalHistoryPage } from '../../signal-history';
 import type { OpenTrade, Trade } from '../../strategy-types';
@@ -345,8 +348,10 @@ export function HintPerformance({
             )}
             {monitorExecutionModel(item.config) === 'continuous_price' && (
               <p>
-                <Badge variant="secondary">主连价格模拟</Badge>{' '}
-                入场、离场和持仓按主连价格模拟，不代表实际合约成交，不计合约价差与换月成本。
+                <Badge variant="secondary">
+                  {continuousPriceLabel(item.config.symbol)}
+                </Badge>{' '}
+                入场、离场和持仓按信号标的的连续价格模拟，不计实际合约价差与换月成本。
               </p>
             )}
             {points && (

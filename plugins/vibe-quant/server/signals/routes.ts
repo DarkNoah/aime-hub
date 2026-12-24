@@ -12,6 +12,7 @@ import {
   strategyNotificationsSchema,
   strategyNotifications,
 } from '../../strategy-notifications.js';
+import { continuousFamily, NEAR_PREFIX } from '../../shared.js';
 import { supports } from '../symbols.js';
 import type { MonitorStore } from './store.js';
 import type { PaperStrategyStore } from '../paper-strategies/store.js';
@@ -336,10 +337,9 @@ export function signalRoutes(
         (isIndexSymbol(item.symbol) &&
           executionModel !== 'points' &&
           !parsed.data.option_execution) ||
-        (executionModel === 'continuous_price' &&
-          (item.kind !== 'continuous' || !item.symbol.startsWith('KQ.m@'))) ||
+        (executionModel === 'continuous_price' && item.kind !== 'continuous') ||
         !supports(engine, item) ||
-        (item.kind === 'continuous' && !item.symbol.startsWith('KQ.m@')))
+        (item.kind === 'continuous' && !continuousFamily(item.symbol)))
     )
       throw new StrategyError('UNSUPPORTED_INSTRUMENT');
     const stock = item?.kind === 'stock';
@@ -361,7 +361,11 @@ export function signalRoutes(
       );
     }
     const rules = parsed.data.rules ?? {
-      multiplier: stock ? 1 : 200,
+      multiplier: stock
+        ? 1
+        : item?.symbol.startsWith(NEAR_PREFIX)
+          ? (item.volumeMultiple ?? 200)
+          : 200,
       margin_rate: stock ? 1 : 0.12,
       lot_size: stock ? 100 : 1,
       t_plus_one: stock,

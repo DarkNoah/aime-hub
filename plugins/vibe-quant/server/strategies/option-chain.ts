@@ -1,4 +1,8 @@
-import type { Engine, Instrument } from '../../shared.js';
+import {
+  continuousFamily,
+  type Engine,
+  type Instrument,
+} from '../../shared.js';
 import type { MarketStore } from '../clickhouse.js';
 import { historicalInstrument } from '../symbols.js';
 import { indexOptionSeries } from '../../option-families.js';
@@ -9,14 +13,14 @@ export async function hasOptionProduct(
   source: string,
 ) {
   if (indexOptionSeries(source)) return true;
-  const main = source.startsWith('KQ.m@') ? source.slice(5) : '';
+  const family = continuousFamily(source) ?? '';
   const rows = await store.rows(
     `SELECT 1 FROM ${store.table('quant_instruments')} FINAL
      WHERE engine={engine:String} AND JSONExtractString(metadata,'kind')='option'
        AND (JSONExtractString(metadata,'underlying')={source:String} OR
-         ({main:String} != '' AND replaceRegexpOne(JSONExtractString(metadata,'underlying'), '[0-9]+$', '')={main:String}))
+         ({family:String} != '' AND replaceRegexpOne(JSONExtractString(metadata,'underlying'), '[0-9]+$', '')={family:String}))
      LIMIT 1`,
-    { engine, source, main },
+    { engine, source, family },
   );
   return rows.length > 0;
 }

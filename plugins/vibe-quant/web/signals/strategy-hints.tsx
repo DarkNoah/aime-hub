@@ -30,7 +30,11 @@ import {
 import type { Instrument } from '../../shared';
 import { durationLabel } from '../../shared';
 import type { MarketStrategyHint, SignalMonitor } from '../../signal-types';
-import { monitorExecutionModel, monitorPaperEnabled } from '../../signal-types';
+import {
+  continuousPriceLabel,
+  monitorExecutionModel,
+  monitorPaperEnabled,
+} from '../../signal-types';
 import { StrategyPicker } from './strategy-picker';
 import { strategyNotifications } from '../../strategy-notifications';
 import { StrategyNotificationSettings } from './notification-settings';
@@ -125,7 +129,7 @@ export function StrategyHints({
                 >
                   <span
                     className="min-w-0 flex-1 truncate pr-2 text-xs font-medium"
-                    title={`${item.strategy_name} · ${runVersionName(item)} · ${durationLabel(item.config.duration)}${monitorExecutionModel(item.config) === 'points' ? ' · 点数模拟' : monitorExecutionModel(item.config) === 'continuous_price' ? ' · 主连价格模拟' : ''}`}
+                    title={`${item.strategy_name} · ${runVersionName(item)} · ${durationLabel(item.config.duration)}${monitorExecutionModel(item.config) === 'points' ? ' · 点数模拟' : monitorExecutionModel(item.config) === 'continuous_price' ? ` · ${continuousPriceLabel(item.config.symbol)}` : ''}`}
                   >
                     {item.strategy_name} · {runVersionName(item)} ·{' '}
                     {item.config.symbol}
@@ -325,7 +329,7 @@ function HintSettings({
             {item.config.symbol} · {runVersionName(item)} ·{' '}
             {durationLabel(item.config.duration)}
             {monitorExecutionModel(item.config) === 'continuous_price' &&
-              ' · 主连价格模拟'}
+              ` · ${continuousPriceLabel(item.config.symbol)}`}
             {monitorExecutionModel(item.config) === 'points' && ' · 点数模拟'}
             {item.config.paper_account_name &&
               ` · 模拟账户「${item.config.paper_account_name}」${monitorPaperEnabled(item.config) ? '（已开启）' : '（已关闭）'}`}

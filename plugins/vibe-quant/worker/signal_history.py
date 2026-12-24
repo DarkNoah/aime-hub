@@ -1,13 +1,31 @@
 """Paged full-history replay and compact incremental monitor performance."""
+from dataclasses import replace
 from heapq import merge
 from time import monotonic
 from quant_sdk import Bar
+from quant_sdk.data import NEAR_INDEX_SYMBOLS
 from quant_sdk.models import Roll
 from quant_sdk.hub import DataError, convert_bar, event_for, three_minute, mapped_future
 from quant_sdk.metrics import summarize
 from quant_sdk.point_metrics import summarize_points
 from position_valuation import open_valuation
 from monitor_options import instruments as option_instruments, option_bars
+
+
+def near_execution_events(events, symbol):
+    """Prefer the dated close, then the same minute of its unadjusted near leg."""
+    contract = None
+    last_close = None
+    for event in events:
+        value = event.payload
+        if isinstance(value, Roll):
+            contract, last_close = value.contract, None
+        elif contract and value.duration == 60:
+            if value.symbol == contract:
+                last_close = value.end_time
+            elif value.symbol == symbol and last_close != value.end_time:
+                yield event_for(replace(value, symbol=contract))
+        yield event
 
 
 def history_events(client, runner, symbol, duration, start, end, calendar, rules):
@@ -17,21 +35,27 @@ def history_events(client, runner, symbol, duration, start, end, calendar, rules
     requests = {(symbol, duration): (start, end)}
     rolls = []
     router = getattr(runner, 'option_router', None)
-    if item.tradable or router:
+    near = item.kind == 'continuous' and symbol in NEAR_INDEX_SYMBOLS
+    if item.tradable or router or near:
         requests[(symbol, 60)] = (start, end)
     if item.kind == 'continuous':
         mappings = list(client.contracts(symbol, start, end))
-        if (not mappings or mappings[0]['time'] > start) and not router:
+        if not near and (not mappings or mappings[0]['time'] > start) and not router:
             raise DataError(f'No observed contract mapping at start for {symbol}')
         for mapping in mappings:
             contract = mapping['underlying']
-            mapped = mapped_future(client, contract, rules, bool(router))
+            mapped = mapped_future(client, contract, rules, bool(router) or near)
             lower = max(start, mapping['time'])
             if mapped:
                 runner.data._instruments[contract] = mapped
                 # Retain exit bars across a rollover.
                 prior = requests.get((contract, 60), (lower, end))
                 requests[(contract, 60)] = (min(prior[0], lower), end)
+            elif near and contract:
+                # Older deliveries can predate the catalog. Only the unadjusted
+                # near minutes from this contract's own leg can stand in for it.
+                runner.data._instruments[contract] = rules(
+                    contract, {'symbol': contract, 'kind': 'future', 'priceTick': item.price_tick})
             else:
                 contract = ''
             observed_at = mapping['time'] if router else lower
@@ -75,7 +99,7 @@ def history_events(client, runner, symbol, duration, start, end, calendar, rules
                 yield event_for(bar)
         if period == 180 and (value := three_minute(group.values())):
             yield event_for(value)
-        if not count and not router and period == 60 and instrument.tradable and bounds[1] - bounds[0] >= 60:
+        if not count and not router and not near and period == 60 and instrument.tradable and bounds[1] - bounds[0] >= 60:
             raise DataError(f'Missing execution history for {name}')
     def order(event):
         return (event.available_at, 0 if isinstance(event.payload, Roll) else
@@ -86,6 +110,8 @@ def history_events(client, runner, symbol, duration, start, end, calendar, rules
     if options:
         streams.append((event_for(bar) for bar in option_bars(client, options, start, end, calendar)))
     merged = merge(*streams, key=order)
+    if near:
+        merged = near_execution_events(merged, symbol)
     if router:
         yield from merged
         return

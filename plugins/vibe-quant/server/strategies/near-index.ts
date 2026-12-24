@@ -1,7 +1,13 @@
-import type { Bar, Instrument } from '../../shared.js';
+import {
+  NEAR_PREFIX,
+  type Bar,
+  type Engine,
+  type Instrument,
+} from '../../shared.js';
 import { nearIndexResolver, type CalendarLoader } from '../near-index.js';
 import { dateAt, midnight } from '../trades/types.js';
 import { historicalInstrument } from '../symbols.js';
+import type { MarketStore } from '../clickhouse.js';
 import type { RawSnapshot } from './snapshot.js';
 import { MAX_BACKTEST_BARS } from './limits.js';
 
@@ -55,6 +61,76 @@ export async function nearLegs(
   if (!legs.length)
     throw new Error(`${item.symbol} 在所选回测区间内没有已收盘的近月分钟线`);
   return legs;
+}
+
+// A newly subscribed near series can include minutes before the first saved quote.
+// Resolve only days with closed bars and avoid paging through every historical tick.
+export async function monitorNearMappings(
+  store: MarketStore,
+  engine: Engine,
+  symbol: string,
+  start: number,
+  end: number,
+  signal: AbortSignal,
+  calendar?: CalendarLoader,
+) {
+  const days = await store.rows<{ first: number }>(
+    `SELECT toFloat64(min(time)) AS first FROM ${store.table('bars')} FINAL
+     WHERE engine={engine:String} AND symbol={symbol:String} AND duration=60
+       AND time >= {start:Float64} AND time + 60 <= {end:Float64}
+     GROUP BY intDiv(time + 28800, 86400) ORDER BY first`,
+    { engine, symbol, start: String(start), end: String(end) },
+  );
+  const mappings: { time: number; underlying: string }[] = [];
+  if (!days.length) return mappings;
+  const resolve = await nearIndexResolver(
+    symbol,
+    undefined,
+    signal,
+    Date.now() / 1000,
+    calendar,
+  );
+  const sessions = days.map(({ first }) => ({ first, date: dateAt(first) }));
+  // A missing calendar day must not extend yesterday's contract across expiry.
+  // Only trust a dated quote from that session, from its observation onward.
+  const observed = new Map<string, { time: number; underlying: string }>();
+  if (sessions.some(({ date }) => resolve(date) === undefined)) {
+    const family = symbol.slice(NEAR_PREFIX.length);
+    const rows = await store.rows<{ first: number; contract: string }>(
+      `SELECT min(time) AS first, argMin(underlying, time) AS contract
+       FROM ${store.table('quotes')} FINAL
+       WHERE engine={engine:String} AND symbol={symbol:String}
+         AND time >= {start:Float64} AND time < {end:Float64} AND underlying != ''
+       GROUP BY intDiv(toUInt64(time) + 28800, 86400)`,
+      {
+        engine,
+        symbol,
+        start: String(midnight(sessions[0].date)),
+        end: String(end),
+      },
+    );
+    for (const { first, contract } of rows) {
+      if (
+        contract.startsWith(family) &&
+        /^\d{2}(0[1-9]|1[0-2])$/.test(contract.slice(family.length))
+      )
+        observed.set(dateAt(first), { time: first, underlying: contract });
+    }
+  }
+  const add = (time: number, underlying: string) => {
+    if (mappings.at(-1)?.underlying !== underlying)
+      mappings.push({ time, underlying });
+  };
+  for (const { date, first } of sessions) {
+    const time = Math.max(start, midnight(date));
+    const contract = resolve(date);
+    const quote = contract === undefined ? observed.get(date) : undefined;
+    if (quote) {
+      if (quote.time >= first + 60) add(time, '');
+      add(Math.max(time, quote.time), quote.underlying);
+    } else add(time, contract ?? '');
+  }
+  return mappings;
 }
 
 export function nearContractInstrument(
