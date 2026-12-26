@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import {
@@ -45,11 +45,12 @@ import { knowledgeError } from './errors';
 
 export function KnowledgeDocuments({
   base,
-  compact = false,
+  sidebar,
 }: {
   base: KnowledgeBase;
-  compact?: boolean;
+  sidebar?: { badges: ReactNode; actions: ReactNode; hideTitle: boolean };
 }) {
+  const compact = !!sidebar;
   const { t } = useTranslation();
   const locked = knowledgeLocked(base) || !base.canEditDocuments;
   const [docs, setDocs] = useState<KnowledgeDocument[]>([]);
@@ -213,13 +214,26 @@ export function KnowledgeDocuments({
     }
   }
   return (
-    <div className="min-w-0 space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 space-y-2">
+    <div
+      className={cn(
+        'min-w-0',
+        compact
+          ? '@container/docs space-y-3 [overflow-wrap:anywhere] [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:whitespace-normal'
+          : 'space-y-5',
+      )}
+    >
+      <div
+        className={cn(
+          'flex flex-wrap justify-between',
+          compact ? 'items-center gap-2' : 'items-start gap-3',
+        )}
+      >
+        <div className={cn('min-w-0 space-y-2', compact && 'w-full')}>
           <h2
             className={cn(
               'break-words font-semibold',
               compact ? 'text-base' : 'text-xl',
+              sidebar?.hideTitle && 'sr-only',
             )}
           >
             {base.name}
@@ -227,17 +241,30 @@ export function KnowledgeDocuments({
           <p className="text-sm text-muted-foreground">
             {base.description || t('knowledge.documentsHint')}
           </p>
-          <Badge variant="outline">
-            {base.embeddingModel ? t('knowledge.hybrid') : t('knowledge.bm25')}
-          </Badge>
-          {!base.enabled && (
-            <Badge variant="secondary" className="ml-2">
-              {t('knowledge.disabled')}
+          <div
+            className={cn(
+              'flex flex-wrap items-center',
+              compact ? 'gap-1' : 'gap-2',
+            )}
+          >
+            <Badge variant="outline">
+              {base.embeddingModel
+                ? t('knowledge.hybrid')
+                : t('knowledge.bm25')}
             </Badge>
-          )}
+            {!base.enabled && (
+              <Badge variant="secondary">{t('knowledge.disabled')}</Badge>
+            )}
+            {sidebar?.badges}
+          </div>
         </div>
+        {sidebar?.actions}
         {base.canEditDocuments && (
-          <Button onClick={() => setImporting(true)} disabled={locked}>
+          <Button
+            size={compact ? 'sm' : 'default'}
+            onClick={() => setImporting(true)}
+            disabled={locked}
+          >
             <Plus />
             {t('knowledge.import')}
           </Button>
@@ -289,7 +316,13 @@ export function KnowledgeDocuments({
         }}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList className="shrink-0">
+          <TabsList
+            className={cn(
+              'shrink-0',
+              compact &&
+                '@max-[13rem]/docs:w-full @max-[13rem]/docs:[&>button]:px-1 @max-[13rem]/docs:[&>button]:text-xs',
+            )}
+          >
             <TabsTrigger value="documents">
               {t('knowledge.documents')}
             </TabsTrigger>
@@ -318,7 +351,12 @@ export function KnowledgeDocuments({
               role="group"
               aria-label={t('knowledge.tagFilters')}
             >
-              <div className="flex items-center justify-between gap-2">
+              <div
+                className={cn(
+                  'flex items-center justify-between gap-2',
+                  compact && 'flex-wrap',
+                )}
+              >
                 <span className="text-sm font-medium">
                   {t('knowledge.tagFilters')}
                 </span>
@@ -349,7 +387,11 @@ export function KnowledgeDocuments({
                       key={value}
                       type="button"
                       size="sm"
-                      className="h-7 rounded-full px-3 text-xs"
+                      className={cn(
+                        'h-7 rounded-full px-3 text-xs',
+                        compact &&
+                          'h-auto min-h-7 max-w-full py-1 whitespace-normal',
+                      )}
                       variant={
                         filterTags[dimension]?.includes(value)
                           ? 'secondary'
@@ -408,13 +450,13 @@ export function KnowledgeDocuments({
               className={compact ? undefined : 'h-[min(58vh,650px)]'}
               viewportProps={{ className: '[&>div]:block!' }}
             >
-              <div className="space-y-2 pr-3">
+              <div className={cn('space-y-2', !compact && 'pr-3')}>
                 {docs.map((d) => (
                   <div
                     key={d.id}
                     className={cn(
-                      'grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-lg border p-4',
-                      !compact && 'sm:flex',
+                      'grid grid-cols-[auto_minmax(0,1fr)] items-start rounded-lg border',
+                      compact ? 'gap-2 p-2 @sm/docs:p-3' : 'gap-3 p-4 sm:flex',
                     )}
                   >
                     {d.sourceType === 'url' ? (
@@ -464,7 +506,15 @@ export function KnowledgeDocuments({
                         </p>
                       )}
                     </div>
-                    <div className="col-span-2 flex flex-wrap items-center justify-end gap-1">
+                    <div
+                      className={cn(
+                        'col-span-2 flex flex-wrap items-center justify-end gap-1',
+                        compact &&
+                          base.canEditDocuments &&
+                          !d.deletedAt &&
+                          '@max-[14.5rem]/docs:grid @max-[14.5rem]/docs:grid-cols-3 @max-[14.5rem]/docs:justify-items-center',
+                      )}
+                    >
                       <Button
                         size="icon-sm"
                         variant="ghost"
@@ -494,7 +544,13 @@ export function KnowledgeDocuments({
                         </Button>
                       )}
                       {base.canEditDocuments && !d.deletedAt && (
-                        <div className="flex shrink-0 flex-wrap items-center gap-1">
+                        <div
+                          className={
+                            compact
+                              ? 'contents'
+                              : 'flex shrink-0 flex-wrap items-center gap-1'
+                          }
+                        >
                           <Switch
                             checked={d.enabled}
                             disabled={

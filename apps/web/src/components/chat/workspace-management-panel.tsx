@@ -9,11 +9,13 @@ export function WorkspaceManagementPanel({
   title,
   icon: Icon,
   onClose,
+  scrollable = true,
   children,
 }: {
   title: string;
   icon: LucideIcon;
   onClose: () => void;
+  scrollable?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -37,28 +39,30 @@ export function WorkspaceManagementPanel({
           <PanelRightClose className="size-4" aria-hidden="true" />
         </Button>
       </header>
-      <ScrollArea
-        className="min-h-0 flex-1"
-        viewportProps={{ className: '[&>div]:block!' }}
-      >
-        <div className="min-w-0 p-4">
-          <Suspense
-            fallback={
-              <div
-                role="status"
-                aria-label={t('chat.loading')}
-                className="space-y-4"
-              >
-                <Skeleton className="h-8 w-2/3" />
-                <Skeleton className="h-24 w-full" />
-                <Skeleton className="h-24 w-full" />
-              </div>
-            }
+      <Suspense
+        fallback={
+          <div
+            role="status"
+            aria-label={t('chat.loading')}
+            className="space-y-4 p-4"
           >
-            {children}
-          </Suspense>
-        </div>
-      </ScrollArea>
+            <Skeleton className="h-8 w-2/3" />
+            <Skeleton className="h-24 w-full" />
+            <Skeleton className="h-24 w-full" />
+          </div>
+        }
+      >
+        {scrollable ? (
+          <ScrollArea
+            className="min-h-0 flex-1"
+            viewportProps={{ className: '[&>div]:block!' }}
+          >
+            <div className="min-w-0 p-4">{children}</div>
+          </ScrollArea>
+        ) : (
+          <div className="min-h-0 flex-1">{children}</div>
+        )}
+      </Suspense>
     </section>
   );
 }

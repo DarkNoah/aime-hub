@@ -469,8 +469,16 @@ export function ChatWorkspace({
       />
     </WorkspaceManagementPanel>
   ) : view === 'knowledge' ? (
-    <WorkspaceManagementPanel title={title} icon={BookOpen} onClose={close}>
-      <KnowledgeManager compact projectId={projectId} />
+    <WorkspaceManagementPanel
+      title={title}
+      icon={BookOpen}
+      onClose={close}
+      scrollable={false}
+    >
+      <KnowledgeManager
+        layout={compact ? 'drawer' : 'sidebar'}
+        projectId={projectId}
+      />
     </WorkspaceManagementPanel>
   ) : view === 'issues' ? (
     <Suspense
