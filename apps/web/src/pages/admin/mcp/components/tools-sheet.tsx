@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, RefreshCw, Search, Wrench } from 'lucide-react';
+import { ChevronDown, RefreshCw, Wrench } from 'lucide-react';
 import { toast } from 'sonner';
 import type { McpServer, McpToolDefinition } from '@aime/shared/mcp';
 import type { TranslationKey } from '@/i18n/config';
 import { api } from '@/lib/rpc';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { ManagementSearch } from '@/components/management-cards';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -112,19 +112,11 @@ export function McpToolsSheet({
           <p className="text-xs text-muted-foreground">{t('mcp.toolsHint')}</p>
         </div>
         <div className="flex items-center gap-2 border-b px-5 py-3 sm:px-6">
-          <div className="relative min-w-0 flex-1">
-            <Search
-              className="pointer-events-none absolute top-3 left-3 size-4 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              className="pl-9"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder={t('mcp.toolsSearch')}
-              aria-label={t('mcp.toolsSearch')}
-            />
-          </div>
+          <ManagementSearch
+            search={search}
+            onSearch={setSearch}
+            placeholder={t('mcp.toolsSearch')}
+          />
           <Button
             variant="outline"
             size="icon"

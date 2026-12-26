@@ -70,6 +70,11 @@ test(
       await rm(fixture, { recursive: true, force: true });
       await rm(workspace, { recursive: true, force: true });
     });
+    for (const name of ['standalone', 'owner/repo/extra']) {
+      const dir = path.join(service.forUser('admin').root, name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, 'SKILL.md'), manifest('Additional skill'));
+    }
     await mkdir(path.join(root, 'scripts'), { recursive: true });
     await writeFile(
       path.join(root, 'SKILL.md'),
@@ -222,9 +227,51 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
         'Bundled nested instructions',
       ),
     };
+    const checkGroup = async (label, name) => {
+      const button = page.getByRole('button', {
+        name: `View skills in ${label}`,
+        exact: true,
+      });
+      await button.waitFor();
+      const edit = page.getByRole('button', {
+        name: `Edit skill ${name}`,
+        exact: true,
+      });
+      assert.equal(await edit.count(), 0);
+      await button.click();
+      const sheet = page.getByRole('dialog', { name: label, exact: true });
+      await sheet.waitFor();
+      await edit.waitFor();
+      assert.equal(
+        await sheet.evaluate((el) => el.scrollWidth > el.clientWidth),
+        false,
+      );
+      await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+      await sheet.waitFor({ state: 'hidden' });
+    };
     await page
+      .getByRole('button', { name: 'Preview skill standalone' })
+      .waitFor();
+    const group = page.getByRole('region', { name: 'owner/repo', exact: true });
+    await group.getByText('2 skills', { exact: true }).waitFor();
+    assert.equal(await page.locator('[data-slot=card]').count(), 2);
+    assert.equal(await page.getByText('Original description').count(), 0);
+    const search = page.getByRole('textbox', { name: /Search skills/ });
+    await search.fill('Original description');
+    await group.getByText('1 of 2 matched').waitFor();
+    await group.click({ position: { x: 20, y: 25 } });
+    const details = page.getByRole('dialog', { name: 'owner/repo' });
+    await details
       .getByRole('button', { name: 'Edit skill research', exact: true })
       .waitFor();
+    assert.equal(await details.getByRole('listitem').count(), 1);
+    await details.getByRole('textbox').clear();
+    assert.equal(await details.getByRole('listitem').count(), 2);
+    await page.keyboard.press('Escape');
+    await details.waitFor({ state: 'hidden' });
+    assert.equal(await search.inputValue(), 'Original description');
+    await search.clear();
+    await checkGroup('owner/repo', 'extra');
     const listRequests = () =>
       requests.filter((url) => url === '/api/rpc/personalSkills/list').length;
     const initialListRequests = listRequests();
@@ -254,9 +301,7 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
       .getByRole('button', { name: 'Install selected', exact: true })
       .click();
     await dialog.waitFor({ state: 'hidden' });
-    await page
-      .getByRole('button', { name: 'Edit skill archive-demo', exact: true })
-      .waitFor();
+    await checkGroup('Local archive / research-pack', 'archive-demo');
     assert.equal(listRequests(), initialListRequests);
     assert.equal(
       await readFile(
@@ -362,9 +407,7 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
       .getByRole('button', { name: 'Install selected', exact: true })
       .click();
     await dialog.waitFor({ state: 'hidden' });
-    await page
-      .getByRole('button', { name: 'Edit skill alpha', exact: true })
-      .waitFor();
+    await checkGroup('Local archive / team', 'alpha');
     assert.deepEqual(
       (await service.list()).skills.map((skill) => skill.path),
       ['team/alpha'],

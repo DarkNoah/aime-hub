@@ -1825,6 +1825,13 @@ export const zhCN = {
   'skills.emptyHint':
     '从 GitHub 或 .zip、.skill 压缩包导入技能，让会话可以使用其中的指令、脚本和参考文件。',
   'skills.storage': '技能存放目录',
+  'skills.group': '技能组',
+  'skills.groupSize_one': '{{count}} 个技能',
+  'skills.groupSize_other': '{{count}} 个技能',
+  'skills.groupMatches': '匹配 {{count}} 个，共 {{total}} 个',
+  'skills.invalidCount': '{{count}} 个无效',
+  'skills.viewGroup': '查看明细',
+  'skills.viewGroupNamed': '查看 {{name}} 的技能明细',
   'skills.localGroup': '本地技能',
   'skills.refresh': '刷新技能列表',
   'skills.retry': '重试',

@@ -1,14 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { api, apiErrorCode } from '@/lib/rpc';
 import { useTranslation } from 'react-i18next';
-import {
-  FolderGit2,
-  Loader2,
-  RefreshCw,
-  Search,
-  Sparkles,
-  Trash2,
-} from 'lucide-react';
+import { FolderGit2, Loader2, Sparkles, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type {
   InstalledSkill,
@@ -19,10 +12,12 @@ import type {
 } from '@aime/shared/skills';
 import type { TranslationKey } from '@/i18n/config';
 import { PageHeader } from '@/components/page-header';
-import { LoadingState } from '@/components/loading-state';
-import { Badge } from '@/components/ui/badge';
+import {
+  ManagementCardGrid,
+  ManagementCardsLoading,
+  ManagementToolbar,
+} from '@/components/management-cards';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { InstalledSkillsList } from '@/components/skills/installed-skills-list';
 import {
@@ -100,7 +95,6 @@ export function SkillsManager({ scope }: { scope: SkillScope }) {
     });
     return () => controller.abort();
   }, [client, scope, revision]);
-  const query = search.trim().toLocaleLowerCase();
   const personalPaths = new Set(catalog?.skills.map((item) => item.path));
   const publishedByPath = new Map<string, SkillSharing[]>();
   const otherEntries = (sharing?.shared ?? []).filter((item) => {
@@ -125,11 +119,6 @@ export function SkillsManager({ scope }: { scope: SkillScope }) {
       parts.pop();
     }
   }
-  const visible = skills.filter((skill) =>
-    `${skill.name} ${skill.path} ${skill.description} ${skill.sharing?.userName ?? ''} ${skill.sharing?.projectName ?? ''}`
-      .toLocaleLowerCase()
-      .includes(query),
-  );
   function refresh() {
     setLoading(true);
     setRevision((value) => value + 1);
@@ -350,34 +339,16 @@ export function SkillsManager({ scope }: { scope: SkillScope }) {
           </Button>
         }
       />
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-48 flex-1 sm:max-w-sm">
-          <Search
-            className="pointer-events-none absolute top-3 left-3 size-4 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            className="pl-9"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            aria-label={t('skills.filter')}
-            placeholder={t('skills.filter')}
-          />
-        </div>
-        <Badge variant="secondary">
-          {t('skills.installedCount', { count: skills.length })}
-        </Badge>
-        <Button
-          variant="outline"
-          size="icon"
-          className="ml-auto"
-          disabled={loading || pending}
-          onClick={refresh}
-          aria-label={t('skills.refresh')}
-        >
-          <RefreshCw className={loading ? 'animate-spin' : undefined} />
-        </Button>
-      </div>
+      <ManagementToolbar
+        search={search}
+        onSearch={setSearch}
+        placeholder={t('skills.filter')}
+        count={t('skills.installedCount', { count: skills.length })}
+        refreshLabel={t('skills.refresh')}
+        onRefresh={refresh}
+        loading={loading}
+        disabled={loading || pending}
+      />
       {catalog ? (
         <div className="space-y-1 text-xs text-muted-foreground">
           <p>{t('skills.storage')}</p>
@@ -396,42 +367,34 @@ export function SkillsManager({ scope }: { scope: SkillScope }) {
         </div>
       ) : null}
       {loading && !catalog ? (
-        <LoadingState />
+        <ManagementCardsLoading label={t('common.loading')} />
       ) : skills.length ? (
-        <ScrollArea
-          className="h-[min(65dvh,48rem)] rounded-xl border bg-card"
-          viewportProps={{ 'aria-busy': loading }}
-        >
-          {visible.length ? (
-            <InstalledSkillsList
-              mode="manage"
-              skills={visible}
-              disabled={loading || pending}
-              personal={scope === 'personal'}
-              publishedByPath={publishedByPath}
-              linkedGroups={linkedGroups}
-              canShare={canShare}
-              onShare={chooseShare}
-              updatingGroup={updatingGroup}
-              onUpdateGroup={(group) => void updateGroup(group)}
-              onPreview={setPreview}
-              onRemove={(skill) => setRemoving({ kind: 'skill', skill })}
-              onRemoveGroup={(group) =>
-                setRemoving({
-                  kind: 'group',
-                  group,
-                  skills: (catalog?.skills ?? []).filter(
-                    (skill) => skill.group === group,
-                  ),
-                })
-              }
-            />
-          ) : (
-            <p className="px-5 py-16 text-center text-sm text-muted-foreground">
-              {t('skills.noMatches')}
-            </p>
-          )}
-        </ScrollArea>
+        <ManagementCardGrid loading={loading}>
+          <InstalledSkillsList
+            mode="manage"
+            skills={skills}
+            search={search}
+            disabled={loading || pending}
+            personal={scope === 'personal'}
+            publishedByPath={publishedByPath}
+            linkedGroups={linkedGroups}
+            canShare={canShare}
+            onShare={chooseShare}
+            updatingGroup={updatingGroup}
+            onUpdateGroup={(group) => void updateGroup(group)}
+            onPreview={setPreview}
+            onRemove={(skill) => setRemoving({ kind: 'skill', skill })}
+            onRemoveGroup={(group) =>
+              setRemoving({
+                kind: 'group',
+                group,
+                skills: (catalog?.skills ?? []).filter(
+                  (skill) => skill.group === group,
+                ),
+              })
+            }
+          />
+        </ManagementCardGrid>
       ) : !error && !loading ? (
         <div className="rounded-xl border border-dashed px-6 py-16 text-center">
           <Sparkles className="mx-auto mb-4 size-7 text-muted-foreground" />

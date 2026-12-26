@@ -1,29 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  Globe,
-  LogIn,
-  Unplug,
-  Pencil,
-  Plug,
-  Plus,
-  RefreshCw,
-  Search,
-  Terminal,
-  Trash2,
-  Wrench,
-} from 'lucide-react';
+import { Plug, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import type { McpServer } from '@aime/shared/mcp';
 import type { TranslationKey } from '@/i18n/config';
 import { api } from '@/lib/rpc';
 import { PageHeader } from '@/components/page-header';
-import { Badge } from '@/components/ui/badge';
+import {
+  ManagementCardGrid,
+  ManagementCardsLoading,
+  ManagementToolbar,
+} from '@/components/management-cards';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Switch } from '@/components/ui/switch';
+import { McpServerCard } from './components/server-card';
 import { mcpErrorKey } from './api';
 import { McpDialog, type McpAction } from './components/mcp-dialog';
 import { McpToolsSheet } from './components/tools-sheet';
@@ -253,275 +242,76 @@ export function AdminMcpPage() {
           </Button>
         }
       />
-      <section
-        className="overflow-hidden rounded-xl border bg-card"
-        aria-labelledby="mcp-list-title"
-      >
-        <div className="flex flex-wrap items-center gap-3 border-b p-4 sm:p-5">
-          <h2 id="mcp-list-title" className="text-sm font-semibold">
-            {t('mcp.listTitle')}
-          </h2>
-          <Badge variant="secondary">{servers?.length ?? 0}</Badge>
-          <div className="relative order-3 w-full sm:order-none sm:ml-auto sm:w-64">
-            <Search
-              className="pointer-events-none absolute top-3 left-3 size-4 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              className="pl-9"
-              placeholder={t('mcp.search')}
-              aria-label={t('mcp.search')}
-            />
-          </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            disabled={busy}
-            onClick={refresh}
-            className="ml-auto sm:ml-0"
-            aria-label={t('mcp.refresh')}
-          >
-            <RefreshCw
-              className={
-                loading ? 'animate-spin motion-reduce:animate-none' : undefined
-              }
-            />
+      <ManagementToolbar
+        search={search}
+        onSearch={setSearch}
+        placeholder={t('mcp.search')}
+        count={`${t('mcp.listTitle')} · ${servers?.length ?? 0}`}
+        refreshLabel={t('mcp.refresh')}
+        onRefresh={refresh}
+        loading={loading}
+        disabled={busy}
+      />
+      {error ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-lg border border-destructive/25 p-4 text-sm text-destructive"
+        >
+          <span>{t(error)}</span>
+          <Button variant="outline" disabled={busy} onClick={refresh}>
+            {t('mcp.retry')}
           </Button>
         </div>
-        {error ? (
-          <div
-            role="alert"
-            className="flex items-center justify-between gap-3 p-5 text-sm text-destructive"
-          >
-            <span>{t(error)}</span>
-            <Button variant="outline" disabled={busy} onClick={refresh}>
-              {t('mcp.retry')}
-            </Button>
-          </div>
-        ) : null}
-        {loading && !servers ? (
-          <div
-            className="space-y-4 p-5"
-            role="status"
-            aria-label={t('mcp.loading')}
-          >
-            {[0, 1, 2].map((key) => (
-              <Skeleton key={key} className="h-20 w-full" />
+      ) : null}
+      {loading && !servers ? (
+        <ManagementCardsLoading label={t('mcp.loading')} />
+      ) : servers ? (
+        visible.length ? (
+          <ManagementCardGrid loading={loading}>
+            {visible.map((server) => (
+              <McpServerCard
+                key={server.id}
+                server={server}
+                endpoint={endpoint(server)}
+                busy={busy}
+                pending={pending === server.id}
+                onViewTools={(button) => {
+                  trigger.current = button;
+                  setToolsServer(server);
+                }}
+                onPublish={(checked) => void publish(server, checked)}
+                onAuthorize={() => void authorize(server)}
+                onDisconnect={() => void disconnectOAuth(server)}
+                onLoad={() => void loadTools(server)}
+                onEdit={(button) => open({ kind: 'edit', server }, button)}
+                onDelete={(button) => open({ kind: 'delete', server }, button)}
+              />
             ))}
+          </ManagementCardGrid>
+        ) : (
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-6 py-16 text-center">
+            <Plug className="size-7 text-muted-foreground" aria-hidden="true" />
+            <h3 className="text-sm font-medium">
+              {t(query ? 'mcp.noMatches' : 'mcp.empty')}
+            </h3>
+            <p className="max-w-sm text-sm text-muted-foreground">
+              {t(query ? 'mcp.searchHint' : 'mcp.emptyHint')}
+            </p>
+            {!query ? (
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={(event) =>
+                  open({ kind: 'create' }, event.currentTarget)
+                }
+              >
+                <Plus />
+                {t('mcp.create')}
+              </Button>
+            ) : null}
           </div>
-        ) : servers ? (
-          <ScrollArea
-            className="h-[min(65dvh,42rem)]"
-            viewportProps={{ 'aria-busy': loading }}
-          >
-            {visible.length ? (
-              <ul className="divide-y">
-                {visible.map((server) => (
-                  <li
-                    key={server.id}
-                    className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-5"
-                  >
-                    <div className="flex min-w-0 flex-1 items-start gap-3">
-                      <div
-                        className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
-                        aria-hidden="true"
-                      >
-                        {server.config.command ? (
-                          <Terminal className="size-5" />
-                        ) : (
-                          <Globe className="size-5" />
-                        )}
-                      </div>
-                      <div className="min-w-0 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="break-all text-sm font-medium">
-                            {server.name}
-                          </span>
-                          <Badge variant="outline">
-                            {server.config.command
-                              ? 'Stdio'
-                              : 'Streamable HTTP / SSE'}
-                          </Badge>
-                          {server.config.oauth ? (
-                            <Badge
-                              variant={
-                                server.authStatus === 'authorized'
-                                  ? 'secondary'
-                                  : 'outline'
-                              }
-                            >
-                              {t(
-                                server.authStatus === 'authorized'
-                                  ? 'mcp.oauth.authorized'
-                                  : 'mcp.oauth.required',
-                              )}
-                            </Badge>
-                          ) : null}
-                          {server.status === 'published' ? (
-                            <Badge
-                              variant={
-                                server.connectionStatus === 'error'
-                                  ? 'destructive'
-                                  : 'secondary'
-                              }
-                            >
-                              {t(`mcp.connection.${server.connectionStatus}`, {
-                                count: server.toolCount ?? 0,
-                              })}
-                            </Badge>
-                          ) : null}
-                          <Badge
-                            variant={
-                              server.status === 'published'
-                                ? 'default'
-                                : 'secondary'
-                            }
-                          >
-                            {t(`mcp.status.${server.status}`)}
-                          </Badge>
-                        </div>
-                        {server.description && (
-                          <p className="text-sm whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]">
-                            {server.description}
-                          </p>
-                        )}
-                        <p className="truncate font-mono text-xs text-muted-foreground">
-                          {endpoint(server)}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 sm:gap-2">
-                      {server.config.oauth ? (
-                        <>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={busy}
-                            onClick={() => void authorize(server)}
-                          >
-                            <LogIn />
-                            {t(
-                              server.authStatus === 'authorized'
-                                ? 'mcp.oauth.reauthorize'
-                                : 'mcp.oauth.authorize',
-                            )}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            disabled={busy}
-                            aria-label={t('mcp.oauth.disconnect')}
-                            title={t('mcp.oauth.disconnect')}
-                            onClick={() => void disconnectOAuth(server)}
-                          >
-                            <Unplug />
-                          </Button>
-                        </>
-                      ) : null}
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={busy || server.status !== 'published'}
-                        aria-label={t('mcp.toolsNamed', { name: server.name })}
-                        onClick={(event) => {
-                          trigger.current = event.currentTarget;
-                          setToolsServer(server);
-                        }}
-                      >
-                        <Wrench />
-                        {t('mcp.tools')}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={
-                          busy ||
-                          server.status !== 'published' ||
-                          server.connectionStatus === 'loading'
-                        }
-                        aria-label={t('mcp.loadNamed', { name: server.name })}
-                        onClick={() => void loadTools(server)}
-                      >
-                        <Plug
-                          className={
-                            pending === server.id
-                              ? 'animate-pulse motion-reduce:animate-none'
-                              : undefined
-                          }
-                        />
-                        {t(
-                          server.connectionStatus === 'loaded'
-                            ? 'mcp.reload'
-                            : 'mcp.load',
-                        )}
-                      </Button>
-                      <Switch
-                        checked={server.status === 'published'}
-                        disabled={busy}
-                        aria-label={t('mcp.publishNamed', {
-                          name: server.name,
-                        })}
-                        onCheckedChange={(checked) =>
-                          void publish(server, checked)
-                        }
-                      />
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        disabled={busy}
-                        aria-label={t('mcp.editNamed', { name: server.name })}
-                        onClick={(event) =>
-                          open({ kind: 'edit', server }, event.currentTarget)
-                        }
-                      >
-                        <Pencil />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        disabled={busy}
-                        aria-label={t('mcp.deleteNamed', { name: server.name })}
-                        onClick={(event) =>
-                          open({ kind: 'delete', server }, event.currentTarget)
-                        }
-                      >
-                        <Trash2 />
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
-                <Plug
-                  className="size-7 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <h3 className="text-sm font-medium">
-                  {t(query ? 'mcp.noMatches' : 'mcp.empty')}
-                </h3>
-                <p className="max-w-sm text-sm text-muted-foreground">
-                  {t(query ? 'mcp.searchHint' : 'mcp.emptyHint')}
-                </p>
-                {!query ? (
-                  <Button
-                    variant="outline"
-                    disabled={busy}
-                    onClick={(event) =>
-                      open({ kind: 'create' }, event.currentTarget)
-                    }
-                  >
-                    <Plus />
-                    {t('mcp.create')}
-                  </Button>
-                ) : null}
-              </div>
-            )}
-          </ScrollArea>
-        ) : null}
-      </section>
+        )
+      ) : null}
       {toolsServer ? (
         <McpToolsSheet
           key={toolsServer.id}

@@ -197,12 +197,19 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
       name: 'Edit skill research',
       exact: true,
     });
+    const group = page.getByRole('button', {
+      name: 'View skills in owner/repo',
+      exact: true,
+    });
+    await group.waitFor();
+    assert.equal(await editButton.count(), 0);
+    await group.press('Enter');
     await editButton.waitFor();
     const listRequests = () =>
       requests.filter((url) => url === '/api/rpc/personalSkills/list').length;
     const beforeListRequests = listRequests();
     await editButton.click();
-    const dialog = page.getByRole('dialog').first();
+    const dialog = page.getByRole('dialog', { name: 'research', exact: true });
     await dialog
       .getByRole('treeitem', { name: 'SKILL.md', exact: true })
       .waitFor();
@@ -378,6 +385,13 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
       .getByRole('button', { name: 'Discard changes', exact: true })
       .click();
     await dialog.waitFor({ state: 'hidden' });
+    await page
+      .getByRole('dialog', { name: 'owner/repo' })
+      .getByText('External update', { exact: true })
+      .waitFor();
+    await page.keyboard.press('Escape');
+    await group.waitFor();
+    assert.equal(await editButton.count(), 0);
     assert.deepEqual(errors, []);
   },
 );

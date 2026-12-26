@@ -1993,6 +1993,13 @@ export const en = {
   'skills.emptyHint':
     'Import skills from GitHub or .zip and .skill archives to make their instructions, scripts, and reference files available to conversations.',
   'skills.storage': 'Skill directory',
+  'skills.group': 'Skill group',
+  'skills.groupSize_one': '{{count}} skill',
+  'skills.groupSize_other': '{{count}} skills',
+  'skills.groupMatches': '{{count}} of {{total}} matched',
+  'skills.invalidCount': '{{count}} invalid',
+  'skills.viewGroup': 'View skills',
+  'skills.viewGroupNamed': 'View skills in {{name}}',
   'skills.localGroup': 'Local skills',
   'skills.refresh': 'Refresh skills',
   'skills.retry': 'Retry',

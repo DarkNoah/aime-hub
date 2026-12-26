@@ -252,15 +252,38 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
         name: `Select skill ${name}`,
         exact: true,
       });
-    const installProject = async (dialog, name) => {
+    const openGroup = async (label) => {
+      await page
+        .getByRole('button', { name: `View skills in ${label}`, exact: true })
+        .click();
+      const sheet = page.getByRole('dialog', { name: label, exact: true });
+      await sheet.waitFor();
+      return sheet;
+    };
+    const closeGroup = async (sheet) => {
+      await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+      await sheet.waitFor({ state: 'hidden' });
+    };
+    const installProject = async (dialog, name, label) => {
       assert.equal(await entry(dialog, name).isChecked(), true);
       await dialog
         .getByRole('button', { name: 'Import project', exact: true })
         .click();
       await dialog.waitFor({ state: 'hidden' });
-      await page
-        .getByRole('button', { name: `Edit skill ${name}`, exact: true })
-        .waitFor();
+      const edit = page.getByRole('button', {
+        name: `Edit skill ${name}`,
+        exact: true,
+      });
+      assert.equal(await edit.count(), 0);
+      const sheet = await openGroup(label);
+      await edit.waitFor();
+      assert.equal(
+        await sheet
+          .getByRole('button', { name: `Remove ${name}`, exact: true })
+          .count(),
+        0,
+      );
+      await closeGroup(sheet);
     };
     const deleteProject = async (group) => {
       await page
@@ -417,7 +440,7 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
     });
     await entry(dialog, 'beta').uncheck();
     assert.equal(await entry(dialog, 'beta').isChecked(), false);
-    await installProject(dialog, 'alpha');
+    await installProject(dialog, 'alpha', 'Local archive / personal-project');
     assert.equal(
       requests.filter((url) => url === '/api/rpc/personalSkills/list').length,
       personalLists,
@@ -444,12 +467,6 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
       })
       .waitFor();
     assert.equal((await service.list()).skills.length, 0);
-    assert.equal(
-      await page
-        .getByRole('button', { name: 'Remove alpha', exact: true })
-        .count(),
-      0,
-    );
     assert.equal(
       await page
         .getByRole('button', { name: `Update ${personalGroup}`, exact: true })
@@ -494,7 +511,7 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
       ),
       true,
     );
-    await installProject(dialog, 'beta');
+    await installProject(dialog, 'beta', 'Local archive / team-project');
     const globalGroup = 'team-project';
     assert.deepEqual(
       (await service.list()).skills.map((skill) => skill.path),
@@ -508,12 +525,6 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
         exact: true,
       })
       .waitFor();
-    assert.equal(
-      await page
-        .getByRole('button', { name: 'Remove beta', exact: true })
-        .count(),
-      0,
-    );
     await deleteProject(globalGroup);
     await assert.rejects(stat(path.join(service.root, globalGroup)), {
       code: 'ENOENT',
@@ -544,15 +555,9 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
     assert.equal(await entry(dialog, 'alpha').isChecked(), true);
     assert.equal(await entry(dialog, 'beta').isChecked(), true);
     await entry(dialog, 'beta').uncheck();
-    await installProject(dialog, 'alpha');
+    await installProject(dialog, 'alpha', 'fixture/project');
     await assertProjectFiles(service.root, 'fixture/project');
     await assertProjectMetadata(service.root, 'fixture/project', 'github');
-    assert.equal(
-      await page
-        .getByRole('button', { name: 'Remove alpha', exact: true })
-        .count(),
-      0,
-    );
     version = 2;
     const globalLists = requests.filter(
       (url) => url === '/api/rpc/skills/list',
@@ -560,7 +565,9 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
     await page
       .getByRole('button', { name: 'Update fixture/project', exact: true })
       .click();
-    await page.getByText('Alpha version 2', { exact: true }).waitFor();
+    const updated = await openGroup('fixture/project');
+    await updated.getByText('Alpha version 2', { exact: true }).waitFor();
+    await closeGroup(updated);
     assert.equal(
       requests.filter((url) => url === '/api/rpc/skills/list').length,
       globalLists,
@@ -611,7 +618,11 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
     assert.equal(rootScan.project.destination, 'root-project');
     await entry(dialog, 'root-project').waitFor();
     assert.equal(await entry(dialog, 'root-project').isChecked(), true);
-    await installProject(dialog, 'root-project');
+    await installProject(
+      dialog,
+      'root-project',
+      'Local archive / root-project',
+    );
     await assertProjectMetadata(service.root, 'root-project', 'archive');
     assert.equal(
       await readFile(
@@ -620,7 +631,8 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
       ),
       'print("root project version 1")\n',
     );
-    await page
+    const archiveGroup = await openGroup('Local archive / root-project');
+    await archiveGroup
       .getByRole('button', { name: 'Edit skill root-project', exact: true })
       .click();
     const preview = page.getByRole('dialog', {
@@ -642,6 +654,7 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
       );
     await preview.getByRole('button', { name: 'Close', exact: true }).click();
     await preview.waitFor({ state: 'hidden' });
+    await closeGroup(archiveGroup);
     await deleteProject('root-project');
     await assert.rejects(stat(path.join(service.root, 'root-project')), {
       code: 'ENOENT',
@@ -654,12 +667,13 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
       .getByRole('textbox', { name: 'GitHub source', exact: true })
       .fill('fixture/root-project');
     await entry(dialog, 'root-project').waitFor();
-    await installProject(dialog, 'root-project');
+    await installProject(dialog, 'root-project', 'fixture/root-project');
     version = 2;
     await page
       .getByRole('button', { name: 'Update fixture/root-project', exact: true })
       .click();
-    await page.getByText('Root version 2', { exact: true }).waitFor();
+    const updatedRoot = await openGroup('fixture/root-project');
+    await updatedRoot.getByText('Root version 2', { exact: true }).waitFor();
     assert.equal(
       await page
         .getByRole('button', { name: 'Edit skill root-project', exact: true })
@@ -678,6 +692,7 @@ createRoot(document.getElementById('root')).render(<React.StrictMode><RouterProv
       ),
       'print("root project version 2")\n',
     );
+    await closeGroup(updatedRoot);
     await deleteProject('fixture/root-project');
     await assert.rejects(
       stat(path.join(service.root, 'fixture/root-project')),

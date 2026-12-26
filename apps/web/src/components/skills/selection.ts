@@ -1,4 +1,4 @@
-import type { RepositorySkill } from '@aime/shared/skills';
+import type { InstalledSkill, RepositorySkill } from '@aime/shared/skills';
 
 type SelectableSkill = Pick<RepositorySkill, 'path' | 'valid'> &
   Partial<Pick<RepositorySkill, 'installed'>>;
@@ -71,4 +71,19 @@ export function toggleSkills(
     else next.delete(skill.path);
   }
   return next;
+}
+
+export function filterInstalledSkills(
+  skills: InstalledSkill[],
+  search = '',
+  includeSharing = true,
+) {
+  const query = search.trim().toLowerCase();
+  if (!query) return skills;
+  return skills.filter((skill) => {
+    const sharing = includeSharing ? skill.sharing : undefined;
+    return `${skill.name} ${skill.path} ${skill.description} ${sharing?.userName ?? ''} ${sharing?.projectName ?? ''}`
+      .toLowerCase()
+      .includes(query);
+  });
 }
