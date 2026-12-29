@@ -38,6 +38,8 @@ import { AgentStatus } from './agent-status';
 import { RoomA2aMember } from './room-a2a-member';
 import { RoomAgentAvatar } from './room-agent-avatar';
 import { RoomMemberRoleEditor } from './room-member-role-editor';
+import { RoomParticipantName } from './room-participant-name';
+import { roomParticipantStyles } from './room-participant-styles';
 
 export function RoomMembersPanel({
   room,
@@ -251,20 +253,16 @@ export function RoomMembersPanel({
                   onMention={agent.enabled ? () => onMention(agent) : undefined}
                 />
                 <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <p
-                      className="min-w-0 truncate text-sm font-medium"
-                      title={agent.name}
-                    >
-                      {agent.name}
-                    </p>
-                    <Badge variant="outline">
-                      {t(
+                  <div className="flex text-sm">
+                    <RoomParticipantName
+                      name={agent.name}
+                      kind="agent"
+                      detail={t(
                         agent.role === 'bot'
                           ? 'groupChat.bot'
                           : 'groupChat.worker',
                       )}
-                    </Badge>
+                    />
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <AgentStatus agent={agent} />
@@ -375,15 +373,18 @@ export function RoomMembersPanel({
                 t('groupChat.unknownMember');
               return (
                 <li key={id} className="flex items-center gap-3 py-4">
-                  <MemberAvatar member={profile} label={name} />
+                  <MemberAvatar
+                    member={profile}
+                    label={name}
+                    fallbackClassName={roomParticipantStyles.user.color}
+                  />
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate text-sm font-medium" title={name}>
-                        {name}
-                      </p>
-                      {id === userId && (
-                        <Badge variant="secondary">{t('groupChat.you')}</Badge>
-                      )}
+                    <div className="flex text-sm">
+                      <RoomParticipantName
+                        name={name}
+                        kind="user"
+                        detail={id === userId ? t('groupChat.you') : undefined}
+                      />
                     </div>
                     {profile?.username && (
                       <p className="truncate text-xs text-muted-foreground">

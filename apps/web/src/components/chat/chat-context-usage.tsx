@@ -1,4 +1,4 @@
-import type { ChatUsage } from '@aime/shared/threads';
+import { resolveChatContextTokens, type ChatUsage } from '@aime/shared/threads';
 import { useTranslation } from 'react-i18next';
 import { Gauge } from 'lucide-react';
 import {
@@ -15,11 +15,8 @@ import { formatTokens } from './format-tokens';
 export function ChatContextUsage({ usage }: { usage: ChatUsage }) {
   const { t, i18n } = useTranslation();
   const usedTokens = usage.totalTokens ?? 0;
-  const maxTokens = usage.maxTokens;
-  const hasLimit =
-    maxTokens !== null && Number.isFinite(maxTokens) && maxTokens > 0;
+  const maxTokens = resolveChatContextTokens(usage.maxTokens);
   const hasProgress =
-    hasLimit &&
     usage.totalTokens !== undefined &&
     Number.isFinite(usage.totalTokens) &&
     usage.totalTokens >= 0;
@@ -38,7 +35,7 @@ export function ChatContextUsage({ usage }: { usage: ChatUsage }) {
     ['cacheWrite', usage.cacheCreationInputTokens],
   ] as const;
   return (
-    <Context usedTokens={usedTokens} maxTokens={hasLimit ? maxTokens : 1}>
+    <Context usedTokens={usedTokens} maxTokens={maxTokens}>
       {hasProgress ? (
         <ContextTrigger
           size="sm"
@@ -71,9 +68,7 @@ export function ChatContextUsage({ usage }: { usage: ChatUsage }) {
         ) : (
           <ContextContentHeader>
             <p className="text-xs text-muted-foreground">
-              {t(
-                hasLimit ? 'chat.usage.unavailable' : 'chat.usage.unknownLimit',
-              )}
+              {t('chat.usage.unavailable')}
             </p>
           </ContextContentHeader>
         )}

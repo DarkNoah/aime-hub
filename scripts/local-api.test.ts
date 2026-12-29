@@ -484,6 +484,7 @@ test('skill scripts use existing APIs with scoped identity, ownership, paging an
   assert.equal(sent[0].createdBy, 'alice');
   assert.equal(sent[0].model, 'provider/model');
   assert.equal(sent[0].reasoningEffort, 'high');
+  assert.equal(sent[0].isImmediate, true);
   assert.equal(sent[0].id, messageId);
   assert.deepEqual(sent[0].parts, [{ type: 'text', text: 'Hello\n世界' }]);
   const history = await call('threads.history', {
@@ -633,6 +634,7 @@ test('skill scripts use existing APIs with scoped identity, ownership, paging an
       body: {
         ...message,
         id: 'cli-message-001',
+        isImmediate: false,
         parts: [{ type: 'text', text: 'CLI message\nwith "quotes"' }],
       },
     }),
@@ -649,6 +651,7 @@ test('skill scripts use existing APIs with scoped identity, ownership, paging an
     },
   );
   assert.equal(JSON.parse(output.stdout).id, thread.id);
+  assert.equal(sent.at(-1)?.isImmediate, false);
   assert.equal(output.stderr, '');
   assert.ok(!output.stdout.includes(env.APP_API_TOKEN));
   const agentOutput = await promisify(execFile)(

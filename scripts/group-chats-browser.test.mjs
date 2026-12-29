@@ -34,6 +34,17 @@ test(
     let toolRevision = 1;
     const fileReads = [];
     const threadReads = [];
+    const toolSummary = () => ({
+      type: 'data-tool-summary',
+      data: {
+        toolCallId: 'read-file-1',
+        name: 'read_file',
+        category: 'read',
+        displayDescription: 'report.md',
+        state: 'output-available',
+        revision: String(toolRevision),
+      },
+    });
     const turn = (index, threadId) => ({
       id: `${threadId}-turn-${index}`,
       user: {
@@ -44,7 +55,10 @@ test(
       assistant: {
         id: `${threadId}-answer-${index}`,
         role: 'assistant',
-        parts: [{ type: 'text', text: `执行记录 ${index} · ${threadId}` }],
+        parts: [
+          ...(index === 30 ? [toolSummary()] : []),
+          { type: 'text', text: `执行记录 ${index} · ${threadId}` },
+        ],
       },
       hasDetails: index === 30,
       toolCount: index === 30 ? 1 : 0,
@@ -798,19 +812,9 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
             hasMore: false,
           };
           break;
-        case 'threads/turn': {
-          const current = turn(30, input.params.threadId);
-          result = {
-            id: input.params.turnId,
-            revision: String(toolRevision),
-            messages: [
-              current.user,
-              {
-                ...current.assistant,
-                parts: [toolPart(), ...current.assistant.parts],
-              },
-            ],
-          };
+        case 'threads/toolDetail': {
+          assert.equal(input.params.toolCallId, 'read-file-1');
+          result = toolPart();
           break;
         }
         case 'files/resolve':
@@ -994,6 +998,19 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
     await page.goto(url);
     await page.getByText('消息 80', { exact: true }).waitFor();
     await t.test(
+      'room identifies other people, agents and the current user',
+      async () => {
+        for (const [index, identity] of [
+          [76, '用户'],
+          [78, 'Agent'],
+          [79, '用户'],
+        ]) {
+          const row = page.locator(`[data-chat-turn="${messages[index].id}"]`);
+          await row.getByText(identity, { exact: true }).waitFor();
+        }
+      },
+    );
+    await t.test(
       'agent URL attachments link to the original and render inline media',
       async () => {
         const row = page.locator(`[data-chat-turn="${messages[78].id}"]`);
@@ -1131,6 +1148,8 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
     await roster.getByText('林然', { exact: true }).waitFor();
     await roster.getByText('Room assistant', { exact: true }).waitFor();
     await roster.getByText('领导', { exact: true }).waitFor();
+    await roster.getByText('Agent', { exact: true }).waitFor();
+    assert.equal(await roster.getByText('用户', { exact: true }).count(), 2);
     await t.test(
       'animated room avatars play after creation and fall back on image errors',
       async () => {
@@ -1228,10 +1247,9 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
           await editor.waitFor({ state: 'hidden' });
           const avatar = `img[src="${agentAvatarUrls[bot.id]}"]`;
           await roster.locator(avatar).waitFor();
-          await page
-            .locator('[data-chat-turn="message000000079"]')
-            .locator(avatar)
-            .waitFor();
+          const row = page.locator('[data-chat-turn="message000000079"]');
+          await row.locator(avatar).waitFor();
+          await row.getByText('Agent', { exact: true }).waitFor();
         }
         assert.equal(agentUpdates.length, 0);
         uploadedFiles.delete(`.agents/agents/${bot.id}.png`);
@@ -1426,6 +1444,8 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
         await roster
           .locator(`img[src="${agentAvatarUrls[workerId]}"]`)
           .waitFor();
+        uploadedFiles.delete(`.agents/agents/${workerId}.png`);
+        delete agentAvatarUrls[workerId];
       },
     );
     await input.fill('@调');
@@ -1510,10 +1530,7 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
       '[data-chat-turn="workerthread0001-turn-30"]',
     );
     await lastTurn
-      .getByRole('button', { name: '查看详情', exact: true })
-      .click();
-    await lastTurn
-      .getByRole('button', { name: '工具执行 · 1 次调用', exact: true })
+      .getByRole('button', { name: /^工具执行 · 1 次调用/ })
       .click();
     await lastTurn.getByRole('button', { name: /^read_file/ }).click();
     await viewer
@@ -1557,7 +1574,7 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
     );
     assert.equal(await viewer.locator('[data-chat-turn]').count(), 30);
     await lastTurn
-      .getByRole('button', { name: '收起详情', exact: true })
+      .getByRole('button', { name: /^工具执行 · 1 次调用/, expanded: true })
       .waitFor();
     assert.equal(await roster.locator('[data-agent-thread-drawer]').count(), 1);
     assert.equal(
@@ -2254,6 +2271,15 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
       .waitFor();
     await remoteMessage.getByText('外部核验', { exact: true }).waitFor();
     await remoteMessage.getByText('A2A', { exact: true }).waitFor();
+    const identityColors = await Promise.all(
+      ['用户', 'Agent', 'A2A'].map((label) =>
+        personalRoster
+          .getByText(label, { exact: true })
+          .first()
+          .evaluate((badge) => getComputedStyle(badge).color),
+      ),
+    );
+    assert.equal(new Set(identityColors).size, 3);
     const remoteDraft = await input.inputValue();
     await input.fill('');
     await remoteMessage
@@ -2333,6 +2359,7 @@ await initializeI18n();createRoot(document.getElementById('root')).render(<Theme
       .waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: '4 位成员', exact: true }).waitFor();
     await remoteMessage.getByText('外部核验', { exact: true }).waitFor();
+    await remoteMessage.getByText('A2A', { exact: true }).waitFor();
     await personalRoster
       .getByRole('switch', { name: '启用 远程研究助手', exact: true })
       .click();

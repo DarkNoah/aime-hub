@@ -10,6 +10,7 @@ import { StatusBadge } from '@/components/status-badge';
 import { ModelCapabilities } from './model-capabilities';
 import type { ProviderAction } from '@/pages/admin/providers/components/provider-action-dialog';
 import { providerApi } from '@/pages/admin/providers/api';
+import { useModelLimitDefault } from '@/pages/admin/providers/hooks/use-model-limit-default';
 import { useProviderResource } from '@/pages/admin/providers/hooks/use-provider-resource';
 
 export function ProviderModelsSection({
@@ -35,6 +36,7 @@ export function ProviderModelsSection({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const limitDefault = useModelLimitDefault();
   const [search, setSearch] = useState('');
   const [retry, setRetry] = useState(0);
   const detail = useProviderResource<ProviderDetail>(
@@ -212,11 +214,13 @@ export function ProviderModelsSection({
                       <td className="space-y-1 whitespace-nowrap px-5 py-4 text-xs">
                         <p>
                           {t('models.limitContext')}:{' '}
-                          {model.limitContext ?? t('models.modelDefault')}
+                          {model.limitContext ??
+                            limitDefault(model.modelType, 'limitContext')}
                         </p>
                         <p>
                           {t('models.limitOutput')}:{' '}
-                          {model.limitOutput ?? t('models.modelDefault')}
+                          {model.limitOutput ??
+                            limitDefault(model.modelType, 'limitOutput')}
                         </p>
                       </td>
                       <td className="px-5 py-4">

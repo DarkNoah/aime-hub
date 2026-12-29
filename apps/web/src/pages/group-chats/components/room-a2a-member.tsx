@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { groupChatApi, groupChatErrorKey } from '../api';
 import { RoomAgentAvatar } from './room-agent-avatar';
+import { RoomParticipantName } from './room-participant-name';
 
 export function RoomA2aMember({
   member,
@@ -72,14 +73,8 @@ export function RoomA2aMember({
         onMention={member.enabled && !member.revokedAt ? onMention : undefined}
       />
       <div className="min-w-0 flex-1 space-y-2">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <p
-            className="min-w-0 truncate text-sm font-medium"
-            title={member.name}
-          >
-            {member.name}
-          </p>
-          <Badge variant="outline">A2A</Badge>
+        <div className="flex text-sm">
+          <RoomParticipantName name={member.name} kind="a2a" />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Badge

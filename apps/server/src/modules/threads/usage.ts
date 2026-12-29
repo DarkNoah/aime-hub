@@ -1,5 +1,5 @@
 import type { LanguageModelUsage } from '@mastra/core/stream';
-import type { ChatUsage } from '@aime/shared/threads';
+import { resolveChatContextTokens, type ChatUsage } from '@aime/shared/threads';
 import type { ResolvedChatModel } from '../models/language-model.js';
 
 export function getChatUsage(
@@ -14,7 +14,7 @@ export function getChatUsage(
   const outputTokens = count(usage.outputTokens);
   return {
     model: model.reference,
-    maxTokens: model.maxContextTokens ?? null,
+    maxTokens: resolveChatContextTokens(model.maxContextTokens),
     inputTokens,
     outputTokens,
     totalTokens:

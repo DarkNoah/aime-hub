@@ -3,6 +3,7 @@ import {
   type ProviderConfigurations,
 } from '@aime/shared/provider-configuration';
 import { ProviderConfigurationFields } from './provider-configuration-fields';
+import { useModelLimitDefault } from '../hooks/use-model-limit-default';
 import { useProviderResource } from '../hooks/use-provider-resource';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useRef, useState, type FormEvent } from 'react';
@@ -92,6 +93,10 @@ export function ProviderActionDialog({
   );
   const isOcr =
     action.kind === 'model' && isOcrProvider(action.providerType ?? '');
+  const [modelType, setModelType] = useState<string>(
+    model?.modelType ?? modelTypes[0],
+  );
+  const limitDefault = useModelLimitDefault();
   const [limits, setLimits] = useState({
     limitContext: String(model?.limitContext ?? ''),
     limitOutput: String(model?.limitOutput ?? ''),
@@ -382,7 +387,8 @@ export function ProviderActionDialog({
                     <Label htmlFor="model-type">{t('models.type')}</Label>
                     <Select
                       name="modelType"
-                      defaultValue={model?.modelType ?? modelTypes[0]}
+                      value={modelType}
+                      onValueChange={setModelType}
                       disabled={pending}
                     >
                       <SelectTrigger id="model-type" className="w-full">
@@ -521,6 +527,7 @@ export function ProviderActionDialog({
                   )}
                   <div className="grid gap-4 sm:grid-cols-2">
                     {(['limitContext', 'limitOutput'] as const).map((key) => {
+                      const defaultLabel = limitDefault(modelType, key);
                       const presets =
                         key === 'limitContext'
                           ? [32, 64, 128, 256, 512]
@@ -544,7 +551,7 @@ export function ProviderActionDialog({
                                 [key]: event.target.value,
                               }))
                             }
-                            placeholder={t('models.modelDefault')}
+                            placeholder={defaultLabel}
                             aria-describedby={`model-${key}-hint`}
                           />
                           <div
@@ -559,7 +566,7 @@ export function ProviderActionDialog({
                                 value: String(k * 1000),
                                 label: `${k}k`,
                               })),
-                              { value: '', label: t('models.modelDefault') },
+                              { value: '', label: defaultLabel },
                             ].map((preset) => (
                               <Badge
                                 key={preset.value}

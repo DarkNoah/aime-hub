@@ -2,6 +2,7 @@ import type { DataSource } from 'typeorm';
 import { ProviderModel, Setting, Project } from '@aime/db';
 import {
   chatSettingsSchema,
+  resolveChatContextTokens,
   type ChatSettings,
   type ReasoningEffort,
 } from '@aime/shared/threads';
@@ -134,7 +135,7 @@ export class LanguageModelService {
       modalitiesInput: model.modalitiesInput,
       toolCall: model.toolCall,
       maxOutputTokens: model.limitOutput ?? undefined,
-      maxContextTokens: model.limitContext ?? undefined,
+      maxContextTokens: resolveChatContextTokens(model.limitContext),
     };
   }
 

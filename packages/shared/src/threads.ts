@@ -97,7 +97,7 @@ export const runInputSchema = chatSettingsSchema
         (parts) =>
           parts.filter((part) => part.type === 'file').length <= MAX_CHAT_FILES,
       ),
-    isImmediate: z.boolean().default(false),
+    isImmediate: z.boolean().default(true),
     /** Start a new durable objective from this message's text. */
     goal: z.boolean().optional(),
     createdBy: z.string().trim().optional(),
@@ -304,9 +304,18 @@ export type ThreadBackgroundTask = {
   lastOutput?: unknown;
   progressVersion?: number;
 };
+// Chat uses decimal k, like the model limit presets. Keep stored limits nullable.
+export const defaultChatContextTokens = 256_000;
+export function resolveChatContextTokens(limit: number | null | undefined) {
+  return typeof limit === 'number' && Number.isFinite(limit) && limit > 0
+    ? limit
+    : defaultChatContextTokens;
+}
+
 // Context counts describe the latest completed LLM step.
 export type ChatUsage = {
   model: string;
+  // Older thread snapshots can lack a context limit.
   maxTokens: number | null;
   inputTokens?: number;
   outputTokens?: number;

@@ -269,9 +269,9 @@ export const threadsContract = {
       path: '/threads/{threadId}/messages',
       inputStructure: 'detailed',
       successStatus: 202,
-      summary: '发送消息并启动或排队执行',
+      summary: '向线程发送消息',
       description:
-        '先读取目标线程，沿用其 model、agentId、reasoningEffort，除非用户要求修改。每条新消息提供唯一 id 与 parts；202 表示已接收，不代表回复完成。',
+        '先读取目标线程，沿用其 model、agentId、reasoningEffort，除非用户要求修改。每条新消息提供唯一 id 与 parts。运行中默认在下一步插入，传 isImmediate: false 则等当前轮结束。202 表示已接收，不代表回复完成。',
     })
     .input(z.object({ params: z.object({ threadId }), body: runInputSchema }))
     .output(type<ThreadSummary>()),

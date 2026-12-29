@@ -371,7 +371,7 @@ export function ChatComposer({
     !!onStop;
   const submitLabel = showStop
     ? t(stopping ? 'chat.stopping' : 'chat.stop')
-    : t(running && !goalDraft ? 'chat.queueSend' : 'chat.send');
+    : t(running ? 'chat.immediateSend' : 'chat.send');
 
   function openDrawing() {
     if (pendingRef.current || disabled || stopping || capturingRef.current)
@@ -574,7 +574,6 @@ export function ChatComposer({
                 const result = runInputSchema.safeParse({
                   id,
                   ...settings,
-                  isImmediate: startGoal,
                   ...(startGoal ? { goal: true } : {}),
                   parts: [
                     ...(body ? [{ type: 'text', text: body }] : []),

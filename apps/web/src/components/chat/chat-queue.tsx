@@ -86,7 +86,7 @@ export function ChatQueue({
       <div className="flex items-center justify-between gap-2 px-2 py-1">
         <Badge variant="secondary" className="text-xs">
           {t(waitingForTool ? 'chat.toolInteraction.waiting' : 'chat.queued', {
-            count: thread.queueCount,
+            count: items.length,
           })}
         </Badge>
         <Button

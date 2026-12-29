@@ -24,6 +24,8 @@ import { groupChatErrorKey } from '../api';
 import { useReactionFeedback } from './use-reaction-feedback';
 import { RoomAgentAvatar } from './room-agent-avatar';
 import { RoomMessageChoices } from './room-message-choices';
+import { RoomParticipantName } from './room-participant-name';
+import { roomParticipantStyles } from './room-participant-styles';
 import { RoomUrlAttachment } from './room-url-attachment';
 
 const emojiChoices = ['👍', '❤️', '🎉', '👀', '✅', '🤔', '⭐'];
@@ -101,24 +103,25 @@ export function RoomMessage({
           onMention={onMention}
         />
       ) : (
-        <MemberAvatar member={profile} label={label} />
+        <MemberAvatar
+          member={profile}
+          label={label}
+          fallbackClassName={roomParticipantStyles.user.color}
+        />
       )}
       <Message
         from={own ? 'user' : 'assistant'}
         className={`min-w-0 gap-1 ${message.ui ? 'w-full max-w-[calc(100%-2.75rem)]' : 'max-w-[85%]'}`}
       >
         <div
-          className={`flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground ${own ? 'justify-end' : ''}`}
+          className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground ${own ? 'justify-end' : ''}`}
         >
-          <span className="max-w-48 truncate font-medium text-foreground">
-            {own ? t('groupChat.you') : label}
-          </span>
-          {message.senderKind !== 'user' && (
-            <Badge variant="outline" className="px-1 py-0 text-[10px]">
-              {message.senderKind === 'a2a' ? 'A2A' : 'Agent'}
-            </Badge>
-          )}
+          <RoomParticipantName
+            name={own ? t('groupChat.you') : label}
+            kind={message.senderKind}
+          />
           <time
+            className="whitespace-nowrap"
             dateTime={message.createdAt}
             title={new Date(message.createdAt).toLocaleString(i18n.language)}
           >

@@ -65,6 +65,7 @@ export function useThreadChat(
   const [loadingHistory, setLoadingHistory] = useState(false);
   const changeCallback = useRef(onThreadUpdated);
   const lastSummary = useRef('');
+  const snapshotVersion = useRef(0);
   useEffect(() => {
     changeCallback.current = onThreadUpdated;
   }, [onThreadUpdated]);
@@ -100,6 +101,7 @@ export function useThreadChat(
     );
     const receive = (event: Event) => {
       if (controller.signal.aborted) return;
+      snapshotVersion.current++;
       const snapshot = JSON.parse(
         (event as MessageEvent).data,
       ) as ChatTurnSnapshot;
@@ -183,8 +185,11 @@ export function useThreadChat(
   async function send(input: RunInput) {
     unlockSpeech();
     setSubmitting(true);
+    const version = snapshotVersion.current;
     try {
-      updateThread(await chatApi.run(threadId, input));
+      const accepted = await chatApi.run(threadId, input);
+      // A late acknowledgement can still list inputs consumed in the live stream.
+      if (version === snapshotVersion.current) updateThread(accepted);
     } finally {
       setSubmitting(false);
     }

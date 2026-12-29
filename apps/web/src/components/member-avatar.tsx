@@ -5,15 +5,19 @@ export function MemberAvatar({
   member,
   label,
   size = 'default',
+  fallbackClassName,
 }: {
   member?: MemberProfile;
   label: string;
   size?: 'sm' | 'default';
+  fallbackClassName?: string;
 }) {
   return (
     <Avatar size={size} title={label} aria-label={label}>
       {member?.image && <AvatarImage src={member.image} alt="" />}
-      <AvatarFallback>{label.slice(0, 1).toUpperCase()}</AvatarFallback>
+      <AvatarFallback className={fallbackClassName}>
+        {label.slice(0, 1).toUpperCase()}
+      </AvatarFallback>
     </Avatar>
   );
 }

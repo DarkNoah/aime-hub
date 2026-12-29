@@ -9,15 +9,67 @@ import {
   MastraLanguageModelV2Mock,
 } from '@mastra/core/test-utils/llm-mock';
 import { Memory } from '@mastra/memory';
+import { ProviderModel } from '@aime/db';
+import { emptyModelDefaults, modelInputSchema } from '@aime/shared/providers';
 import type { ChatSettings, ChatUsage } from '@aime/shared/threads';
-import type { LanguageModelService } from '../models/language-model.js';
+import type { DataSource } from 'typeorm';
+import { LanguageModelService } from '../models/language-model.js';
+import type { ProviderService } from '../providers/service.js';
 import { ContextBudget } from './context-compaction.js';
 import { createChatRunner } from './runner.js';
+import { getChatUsage } from './usage.js';
 
 const usage = (totalTokens?: number): ChatUsage => ({
   model: 'provider/model',
   maxTokens: 1000,
   totalTokens,
+});
+
+test('chat usage and compaction share the 256k fallback until a model limit is set', async () => {
+  const model = modelInputSchema.parse({ id: 'custom', name: 'Custom' });
+  const models = new LanguageModelService(
+    {
+      manager: {
+        findOneBy: async (entity: unknown) =>
+          entity === ProviderModel ? model : null,
+      },
+    } as unknown as DataSource,
+    {
+      getDefaults: async () => emptyModelDefaults,
+      getProviderInstance: async () => ({
+        type: 'openai',
+        languageModel: () => ({}),
+      }),
+    } as unknown as ProviderService,
+  );
+  const resolve = () =>
+    models.getLanguageModel('alice', {
+      model: 'provider/custom',
+      reasoningEffort: 'auto',
+    });
+  const budget = await ContextBudget.load(undefined, 'thread', null);
+  const resolved = await resolve();
+  assert.equal(model.limitContext, null);
+  assert.equal(resolved.maxContextTokens, 256_000);
+  assert.equal(resolved.maxOutputTokens, undefined);
+  budget.setLimit(resolved.maxContextTokens);
+  const counts = {
+    inputTokens: 204_798,
+    outputTokens: 1,
+    totalTokens: 204_799,
+  };
+  const usage = getChatUsage(counts, resolved);
+  assert.equal(usage.maxTokens, 256_000);
+  await budget.record(usage);
+  assert.equal(budget.shouldCompact, false);
+  await budget.record({ ...usage, totalTokens: 204_800 });
+  assert.equal(budget.shouldCompact, true);
+
+  model.limitContext = 512_000;
+  const updated = await resolve();
+  assert.equal(getChatUsage(counts, updated).maxTokens, 512_000);
+  budget.setLimit(updated.maxContextTokens);
+  assert.equal(budget.shouldCompact, false);
 });
 
 test('context budget preserves valid usage across failures/reopens and consumes it durably', async () => {
