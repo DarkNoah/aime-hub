@@ -111,6 +111,10 @@ filesApi.list=async(_threadId,path,_signal,scope)=>({
   truncated:false,
 });
 filesApi.search=async()=>({matches:[{path:'src/app.ts',name:'app.ts',kind:'file',line:30,text:'line 30'}],truncated:false});
+filesApi.save=async(_threadId,{path,text})=>{
+  await new Promise(resolve=>{window.finishSave=resolve;});
+  return {path,kind:'text',text,mime:'text/plain',size:text.length,modifiedAt:'saved',version:'saved'};
+};
 filesApi.preview=async(threadId,path,_signal,scope)=>{
   window.fileCalls.push({operation:'preview',threadId,path,scope});
   const text=((scope==='shared' || path==='orders.CSV') && sharedDocuments[path]) || Array.from({length:180},(_,i)=>'line '+(i+1)).join('\\n');
@@ -348,6 +352,106 @@ createRoot(document.getElementById('root')).render(<ThemeProvider><SessionContex
       assert.ok(messageText.includes('**Plain text**'));
       assert.ok(messageText.includes('[Sample](sandbox:/skip.txt)'));
     }
+    await t.test(
+      'file tab menus target the clicked tab and protect edits',
+      async () => {
+        await page.goto(url);
+        const tabs = page.getByRole('tablist', { name: '已打开的文件' });
+        const tab = (title) => tabs.getByTitle(title, { exact: true });
+        const menu = (name) =>
+          page.getByRole('menuitem', { name, exact: true });
+        const rightClick = (title) => tab(title).click({ button: 'right' });
+        const editor = page.getByRole('textbox', { name: '编辑文件内容' });
+        const edit = page.getByRole('button', {
+          name: '编辑文件',
+          exact: true,
+        });
+        const report = 'exports/季度 报告.txt';
+        await link('Shared at 90').click();
+        await tab('shared.txt').waitFor();
+        await link('Chat export').click();
+        await link('Code at 30').click();
+        await link('Plain file').click();
+        await rightClick('src/app.ts');
+        await menu('关闭右侧标签页').click();
+        assert.equal(await tabs.getByRole('tab').count(), 2);
+        assert.equal(
+          await tab('src/app.ts').getAttribute('aria-selected'),
+          'true',
+        );
+        await link('Plain file').click();
+        await rightClick('src/app.ts');
+        await menu('关闭左侧标签页').click();
+        assert.equal(await tab(report).count(), 0);
+        assert.equal(
+          await tab('plain.txt').getAttribute('aria-selected'),
+          'true',
+        );
+
+        await edit.click();
+        await editor.fill('draft one');
+        await link('Chat export').click();
+        await edit.click();
+        await editor.fill('draft two');
+        await rightClick('src/app.ts');
+        await menu('关闭其他标签页').click();
+        const dialog = page.getByRole('dialog', { name: '放弃未保存的修改？' });
+        await dialog.waitFor();
+        assert.deepEqual(await dialog.getByRole('listitem').allTextContents(), [
+          'plain.txt',
+          report,
+        ]);
+        await dialog.getByRole('button', { name: '继续编辑' }).click();
+        await dialog.waitFor({ state: 'hidden' });
+        assert.equal(await tabs.getByRole('tab').count(), 3);
+        assert.equal(await editor.inputValue(), 'draft two');
+        await tab('plain.txt').click();
+        assert.equal(await editor.inputValue(), 'draft one');
+        await page.getByRole('button', { name: '保存', exact: true }).click();
+        await rightClick('src/app.ts');
+        assert.ok(await menu('关闭全部标签页').isDisabled());
+        assert.ok(await menu('关闭其他标签页').isDisabled());
+        assert.ok(await menu('关闭此标签页').isEnabled());
+        await page.keyboard.press('Escape');
+        await page.evaluate(() => window.finishSave());
+        await page.getByRole('button', { name: '保存', exact: true }).waitFor();
+        await rightClick('src/app.ts');
+        await menu('关闭其他标签页').click();
+        await dialog.waitFor();
+        assert.deepEqual(await dialog.getByRole('listitem').allTextContents(), [
+          report,
+        ]);
+        await dialog.getByRole('button', { name: '放弃修改' }).click();
+        await dialog.waitFor({ state: 'hidden' });
+        assert.equal(await tabs.getByRole('tab').count(), 1);
+        await rightClick('src/app.ts');
+        for (const name of [
+          '关闭其他标签页',
+          '关闭左侧标签页',
+          '关闭右侧标签页',
+        ])
+          assert.ok(await menu(name).isDisabled());
+        await page.keyboard.press('Escape');
+        await link('Chat export').click();
+        await edit.waitFor();
+        await link('Plain file').click();
+        await rightClick(report);
+        await menu('关闭此标签页').click();
+        assert.equal(await tab(report).count(), 0);
+        assert.equal(await tabs.getByRole('tab').count(), 2);
+        await rightClick('src/app.ts');
+        await menu('关闭全部标签页').click();
+        await page
+          .getByRole('region', { name: '文件管理', exact: true })
+          .getByText('选择文件开始预览')
+          .waitFor();
+        assert.equal(await tabs.count(), 0);
+        await page.getByRole('button', { name: '文件目录：当前线程' }).click();
+        await page.getByRole('menuitemradio', { name: '个人共享' }).click();
+        await tab('shared.txt').waitFor();
+        await assertLine(90);
+      },
+    );
     await page.goto(url);
     const navigationCalls = [];
     await page.route('**/api/rpc/threads/browser/action', (route) => {

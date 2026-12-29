@@ -44,6 +44,8 @@ type FileContentMetadata = {
   size: number;
   width?: number;
   height?: number;
+  /** Separate from OCR text so extraction can preserve its JSON output. */
+  imageNotice?: string;
   totalPages?: number;
   /** Selected 1-based page numbers in the original PDF, before text line slicing. */
   selectedPages?: number[];

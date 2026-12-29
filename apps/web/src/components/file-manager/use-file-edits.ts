@@ -31,13 +31,14 @@ export function useFileEdits(client: Pick<FilePreviewClient, 'save'>) {
     shouldBlockFn: () =>
       pending.current.size > 0 || !window.confirm(t('files.leaveEdits')),
   });
-  function discard(path: string) {
-    if (pending.current.has(path)) return;
-    setDrafts((previous) =>
-      Object.fromEntries(
-        Object.entries(previous).filter(([key]) => key !== path),
-      ),
-    );
+  function discard(...paths: string[]) {
+    if (paths.some((path) => pending.current.has(path))) return false;
+    setDrafts((previous) => {
+      const next = { ...previous };
+      for (const path of paths) delete next[path];
+      return next;
+    });
+    return true;
   }
   return {
     drafts,

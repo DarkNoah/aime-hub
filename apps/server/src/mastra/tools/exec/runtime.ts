@@ -7,6 +7,8 @@ import {
 } from 'quickjs-emscripten';
 import { execModuleSource, type ExecModules } from './modules.js';
 
+export const MAX_CONCURRENT_CALLS = 32;
+
 type Options = {
   code: string;
   signal: AbortSignal;
@@ -30,7 +32,6 @@ export async function runExec(options: Options) {
     (_, name) => name,
   );
   let closed = false;
-  let calls = 0;
   let cpuMs = 0;
   let sliceStart = performance.now();
   let wake: (() => void) | undefined;
@@ -86,8 +87,10 @@ export async function runExec(options: Options) {
     const createCall = (dispatch: Options['dispatch']) =>
       vm.newFunction('_call', (name, args) => {
         check();
-        if (++calls > 256 || pending.size >= 32)
-          throw new Error('exec tool call limit exceeded');
+        if (pending.size >= MAX_CONCURRENT_CALLS)
+          throw new Error(
+            `exec supports at most ${MAX_CONCURRENT_CALLS} concurrent tool/module calls`,
+          );
         const toolName = vm.getString(name);
         const json = vm.getString(args);
         if (Buffer.byteLength(json) > 16 * 1024 * 1024)

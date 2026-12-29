@@ -35,6 +35,37 @@ function texts(output: Awaited<ReturnType<typeof run>>) {
     .join('\n');
 }
 
+test('tools and filesystem calls share a concurrency limit across unlimited batches', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'exec-batches-'));
+  const workspace = new Workspace({
+    filesystem: new LocalFilesystem({ basePath: root, readOnly: true }),
+  });
+  t.after(async () => {
+    await workspace.destroy();
+    await rm(root, { recursive: true, force: true });
+  });
+  const script = `
+    import { stat } from 'node:fs/promises';
+    const batch = count => Promise.all([
+      stat('.'),
+      ...Array.from({ length: count }, () => tools.curr_time()),
+    ]);
+  `;
+  const output = await run(
+    workspace,
+    `${script}
+    let completed = 0;
+    for (let i = 0; i < 9; i++) completed += (await batch(31)).length;
+    text(completed);
+  `,
+  );
+  assert.equal(output.isError, undefined, texts(output));
+  assert.equal(texts(output), '288');
+  const overflow = await run(workspace, `${script} await batch(32);`);
+  assert.equal(overflow.isError, true);
+  assert.match(texts(overflow), /32 concurrent/);
+});
+
 test('stat and readdir return workspace metadata through promises and callbacks', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'exec-metadata-'));
   const workspace = new Workspace({

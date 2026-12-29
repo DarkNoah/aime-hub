@@ -7,7 +7,6 @@ import sharp from 'sharp';
 import { loadModel, loadOcrModels } from './paddleocr-models.mjs';
 
 const require = createRequire(import.meta.url);
-const maxImageSide = 2200;
 const ort = {
   Tensor,
   InferenceSession: {
@@ -116,8 +115,10 @@ async function recognize({ service }, rgba) {
   return lines.map(({ text }) => text).join('\n');
 }
 
-async function readImage(engine, bytes) {
-  const { data, info } = await sharp(bytes, { limitInputPixels: 64_000_000 })
+async function readImage(engine, bytes, { maxInputPixels, maxImageSide }) {
+  const { data, info } = await sharp(bytes, {
+    limitInputPixels: maxInputPixels,
+  })
     .rotate()
     .resize(maxImageSide, maxImageSide, {
       fit: 'inside',
@@ -131,7 +132,7 @@ async function readImage(engine, bytes) {
   return recognize(engine, { data, width: info.width, height: info.height });
 }
 
-async function readPdf(engine, bytes, ranges) {
+async function readPdf(engine, bytes, ranges, { maxImageSide }) {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const directory = dirname(require.resolve('pdfjs-dist/package.json'));
   const task = getDocument({
@@ -185,16 +186,19 @@ async function readPdf(engine, bytes, ranges) {
 }
 
 process.once('disconnect', () => process.exit(0));
-process.on('message', async ({ modelId, structureBase, data, pdf, ranges }) => {
-  try {
-    const engine = await pipeline(modelId, structureBase);
-    const markdown = pdf
-      ? await readPdf(engine, data, ranges)
-      : await readImage(engine, data);
-    process.send({ markdown });
-  } catch (error) {
-    process.send({
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-});
+process.on(
+  'message',
+  async ({ modelId, structureBase, data, pdf, ranges, imageLimits }) => {
+    try {
+      const engine = await pipeline(modelId, structureBase);
+      const markdown = pdf
+        ? await readPdf(engine, data, ranges, imageLimits)
+        : await readImage(engine, data, imageLimits);
+      process.send({ markdown });
+    } catch (error) {
+      process.send({
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  },
+);

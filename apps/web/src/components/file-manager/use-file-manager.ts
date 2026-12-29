@@ -142,14 +142,16 @@ export function useFileManager(
     },
     [loadDirectory],
   );
-  function closeTab(path: string) {
-    if (edits.isSaving(path)) return;
-    edits.discard(path);
-    const index = tabs.findIndex((tab) => tab.path === path);
-    const next = tabs.filter((tab) => tab.path !== path);
+  function closeTabs(paths: string[]) {
+    if (!edits.discard(...paths)) return;
+    const closing = new Set(paths);
+    const next = tabs.filter((tab) => !closing.has(tab.path));
     setTabs(next);
-    if (selected === path)
-      setSelected(next[Math.min(index, next.length - 1)]?.path ?? '');
+    if (closing.has(selected)) {
+      const index = tabs.findIndex((tab) => tab.path === selected);
+      const right = tabs.find((tab, i) => i > index && !closing.has(tab.path));
+      setSelected(right?.path ?? next.at(-1)?.path ?? '');
+    }
   }
   function changeExpanded(next: Set<string>) {
     next.forEach((path) => {
@@ -265,7 +267,7 @@ export function useFileManager(
     openFile,
     revealFile,
     revealDirectory,
-    closeTab,
+    closeTabs,
     setSelected,
     changeExpanded,
     toggle,

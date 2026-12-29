@@ -31,8 +31,8 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from '@/components/ui/resizable';
-import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { fileErrorKey } from './api';
 import { useScopedWorkspaceFile } from './context';
 import { EntryActions, type EntryAction } from './entry-actions';
@@ -41,10 +41,10 @@ import { EntryDialog } from './entry-dialog';
 import { FileTree } from './file-tree';
 import { FileTreeSheet } from './file-tree-sheet';
 import { FilePreview } from './file-preview';
+import { FileTabs } from './file-tabs';
 import type { FileManagerState } from './use-file-manager';
 import { UploadDropZone } from './upload-drop-zone';
 import { UploadList } from './upload-list';
-import { DiscardEditsDialog } from './discard-edits-dialog';
 
 export default function FileManager({
   state,
@@ -157,7 +157,6 @@ function FileManagerPane({
   const { t } = useTranslation();
   const openLink = useScopedWorkspaceFile(state.scope);
   const [action, setAction] = useState<EntryAction | null>(null);
-  const [closing, setClosing] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const uploadDirectory = useRef('');
@@ -169,7 +168,6 @@ function FileManagerPane({
   }
   const containerRef = useRef<HTMLElement>(null);
   const [stacked, setStacked] = useState(false);
-  const activeTabRef = useRef<HTMLButtonElement>(null);
   const [search, setSearch] = useState<{
     query: string;
     data?: FileSearch;
@@ -213,12 +211,6 @@ function FileManagerPane({
     groups.set(match.path, group);
   }
   const activeTab = state.tabs.find((tab) => tab.path === state.selected);
-  useEffect(() => {
-    activeTabRef.current?.scrollIntoView({
-      block: 'nearest',
-      inline: 'nearest',
-    });
-  }, [state.selected]);
   const tree = (
     <>
       <div className="shrink-0 space-y-2 border-b p-3">
@@ -362,50 +354,7 @@ function FileManagerPane({
       onValueChange={state.setSelected}
       className="h-full min-h-0 gap-0"
     >
-      <ScrollArea className="w-full shrink-0 border-b bg-muted/30">
-        <TabsList
-          variant="line"
-          aria-label={t('files.openFiles')}
-          className="h-10 justify-start gap-0 p-0"
-        >
-          {state.tabs.map((tab) => (
-            <div
-              key={tab.path}
-              className="flex h-full max-w-56 items-center border-r"
-            >
-              <TabsTrigger
-                ref={tab.path === state.selected ? activeTabRef : undefined}
-                value={tab.path}
-                title={tab.path}
-                className="h-full min-w-0 rounded-none px-3 text-xs after:bottom-0"
-              >
-                <File className="size-3.5" />
-                <span className="truncate">{tab.path.split('/').at(-1)}</span>
-                {state.edits.isDirty(tab.path) && (
-                  <span
-                    className="size-1.5 shrink-0 rounded-full bg-primary"
-                    aria-label={t('files.unsaved')}
-                  />
-                )}
-              </TabsTrigger>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="mr-1 size-6 shrink-0"
-                aria-label={t('files.closeFile', { name: tab.path })}
-                disabled={state.edits.get(tab.path)?.saving}
-                onClick={() => {
-                  if (state.edits.isDirty(tab.path)) setClosing(tab.path);
-                  else state.closeTab(tab.path);
-                }}
-              >
-                <X className="size-3" />
-              </Button>
-            </div>
-          ))}
-        </TabsList>
-        <ScrollBar orientation="horizontal" />
-      </ScrollArea>
+      <FileTabs state={state} />
       <TabsContent value={state.selected} className="min-h-0">
         <FilePreview
           key={activeTab.path}
@@ -573,14 +522,6 @@ function FileManagerPane({
           onClose={() => setAction(null)}
         />
       )}
-      <DiscardEditsDialog
-        open={closing !== null}
-        onCancel={() => setClosing(null)}
-        onDiscard={() => {
-          if (closing) state.closeTab(closing);
-          setClosing(null);
-        }}
-      />
     </section>
   );
 }

@@ -7,6 +7,10 @@ import { pageSelection } from '../../modules/files/content/selection.js';
 import type { OcrModel } from './ocr-model.js';
 
 const providerId = 'local-paddleocr';
+const imageLimits = Object.freeze({
+  maxInputPixels: 64_000_000,
+  maxImageSide: 2200,
+});
 const tiers = ['tiny', 'small', 'medium'] as const;
 const localModels = [
   ...tiers.map((tier) => ({
@@ -56,6 +60,7 @@ export function isLocalOcrReference(reference: string) {
 }
 
 type Job = (typeof localModels)[number] & {
+  imageLimits: typeof imageLimits;
   data: Uint8Array;
   pdf: boolean;
   ranges?: number[][];
@@ -140,6 +145,7 @@ export function localOcrModel(reference: string): OcrModel | undefined {
     provider: providerId,
     modelId: model.modelId,
     local: true,
+    imageLimits,
     requiresPageRendering: !!model.structureBase,
     supportsPageRanges: true,
     async doOCR({ input, abortSignal, pageRanges }) {
@@ -154,6 +160,7 @@ export function localOcrModel(reference: string): OcrModel | undefined {
         return runJob(
           {
             ...model,
+            imageLimits,
             data: input.data,
             pdf: extname(input.fileName).toLowerCase() === '.pdf',
             ranges: selection

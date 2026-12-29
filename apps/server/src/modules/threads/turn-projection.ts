@@ -352,7 +352,22 @@ export function findToolCall(
     if (message.role !== 'assistant') continue;
     for (let j = message.parts.length - 1; j >= 0; j--) {
       const part = message.parts[j];
-      if (isToolUIPart(part) && part.toolCallId === toolCallId) return part;
+      if (!isToolUIPart(part) || part.toolCallId !== toolCallId) continue;
+      if (toolName(part) === 'extract') {
+        for (const item of message.parts) {
+          if (item.type !== 'data-extract-image') continue;
+          const data = record(item.data);
+          if (
+            data?.toolCallId === toolCallId &&
+            typeof data.notice === 'string'
+          )
+            return {
+              ...part,
+              toolMetadata: { ...part.toolMetadata, imageNotice: data.notice },
+            };
+        }
+      }
+      return part;
     }
   }
 }

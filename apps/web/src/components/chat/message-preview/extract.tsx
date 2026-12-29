@@ -54,6 +54,11 @@ export function ExtractPreview({ part }: { part: PreviewPart }) {
           )}
         />
       )}
+      {typeof part.toolMetadata?.imageNotice === 'string' && (
+        <p className="text-xs text-muted-foreground">
+          {part.toolMetadata.imageNotice}
+        </p>
+      )}
       {output !== undefined && !error && (
         <FileCode
           filename="extracted.json"

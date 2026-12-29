@@ -30,6 +30,8 @@ export interface OcrModel {
   readonly provider: string;
   readonly modelId: string;
   readonly local?: boolean;
+  /** Source pixel safety limit and the longest edge actually used for recognition. */
+  readonly imageLimits?: { maxInputPixels: number; maxImageSide: number };
   /** Layout recognition needs rendered pages even when the PDF has a text layer. */
   readonly requiresPageRendering?: boolean;
   readonly supportsPageRanges?: boolean;

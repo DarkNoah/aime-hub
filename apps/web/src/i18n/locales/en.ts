@@ -2123,6 +2123,8 @@ export const en = {
   'files.discardTitle': 'Discard unsaved changes?',
   'files.discardHint':
     'Your changes to this file have not been saved. Discarding them cannot be undone.',
+  'files.discardFilesHint':
+    'The following files have unsaved changes. Discarding them cannot be undone.',
   'files.keepEditing': 'Keep editing',
   'files.leaveEdits': 'There are unsaved file changes. Leave this page?',
   'files.deleteEdits': 'This will also discard unsaved changes in these files.',
@@ -2205,6 +2207,11 @@ export const en = {
     'Some results were omitted because of search limits. Try a more specific query.',
   'files.openFiles': 'Open files',
   'files.closeFile': 'Close {{name}}',
+  'files.closeTab': 'Close tab',
+  'files.closeOtherTabs': 'Close other tabs',
+  'files.closeTabsToLeft': 'Close tabs to the left',
+  'files.closeTabsToRight': 'Close tabs to the right',
+  'files.closeAllTabs': 'Close all tabs',
   'files.selectFile': 'Select a file to preview',
   'files.previewHint':
     'Open files in separate tabs. Preview PDFs, CSV tables, Markdown, GLB models, HTML, images, audio, video, code, and plain text.',

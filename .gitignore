@@ -113,6 +113,7 @@ plugins/vibe-quant/**/__pycache__/
 
 !apps/server/src/modules/tools/pdf-reading.test.ts
 !apps/server/src/modules/tools/read-file-output.test.ts
+!apps/server/src/modules/tools/model-image.test.ts
 
 !apps/server/src/modules/tools/ocr-provider-resolution.test.ts
 !apps/server/src/modules/tools/reader-proxy.test.ts

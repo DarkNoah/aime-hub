@@ -29,6 +29,8 @@ const result = await readFileContent(
 | medium | `PP-OCRv6_medium` | `PP-OCRv6-structure_medium` |
 
 本地模型使用 `paddleocr` 和 `onnxruntime-node` 在独立的服务端子进程中执行 CPU 推理。`read_file` 和 `extract` 共用一个串行队列和已加载的模型。中止或超时会终止正在处理该任务的子进程，子进程异常退出后，下一项任务会启动新进程。
+
+六个内置模型均在 OCR 前将大图等比缩小到最长边 2200 像素，小图保持原尺寸。输入上限为 6400 万像素，超出时跳过本地 OCR 并提示原因。若抽取模型无法直接看图，此时 `extract` 返回错误。PDF 单页渲染的最长边同样限制为 2200 像素。
 首次使用某一规格时下载 PaddlePaddle 官方 ONNX 模型包，校验 SHA-256 并缓存到 `$XDG_CACHE_HOME/paddleocr`（默认 `~/.cache/paddleocr`）。可用 `PADDLEOCR_MODEL_DIR` 指定持久化目录，也可提前放入对应的 `PP-OCRv6_{tiny,small,medium}_{det,rec}_onnx_infer.tar` 和所需附加模型包以离线使用。PDF 输出按原页码组织。
 
 选择任一文档解析模型后，`read_file` 和 `extract` 自动使用 `PaddleStructureService` 解析图片及所选 PDF 页面，输出带标题、正文和 HTML 表格的 Markdown。即使 PDF 已有文字层，也会渲染所选页来分析版面。仍可使用 `pdf_pages` 选择页码或用 `image_zoom` 裁剪图片。
@@ -55,13 +57,31 @@ PDF 本地文字提取使用 PDF.js 及其随包提供的 CMap、标准字体资
 若 OCR 接口不支持页码选择，先在内存中提取所选 PDF 页面再上传；本地文字兜底仍使用原始 PDF 和相同页码范围。
 PDF 页码统一放在 `parameters.pdf_pages`，`read_file` 不再提供顶层 `page_ranges`。
 
-图片可通过 `parameters.image_zoom: { x: 100, y: 80, w: 300, h: 200, scale: 2 }`
+### 多模态图片
+
+`read_file` 按当前对话模型、`extract` 按抽取模型处理随附图片。两者仅对视觉模型使用的副本做自动处理，保留完整画面，不裁剪、不分块、不放大小图。OCR 仍接收处理前的文件。关闭图片附带或使用纯文本模型时，会跳过多模态处理。
+
+项目统一将单张图片限制为 **8,294,400 像素**（3840 × 2160 的面积），宽高按原比例计算。模型另有更严限制时，以更严的限制为准。
+
+- [DeepSeek](https://api-docs.deepseek.com/zh-cn/guides/vision/) 单图最长边 8192 像素，未知模型也用此上限。每次工具调用只附一张图片。若下游请求合并了 15 张及以上图片，DeepSeek 会将单边限制降至 4096 像素。
+- [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/preprocessor_config.json) 的图像处理器使用 16,777,216 像素上限，工具按更小的项目上限处理长图，不将面积上限误作固定边长。
+- [OpenAI](https://developers.openai.com/api/docs/guides/images-vision#model-sizing-behavior) 按默认 `detail=auto` 处理。GPT-4o、4.1、5.1 的长边上限为 2048，短边上限为 768。GPT-4.1-mini、5.2 的长边上限为 2048。GPT-5.4 最长边 2048，且至多使用 2500 个 32 × 32 像素块。GPT-5.5 最长边 6000，GPT-5.6 和 GPT-6 系列按 65535 处理。模型匹配依据为引用中的模型 ID，代理自定义别名可能使用通用上限。
+
+尺寸合规且不超过 **5 MiB** 的图片原样传递。超过限制时先等比缩放，PNG/GIF 优先尝试无损编码。仍超过 5 MiB 时，按实际编码大小调整 JPEG 或透明 WebP 的质量，必要时再等比缩小。大小按 Base64 编码前的字节数计算。需要重新编码的动图只取第一帧并提示。
+
+返回的 MIME、大小和尺寸与实际附图一致。`read_file` 将尺寸变化、压缩和本地 OCR 的处理情况写入 `warnings`。`extract` 将提示作为独立文本发送给抽取模型，聊天工具详情通过 `data-extract-image` 单独展示，原有 JSON 输出不变。
+
+### 手动指定区域
+
+仅显式传入 `parameters.image_zoom: { x: 100, y: 80, w: 300, h: 200, scale: 2 }` 时才会
 裁剪并放大指定区域。`x/y` 是从左上角 `(0, 0)` 开始的原始像素坐标（不应用 EXIF 旋转），
 `w/h` 是区域像素宽高，`scale` 默认 2；区域必须完全位于原图内。
-返回所选区域的 PNG（动图取第一帧），OCR 也读取该区域，`width/height/size` 对应处理后的图片。
+先生成所选区域的 PNG（动图取第一帧），OCR 读取该区域，随附图片再按上述限制处理。
 原文件不会被修改；`image_base64: false` 仍可只取区域 OCR 文本。
-原图最多 4000 万像素，输出最多 1600 万像素；`read_file` 的图片内联限制仍为 10 MiB。
+指定区域时原图最多 4000 万像素，区域输出最多 1600 万像素。
 区域放大使用 Sharp 在内存中完成，支持 PNG/JPEG/WebP/GIF/TIFF；BMP、JP2 需先转换为 PNG/JPEG。
+
+### 工具输出
 
 `read_file` 单次返回最多 100,000 字符，`offset` / `limit` 在转换后的文本上生效；
 `nextOffset` 用于继续读取。极长单行无法通过行偏移恢复时会明确提示拆分文件。

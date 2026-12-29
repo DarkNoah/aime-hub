@@ -18,6 +18,7 @@ export async function readExtractionSource(
   signal: AbortSignal,
   dependencies: ExtractionSourceDependencies,
   parameters: FileContentParameters = {},
+  onImageNotice?: (notice: string) => Promise<void>,
 ): Promise<MessageInput[]> {
   const result = await readFileContent(
     { path: source, model, parameters: { excel_rows: 'all', ...parameters } },
@@ -32,15 +33,20 @@ export async function readExtractionSource(
     throw new ExtractionError(
       '解析内容超过 1,000,000 字符，请拆分文件后抽取。',
     );
-  if (result.images?.length)
+  const notice = result.imageNotice;
+  if (result.images?.length || notice) {
+    if (notice) await onImageNotice?.(notice);
     return [
       {
         role: 'user',
         content: [
+          ...(notice
+            ? [{ type: 'text' as const, text: `[图片处理提示] ${notice}` }]
+            : []),
           ...(result.text
             ? [{ type: 'text' as const, text: result.text }]
             : []),
-          ...result.images.map((image) => ({
+          ...(result.images ?? []).map((image) => ({
             type: 'file' as const,
             data: image.data,
             mimeType: image.mimeType,
@@ -49,5 +55,6 @@ export async function readExtractionSource(
         ],
       },
     ];
+  }
   return [{ role: 'user', content: result.text }];
 }

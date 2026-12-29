@@ -3,6 +3,7 @@ import type { OfficeContentNode, OfficeIssue } from 'officeparser';
 import { includesPage, pageSelection } from './selection.js';
 import { spreadsheetContent } from './spreadsheet.js';
 import { zoomImage } from './image-zoom.js';
+import { prepareModelImage } from './model-image.js';
 import { readPdfPages } from './pdf-pages.js';
 import { pdfText } from './pdf-text.js';
 import { withAbortSignal } from '../../../lib/abort.js';
@@ -17,6 +18,7 @@ import {
   type FileContent,
   type FileContentDependencies,
   type FileContentInput,
+  type FileContentImage,
   type FileContentOptions,
 } from './types.js';
 
@@ -109,23 +111,24 @@ export async function parseFileContent(
         'INVALID_PAGE_RANGES',
         'pdf_pages 仅适用于 PDF。',
       );
-    if (metadata.kind === 'image')
-      metadata = { ...metadata, ...inspectImageFile(data, fileName) };
+    let image =
+      metadata.kind === 'image' ? inspectImageFile(data, fileName) : undefined;
     if (parameters.image_zoom !== undefined) {
-      if (metadata.kind !== 'image')
+      if (!image)
         throw new FileContentError(
           'INVALID_FILE_PARAMETERS',
           'image_zoom 仅适用于图片。',
         );
       const { data: zoomed, ...zoomMetadata } = await zoomImage(
         data,
-        metadata.fileName,
+        image.fileName,
         parameters.image_zoom,
         signal,
       );
       data = zoomed;
-      metadata = { ...metadata, ...zoomMetadata };
+      image = zoomMetadata;
     }
+    if (image) metadata = { ...metadata, ...image, size: data.length };
     if (
       metadata.kind === 'pdf' &&
       !data.subarray(0, 1024).includes(Buffer.from('%PDF-'))
@@ -157,21 +160,36 @@ export async function parseFileContent(
         'INVALID_FILE_PARAMETERS',
         'image_base64 应为布尔值。',
       );
-    const images =
-      metadata.kind === 'image' &&
+    const ocrFileName = metadata.fileName;
+    const noteImage = (notice: string) => {
+      warnings.push(notice);
+      metadata.imageNotice = (metadata.imageNotice ?? '') + notice;
+    };
+    let images: FileContentImage[] | undefined;
+    if (
+      image &&
       parameters.image_base64 !== false &&
       options.model?.modalitiesInput.includes('image') &&
       ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(
-        metadata.mimeType,
+        image.mimeType,
       )
-        ? [
-            {
-              data: data.toString('base64'),
-              mimeType: metadata.mimeType,
-              fileName: metadata.fileName,
-            },
-          ]
-        : undefined;
+    ) {
+      const { bytes, output, notice } = await prepareModelImage(
+        data,
+        image,
+        options.model.reference,
+        signal,
+      );
+      metadata = { ...metadata, ...output, size: bytes.length };
+      if (notice) noteImage(notice);
+      images = [
+        {
+          data: bytes.toString('base64'),
+          mimeType: output.mimeType,
+          fileName: output.fileName,
+        },
+      ];
+    }
     if (metadata.kind === 'image' || metadata.kind === 'pdf') {
       let resolved:
         | Awaited<
@@ -214,7 +232,19 @@ export async function parseFileContent(
             throw error;
         }
       }
-      if (resolved) {
+      const limits = resolved?.model.imageLimits;
+      // Check the OCR source, never the smaller model copy. Avoid starting the
+      // local worker or loading its weights for images it cannot decode.
+      if (
+        image &&
+        limits &&
+        image.width * image.height > limits.maxInputPixels
+      ) {
+        const reason = `原图超过本地 OCR 的 ${limits.maxInputPixels / 10_000} 万像素输入限制`;
+        if (!options.skipOcrErrors && !images)
+          throw new FileContentError('OCR_IMAGE_TOO_LARGE', reason + '。');
+        noteImage(reason + '，已跳过 OCR。');
+      } else if (resolved) {
         try {
           const selectLocally =
             pageRanges !== undefined &&
@@ -226,13 +256,21 @@ export async function parseFileContent(
             : data;
           validateFileContentSize(ocrData.byteLength);
           const result = await resolved.model.doOCR({
-            input: { data: ocrData, fileName: metadata.fileName },
+            input: { data: ocrData, fileName: ocrFileName },
             pageRanges: selectLocally ? undefined : pageRanges,
             abortSignal: signal,
           });
           if (metadata.kind === 'pdf' && !result.markdown.trim())
             throw new Error('OCR returned no PDF text');
           signal.throwIfAborted();
+          if (
+            image &&
+            limits &&
+            Math.max(image.width, image.height) > limits.maxImageSide
+          )
+            noteImage(
+              `本地 OCR 已将识别用图片等比缩放至最长边 ${limits.maxImageSide} 像素。`,
+            );
           return {
             ...textResult(result.markdown),
             textSource: 'ocr',
@@ -271,28 +309,22 @@ export async function parseFileContent(
         warnings.push('OCR 未配置或不可用，已跳过 OCR。');
       }
       if (metadata.kind === 'image') {
-        if (options.skipOcrErrors) {
-          warnings.push(
-            images
-              ? parameters.image_zoom !== undefined
-                ? '已提供选定区域放大后的图片供当前模型读取。'
-                : '已提供原始图片供当前模型读取。'
-              : '未提取图片文字，当前读取结果不包含图片内容。',
-          );
+        if (images) {
+          const label =
+            parameters.image_zoom !== undefined
+              ? '选定区域放大后的图片'
+              : metadata.imageNotice
+                ? '处理后的图片'
+                : '原始图片';
+          const prefix =
+            !options.skipOcrErrors && !resolved ? '未配置 OCR 模型，' : '';
+          warnings.push(`${prefix}已提供${label}供当前模型读取。`);
           return { ...textResult(''), images };
         }
-        if (images)
-          return {
-            ...textResult(''),
-            images,
-            warnings: [
-              ...warnings,
-              (resolved ? '' : '未配置 OCR 模型，') +
-                (parameters.image_zoom !== undefined
-                  ? '已提供选定区域放大后的图片供当前模型读取。'
-                  : '已提供原始图片供当前模型读取。'),
-            ],
-          };
+        if (options.skipOcrErrors) {
+          warnings.push('未提取图片文字，当前读取结果不包含图片内容。');
+          return textResult('');
+        }
         throw new FileContentError(
           'OCR_NOT_CONFIGURED',
           '图片读取需要配置 OCR 模型，或选择支持图片输入的当前模型。BMP、TIFF、JP2 请配置 OCR 或转换为 PNG/JPEG。',
