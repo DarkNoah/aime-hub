@@ -17,6 +17,12 @@ export type ModelOption = {
   providerName: string;
 };
 
+export type ModelOptionGroup = {
+  id: string;
+  name: string;
+  models: ModelOption[];
+};
+
 export function modelOptions(
   providers: Pick<AvailableProvider, 'id' | 'name' | 'enabled'>[],
   models: AvailableModel[],
@@ -56,10 +62,7 @@ export function modelOptions(
 
 export function groupModelOptions(options: ModelOption[], search = '') {
   const terms = search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const groups = new Map<
-    string,
-    { id: string; name: string; models: ModelOption[] }
-  >();
+  const groups = new Map<string, ModelOptionGroup>();
   for (const option of options) {
     const text =
       `${option.providerName} ${option.name} ${option.displayName} ${option.id} ${option.description ?? ''}`.toLocaleLowerCase();

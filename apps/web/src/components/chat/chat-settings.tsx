@@ -41,13 +41,7 @@ export function ChatSettingsFields({
   const label = t(`chat.reasoning.${efforts[level]}`);
   return (
     <>
-      <div
-        className={cn(
-          'w-7 shrink-0',
-          !floating &&
-            '@xl/chat:w-auto @xl/chat:min-w-0 @xl/chat:max-w-44 @xl/chat:flex-1',
-        )}
-      >
+      <div className="min-w-7 max-w-max flex-1">
         <ModelSelector
           label={t('chat.model')}
           value={modelOverride ?? value.model ?? defaults?.defaultModel ?? null}

@@ -12,9 +12,18 @@ import {
   ModelSelectorName,
   ModelSelectorTrigger,
 } from '@/components/ai-elements/model-selector';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
 import { DialogClose } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { groupModelOptions, modelOptions } from './model-options';
+import {
+  groupModelOptions,
+  modelOptions,
+  type ModelOptionGroup,
+} from './model-options';
 import { useAvailableModels } from '@/features/models/use-available-models';
 import { cn } from '@/lib/utils';
 import type { ModelType } from '@aime/shared/providers';
@@ -70,6 +79,10 @@ export function ModelSelector({
   const noneText = noneLabel ?? t('modelSelector.none');
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [collapsedProviders, setCollapsedProviders] = useState<string[]>([]);
+  const [collapsedResults, setCollapsedResults] = useState<string[]>([]);
+  const searching = !!search.trim();
+  const collapsed = searching ? collapsedResults : collapsedProviders;
   const searchInput = useRef<HTMLInputElement>(null);
   const selected = options.find((option) => option.value === value);
   const groups = groupModelOptions(options, search);
@@ -77,6 +90,13 @@ export function ModelSelector({
     (loading ? t('modelSelector.loading') : undefined) ??
     selected?.label ??
     (value ? t('modelSelector.unavailable', { reference: value }) : noneText);
+
+  function setGroupOpen(id: string, expanded: boolean) {
+    const update = searching ? setCollapsedResults : setCollapsedProviders;
+    update((current) =>
+      expanded ? current.filter((item) => item !== id) : [...current, id],
+    );
+  }
 
   function select(next: string | null) {
     if (disabled || loading || error) return;
@@ -108,32 +128,25 @@ export function ModelSelector({
               'h-8 gap-1.5 px-2 text-xs text-muted-foreground',
             collapseOnNarrow &&
               !iconOnly &&
-              'size-7 justify-center gap-0 p-0 has-[>svg]:px-0 @xl:h-8 @xl:w-full @xl:justify-between @xl:gap-1.5 @xl:px-2',
+              'size-7 justify-center gap-0 p-0 has-[>svg]:px-0 @xl:h-8 @xl:w-full @xl:max-w-44 @xl:gap-1.5 @xl:has-[>svg]:px-2',
           )}
           aria-label={`${label}: ${selectedLabel}`}
           title={selectedLabel}
         >
-          {iconOnly ? (
-            <Box className="size-3.5" aria-hidden="true" />
-          ) : (
+          <Box
+            className={cn(
+              'shrink-0 text-muted-foreground',
+              iconOnly && 'size-3.5',
+            )}
+            aria-hidden="true"
+          />
+          {!iconOnly && (
             <>
-              <span
-                className={cn(
-                  'flex min-w-0 items-center gap-2',
-                  compact && 'gap-1.5',
-                  collapseOnNarrow && 'gap-0 @xl:gap-1.5',
-                )}
+              <ModelSelectorName
+                className={collapseOnNarrow ? 'hidden @xl:block' : undefined}
               >
-                <Box
-                  className="shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <ModelSelectorName
-                  className={collapseOnNarrow ? 'hidden @xl:block' : undefined}
-                >
-                  {selected?.displayName ?? selectedLabel}
-                </ModelSelectorName>
-              </span>
+                {selected?.displayName ?? selectedLabel}
+              </ModelSelectorName>
               <ChevronDown
                 className={cn(
                   'shrink-0 text-muted-foreground',
@@ -176,7 +189,10 @@ export function ModelSelector({
         <ModelSelectorInput
           ref={searchInput}
           value={search}
-          onValueChange={setSearch}
+          onValueChange={(query) => {
+            setSearch(query);
+            setCollapsedResults([]);
+          }}
           placeholder={t('modelSelector.search')}
           aria-label={t('modelSelector.search')}
           className="pr-9"
@@ -188,7 +204,7 @@ export function ModelSelector({
             }}
           >
             <div className="p-2">
-              {allowNone && !loading && !error && !search.trim() && (
+              {allowNone && !loading && !error && !searching && (
                 <ModelSelectorItem
                   value="__none__"
                   onSelect={() => select(null)}
@@ -207,48 +223,16 @@ export function ModelSelector({
               {!loading &&
                 !error &&
                 groups.map((group) => (
-                  <ModelSelectorGroup
+                  <ProviderGroup
                     key={group.id}
-                    heading={
-                      <span className="flex items-center gap-2">
-                        <Plug className="size-3.5" aria-hidden="true" />
-                        <span className="min-w-0 flex-1 truncate">
-                          {group.name}
-                        </span>
-                        <span className="tabular-nums">
-                          {group.models.length}
-                        </span>
-                      </span>
+                    group={group}
+                    open={!collapsed.includes(group.id)}
+                    onOpenChange={(expanded) =>
+                      setGroupOpen(group.id, expanded)
                     }
-                  >
-                    {group.models.map((option) => (
-                      <ModelSelectorItem
-                        key={option.value}
-                        value={option.value}
-                        onSelect={() => select(option.value)}
-                        className="min-h-14 cursor-pointer gap-3 rounded-lg px-3 py-2.5"
-                      >
-                        <Box aria-hidden="true" />
-                        <span className="min-w-0 flex-1">
-                          <ModelSelectorName className="block font-medium">
-                            {option.displayName}
-                          </ModelSelectorName>
-                          <span
-                            className="mt-0.5 block truncate font-mono text-xs text-muted-foreground"
-                            title={option.id}
-                          >
-                            {option.id}
-                          </span>
-                        </span>
-                        {value === option.value && (
-                          <Check
-                            className="text-primary"
-                            aria-label={t('modelSelector.selected')}
-                          />
-                        )}
-                      </ModelSelectorItem>
-                    ))}
-                  </ModelSelectorGroup>
+                    value={value}
+                    onSelect={select}
+                  />
                 ))}
               {loading && (
                 <p
@@ -297,5 +281,77 @@ export function ModelSelector({
         </ModelSelectorList>
       </ModelSelectorContent>
     </ModelSelectorDialog>
+  );
+}
+
+function ProviderGroup({
+  group,
+  open,
+  onOpenChange,
+  value,
+  onSelect,
+}: {
+  group: ModelOptionGroup;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  value: string | null;
+  onSelect: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Collapsible open={open} onOpenChange={onOpenChange} asChild>
+      <ModelSelectorGroup value={group.id}>
+        <CollapsibleTrigger
+          className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&[data-state=closed]>svg:last-child]:-rotate-90"
+          onKeyDown={(event) => {
+            // Keep cmdk from selecting the highlighted model on Enter.
+            if (event.key === 'Enter') event.stopPropagation();
+          }}
+        >
+          <Plug className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate">{group.name}</span>
+          {!open && group.models.some((model) => model.value === value) && (
+            <Check
+              className="size-3.5 text-primary"
+              aria-label={t('modelSelector.selected')}
+            />
+          )}
+          <span className="tabular-nums">{group.models.length}</span>
+          <ChevronDown
+            className="size-3.5 shrink-0 transition-transform motion-reduce:transition-none"
+            aria-hidden="true"
+          />
+        </CollapsibleTrigger>
+        <CollapsibleContent role="group" aria-label={group.name}>
+          {group.models.map((option) => (
+            <ModelSelectorItem
+              key={option.value}
+              value={option.value}
+              onSelect={() => onSelect(option.value)}
+              className="min-h-14 cursor-pointer gap-3 rounded-lg px-3 py-2.5"
+            >
+              <Box aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                <ModelSelectorName className="block font-medium">
+                  {option.displayName}
+                </ModelSelectorName>
+                <span
+                  className="mt-0.5 block truncate font-mono text-xs text-muted-foreground"
+                  title={option.id}
+                >
+                  {option.id}
+                </span>
+              </span>
+              {value === option.value && (
+                <Check
+                  className="text-primary"
+                  aria-label={t('modelSelector.selected')}
+                />
+              )}
+            </ModelSelectorItem>
+          ))}
+        </CollapsibleContent>
+      </ModelSelectorGroup>
+    </Collapsible>
   );
 }
