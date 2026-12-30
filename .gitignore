@@ -167,6 +167,7 @@ plugins/vibe-quant/**/__pycache__/
 !apps/server/src/modules/threads/runner-abort-reply.test.ts
 !apps/server/src/modules/threads/session-stream-error.test.ts
 !apps/server/src/modules/threads/session-history.test.ts
+!apps/server/src/modules/threads/stream-snapshots.test.ts
 !apps/server/src/modules/threads/restart-recovery.test.ts
 !apps/server/src/modules/threads/semantic-recall-fallback.test.ts
 !scripts/interrupted-thread-messages.test.ts

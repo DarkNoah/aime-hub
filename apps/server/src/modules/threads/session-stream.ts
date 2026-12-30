@@ -9,7 +9,7 @@ import type {
   ThreadHistoryChunk,
 } from '@mastra/core/stream';
 import { toAISdkStream } from '@mastra/ai-sdk';
-import { readUIMessageStream, type UIMessage } from 'ai';
+import type { UIMessage } from 'ai';
 import { nanoid } from 'nanoid';
 import {
   toolInteractionSchema,
@@ -18,6 +18,7 @@ import {
 } from '@aime/shared/threads';
 import type { ChatSessionEvent } from './session.js';
 import { signalMessage, threadMessages } from './message-conversion.js';
+import { consumeSnapshots } from './stream-snapshots.js';
 
 /** Observe all native runs on a thread, including queued and background turns. */
 export async function consumeSessionStream(
@@ -75,26 +76,20 @@ export async function consumeSessionStream(
         return error instanceof Error ? error.message : String(error);
       },
     });
-    const done = (async () => {
-      // The SDK mutates its seed while accumulating deltas. Keep the saved
-      // snapshot immutable and copy only the one message being resumed.
-      const seed = id && messages.get(id);
-      for await (const message of readUIMessageStream({
-        message: seed
-          ? structuredClone(seed)
-          : id
-            ? { id, role: 'assistant', parts: [] }
-            : undefined,
-        stream: uiStream,
-        onError: (error) => emit({ type: 'error', error, runId }),
-      })) {
+    const done = consumeSnapshots(
+      uiStream,
+      id
+        ? (messages.get(id) ?? { id, role: 'assistant', parts: [] })
+        : undefined,
+      (message) => {
         if (message.id && message.parts.length) {
           streamedMessageIds.add(message.id);
           messages.set(message.id, message);
           emit({ type: 'message', message, active: true });
         }
-      }
-    })();
+      },
+      (error) => emit({ type: 'error', error, runId }),
+    );
     segment = { controller, done };
   };
   try {

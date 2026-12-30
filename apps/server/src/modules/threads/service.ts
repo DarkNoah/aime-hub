@@ -3108,9 +3108,9 @@ export class ThreadService {
   private upsert(runtime: Runtime, message: UIMessage) {
     runtime.turnHistoryCurrent = false;
     const previous = new Map(runtime.messages.map((item) => [item.id, item]));
-    runtime.messages = mergeThreadMessages(runtime.messages, [
-      structuredClone(message),
-    ]);
+    // Session events are snapshots. Merging replaces parts without mutating
+    // them, so the runtime and the pending broadcast can share the same value.
+    runtime.messages = mergeThreadMessages(runtime.messages, [message]);
     const ids = new Set(runtime.messages.map((item) => item.id));
     for (const id of previous.keys()) {
       if (ids.has(id)) continue;
@@ -3120,7 +3120,7 @@ export class ThreadService {
     for (const item of runtime.messages) {
       runtime.removedMessageIds.delete(item.id);
       if (previous.get(item.id) !== item)
-        runtime.changedMessages.set(item.id, structuredClone(item));
+        runtime.changedMessages.set(item.id, item);
       if (
         runtime.activeMessageId &&
         threadMessageSourceIds(item).includes(runtime.activeMessageId)

@@ -185,6 +185,7 @@ function partIdentity(part: Part): string | undefined {
 }
 
 function matchingPart(current: Part, incoming: Part) {
+  if (current === incoming) return true;
   if (current.type !== incoming.type) return false;
   const key = partIdentity(current);
   const otherKey = partIdentity(incoming);
