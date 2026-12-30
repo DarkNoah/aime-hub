@@ -257,7 +257,7 @@ function toolSummary(
       name,
       toolCallId: part.toolCallId,
       ...toolDisplay(name, part.input, options.toolDisplay?.(name)),
-      state: getToolDisplayState(part.state, part.output, name),
+      state: getToolDisplayState(part.state, part.output, name, part.input),
       revision: partRevision(part).slice(0, 16),
     },
   };

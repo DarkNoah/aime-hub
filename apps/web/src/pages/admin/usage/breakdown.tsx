@@ -3,6 +3,8 @@ import type { UsageSummary, UsageQuery, UsageGroup } from '@aime/shared/usage';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { Button } from '@/components/ui/button';
+import { shareFormatter, trendColor } from './trend';
+import { TokenValue } from './token-value';
 
 export function UsageBreakdown({
   data,
@@ -13,6 +15,10 @@ export function UsageBreakdown({
 }) {
   const { t, i18n } = useTranslation();
   const number = new Intl.NumberFormat(i18n.language);
+  const share = shareFormatter(i18n.language);
+  const colors = new Map(
+    data.userTrend.map(({ id }, index) => [id, trendColor(index)]),
+  );
   function filter(kind: 'users' | 'projects' | 'models', row: UsageGroup) {
     onFilter(
       kind === 'models'
@@ -52,6 +58,7 @@ export function UsageBreakdown({
                         'inputTokens',
                         'outputTokens',
                         'totalTokens',
+                        'share',
                       ] as const
                     ).map((key) => (
                       <th
@@ -94,17 +101,24 @@ export function UsageBreakdown({
                         {number.format(row.requests)}
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums">
-                        {number.format(row.inputTokens)}
+                        <TokenValue value={row.inputTokens} />
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums">
-                        {number.format(row.outputTokens)}
+                        <TokenValue value={row.outputTokens} />
                       </td>
                       <td className="px-3 py-3 text-right font-medium tabular-nums">
-                        {number.format(row.totalTokens)}
+                        <TokenValue value={row.totalTokens} />
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums">
+                        {share(row.totalTokens, data.totals.totalTokens)}
                         <div className="mt-1 ml-auto h-1 w-20 rounded bg-muted">
                           <div
                             className="h-full rounded bg-primary"
                             style={{
+                              backgroundColor:
+                                kind === 'users' && row.id
+                                  ? colors.get(row.id)
+                                  : undefined,
                               width: `${data.totals.totalTokens ? (row.totalTokens / data.totals.totalTokens) * 100 : 0}%`,
                             }}
                           />

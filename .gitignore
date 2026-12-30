@@ -184,3 +184,5 @@ plugins/vibe-quant/**/__pycache__/
 !apps/server/src/modules/threads/search.test.ts
 !scripts/browser-webrtc.test.mjs
 !apps/server/src/modules/threads/browser-video.test.ts
+!scripts/usage.test.ts
+!apps/web/src/pages/admin/usage/trend.test.ts

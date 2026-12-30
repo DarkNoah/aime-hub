@@ -725,6 +725,56 @@ test('dynamic inputs use bounded display fields, other arguments and task result
   );
 });
 
+test('write_stdin polls report a successful read even when the command exits nonzero', () => {
+  const output = { output: '', status: 'completed', exit_code: 1 };
+  const stdin = (
+    id: string,
+    input: object,
+    result: unknown = output,
+  ): Part => ({
+    type: 'tool-write_stdin',
+    toolCallId: id,
+    state: 'output-available',
+    input: { session_id: 'task', ...input },
+    output: result,
+  });
+  const summary = summarizeTurn({
+    id: 'turn',
+    messages: [
+      assistant('a', [
+        stdin('poll', { chars: '', terminate: false }),
+        stdin('omitted', {}, JSON.stringify(output)),
+        stdin(
+          'foreground',
+          { session_id: 42, chars: '' },
+          { output: '', exit_code: 1 },
+        ),
+        stdin('send', { chars: '\n' }),
+        stdin('terminate', { chars: '', terminate: true }),
+        stdin('failed', {}, { status: 'failed' }),
+        stdin('timeout', {}, { status: 'timed_out' }),
+        stdin('error', {}, { ...output, isError: true }),
+      ]),
+    ],
+  });
+  assert.deepEqual(
+    summaries(summary.assistant!.parts).map(({ toolCallId, state }) => [
+      toolCallId,
+      state,
+    ]),
+    [
+      ['poll', 'output-available'],
+      ['omitted', 'output-available'],
+      ['foreground', 'output-available'],
+      ['send', 'output-error'],
+      ['terminate', 'output-error'],
+      ['failed', 'output-error'],
+      ['timeout', 'output-error'],
+      ['error', 'output-error'],
+    ],
+  );
+});
+
 test('command exit codes, execution labels and error state survive the projection', () => {
   const parts = [
     tool('one', { exit_code: 1 }),

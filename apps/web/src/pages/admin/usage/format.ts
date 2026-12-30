@@ -1,5 +1,19 @@
 import type { UsageBucket, UsageQuery } from '@aime/shared/usage';
 
+// Keep k/m/b consistent in both languages, including when rounding up a unit.
+const compact = new Intl.NumberFormat('en', {
+  notation: 'compact',
+  maximumFractionDigits: 2,
+});
+const billions = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
+
+export function compactTokens(tokens: number | null) {
+  if (tokens === null) return '—';
+  if (tokens >= 1_000_000_000)
+    return `${billions.format(tokens / 1_000_000_000)}b`;
+  return compact.format(tokens).toLowerCase();
+}
+
 export function dateRange(days: number, timezone: string, now = new Date()) {
   const parts = new Intl.DateTimeFormat('en', {
     timeZone: timezone,

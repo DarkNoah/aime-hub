@@ -62,9 +62,23 @@ export type UsageGroup = UsageTotals & {
   providerId?: string | null;
   providerName?: string | null;
 };
-export type UsageSummary = {
+export type UsageCalendar = {
   totals: UsageTotals;
   daily: UsageBucket[];
+};
+export type UsageUserTrend = {
+  id: string;
+  name: string | null;
+  totalTokens: number;
+  tokensByDate: Record<string, number>;
+};
+export type UsageUserOption = {
+  id: string;
+  name: string | null;
+  username: string | null;
+};
+export type UsageSummary = UsageCalendar & {
+  userTrend: UsageUserTrend[];
   heatmap: UsageHeatCell[];
   users: UsageGroup[];
   projects: UsageGroup[];

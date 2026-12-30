@@ -19,6 +19,7 @@ import {
   SheetDescription,
 } from '@/components/ui/sheet';
 import { LoadingState } from '@/components/loading-state';
+import { TokenValue } from './token-value';
 
 export function UsageRecords({
   query,
@@ -149,13 +150,13 @@ export function UsageRecords({
                     </p>
                   </td>
                   <td className="px-3 py-3 text-right tabular-nums">
-                    {value(row.inputTokens)}
+                    <TokenValue value={row.inputTokens} />
                   </td>
                   <td className="px-3 py-3 text-right tabular-nums">
-                    {value(row.outputTokens)}
+                    <TokenValue value={row.outputTokens} />
                   </td>
                   <td className="px-3 py-3 text-right font-medium tabular-nums">
-                    {value(row.totalTokens)}
+                    <TokenValue value={row.totalTokens} />
                   </td>
                   <td className="px-3 py-3">
                     <Badge
@@ -256,7 +257,14 @@ export function UsageRecords({
                     <dt className="text-muted-foreground">
                       {t(`usage.${field}`)}
                     </dt>
-                    <dd className="tabular-nums">{value(selected[field])}</dd>
+                    <dd className="tabular-nums">
+                      <TokenValue value={selected[field]} />
+                      {(selected[field] ?? 0) >= 1000 && (
+                        <span className="ml-2 text-muted-foreground">
+                          ({value(selected[field])})
+                        </span>
+                      )}
+                    </dd>
                   </div>
                 ))}
                 {(

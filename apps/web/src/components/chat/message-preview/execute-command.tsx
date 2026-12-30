@@ -1,3 +1,4 @@
+import { getToolDisplayState, isStdinPoll } from '@aime/shared/tool-status';
 import { isToolUIPart } from 'ai';
 import {
   Circle,
@@ -14,6 +15,7 @@ import { CommandInput } from './command-input';
 import {
   commandRecord,
   commandSessionId,
+  parseCommandOutput,
   parseCommandResult,
 } from './command-data';
 import { CommandTerminal } from './command-terminal';
@@ -27,22 +29,16 @@ export function ExecuteCommandPreview({ part }: { part: PreviewPart }) {
   const stdin = name === 'write_stdin';
   const input = commandRecord(part.input);
   const terminating = stdin && input?.terminate === true;
-  const polling =
-    stdin &&
-    !terminating &&
-    input &&
-    (input.chars === undefined || input.chars === '');
+  const polling = stdin && isStdinPoll(input);
   // Legacy execute_command returns literal stdout, including arbitrary JSON.
-  const result =
-    name === 'execute_command' ? null : parseCommandResult(part.output);
+  const data =
+    name === 'execute_command' ? null : parseCommandOutput(part.output);
+  const result = parseCommandResult(data);
   const pending =
     part.state === 'input-streaming' || part.state === 'input-available';
   const failed =
     Boolean(part.errorText) ||
-    result?.status === 'failed' ||
-    result?.status === 'timed_out' ||
-    part.state === 'output-error' ||
-    (result?.exitCode !== undefined && result.exitCode !== 0);
+    getToolDisplayState(part.state, data, name, input) === 'output-error';
   const running =
     !failed && result?.sessionId !== undefined && result.exitCode === undefined;
   const output = [
@@ -125,7 +121,9 @@ export function ExecuteCommandPreview({ part }: { part: PreviewPart }) {
         {result && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
             {result.exitCode !== undefined ? (
-              <Badge variant={failed ? 'destructive' : 'secondary'}>
+              <Badge
+                variant={result.exitCode !== 0 ? 'destructive' : 'secondary'}
+              >
                 {t('chat.command.exitCode', { value: result.exitCode })}
               </Badge>
             ) : sessionId !== undefined && !stdin ? (

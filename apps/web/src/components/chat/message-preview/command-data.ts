@@ -20,7 +20,7 @@ export type CommandResult = {
   truncated: boolean;
 };
 
-export function parseCommandResult(value: unknown): CommandResult | null {
+export function parseCommandOutput(value: unknown) {
   if (typeof value === 'string') {
     try {
       value = JSON.parse(value);
@@ -28,7 +28,11 @@ export function parseCommandResult(value: unknown): CommandResult | null {
       return null;
     }
   }
-  const data = commandRecord(value);
+  return commandRecord(value);
+}
+
+export function parseCommandResult(value: unknown): CommandResult | null {
+  const data = parseCommandOutput(value);
   if (!data || typeof data.output !== 'string') return null;
   const finite = (value: unknown): value is number =>
     typeof value === 'number' && Number.isFinite(value);

@@ -3,7 +3,11 @@ import { useTranslation } from 'react-i18next';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { toast } from 'sonner';
 import { HeatMap, type CellComponentProps } from '@nivo/heatmap';
-import type { UsageBucket, UsageQuery, UsageSummary } from '@aime/shared/usage';
+import type {
+  UsageBucket,
+  UsageQuery,
+  UsageCalendar,
+} from '@aime/shared/usage';
 import { api } from '@/lib/rpc';
 import { Button } from '@/components/ui/button';
 import { LoadingState } from '@/components/loading-state';
@@ -22,6 +26,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { calendarGrid, dateRange, monthRange, monthWindow } from './format';
+import { TokenValue } from './token-value';
 
 const colors = [
   'var(--muted)',
@@ -44,10 +49,9 @@ type HeatmapDatum = {
 
 // Nivo supplies calendar geometry; Radix keeps details keyboard accessible and portalled.
 function HeatmapCell({ cell }: CellComponentProps<HeatmapDatum>) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const day = cell.data.day;
   if (!day) return null;
-  const number = new Intl.NumberFormat(i18n.language);
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -74,11 +78,11 @@ function HeatmapCell({ cell }: CellComponentProps<HeatmapDatum>) {
         <div className="space-y-1">
           <p>{day.date}</p>
           <p>
-            {t('usage.totalTokens')}: {number.format(day.totalTokens)}
+            {t('usage.totalTokens')}: <TokenValue value={day.totalTokens} />
           </p>
           <p>
-            {t('usage.inputTokens')}: {number.format(day.inputTokens)} ·{' '}
-            {t('usage.outputTokens')}: {number.format(day.outputTokens)}
+            {t('usage.inputTokens')}: <TokenValue value={day.inputTokens} /> ·{' '}
+            {t('usage.outputTokens')}: <TokenValue value={day.outputTokens} />
           </p>
           <p>{t('usage.stepsCount', { count: day.requests })}</p>
           {day.reportedRequests < day.requests && (
@@ -108,7 +112,7 @@ export function UsageHeatmap({
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{
     key: string;
-    data?: UsageSummary;
+    data?: UsageCalendar;
     error?: boolean;
   }>();
   const calendarQuery = useMemo(
@@ -139,7 +143,7 @@ export function UsageHeatmap({
   useEffect(() => {
     const controller = new AbortController();
     void api.usage
-      .summary({ query: calendarQuery }, { signal: controller.signal })
+      .calendar({ query: calendarQuery }, { signal: controller.signal })
       .then(
         (data) => {
           if (!controller.signal.aborted) setResult({ key, data });
@@ -206,7 +210,7 @@ export function UsageHeatmap({
       aria-label={t('usage.heatmap')}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <h2 className="font-semibold">{t('usage.heatmap')}</h2>
           <Select
             value={String(months)}
@@ -227,7 +231,7 @@ export function UsageHeatmap({
             </SelectContent>
           </Select>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           <Button
             variant="outline"
             size="icon-sm"
@@ -333,8 +337,12 @@ export function UsageHeatmap({
                       {t(`usage.${field}`)}
                     </dt>
                     <dd className="mt-1 text-xl font-semibold tabular-nums">
-                      {new Intl.NumberFormat(i18n.language).format(
-                        data?.totals[field] ?? 0,
+                      {field === 'requests' ? (
+                        (data?.totals.requests ?? 0).toLocaleString(
+                          i18n.language,
+                        )
+                      ) : (
+                        <TokenValue value={data?.totals.totalTokens ?? 0} />
                       )}
                     </dd>
                   </div>

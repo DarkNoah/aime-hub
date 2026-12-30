@@ -1,13 +1,15 @@
 import { UsageRecord } from '@aime/db';
 import {
   tokenFields,
+  type UsageCalendar,
   type UsageQuery,
   type UsageRecordsQuery,
   type UsageRecordPage,
   type UsageSummary,
   type UsageTotals,
+  type UsageUserOption,
 } from '@aime/shared/usage';
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 
 const columns = {
   inputTokens: 'input_tokens',
@@ -19,6 +21,7 @@ const columns = {
 };
 const aggregate = `count(*)::float8 AS requests, count(r.total_tokens)::float8 AS "reportedRequests",
   avg(r.duration_ms)::float8 AS "averageDurationMs", ${tokenFields.map((field) => `coalesce(sum(r.${columns[field]}), 0)::float8 AS "${field}"`).join(', ')}`;
+const localDate = "to_char(r.created_at AT TIME ZONE $3, 'YYYY-MM-DD')";
 
 function filters(input: UsageQuery) {
   const params: unknown[] = [input.from, input.to, input.timezone];
@@ -40,6 +43,25 @@ function filters(input: UsageQuery) {
     }
   }
   return { params, where: conditions.join(' AND ') };
+}
+
+async function readCalendar(
+  manager: EntityManager,
+  { where, params }: ReturnType<typeof filters>,
+): Promise<UsageCalendar> {
+  // ROLLUP adds a single total row even for empty ranges and preserves the
+  // step-weighted average duration without scanning the records twice.
+  const [totals, ...daily]: [
+    UsageTotals & { date?: null },
+    ...UsageCalendar['daily'],
+  ] = await manager.query(
+    `SELECT ${localDate} AS date, ${aggregate}
+     FROM usage_records r WHERE ${where}
+     GROUP BY ROLLUP(${localDate}) ORDER BY date NULLS FIRST`,
+    params,
+  );
+  delete totals.date;
+  return { totals, daily };
 }
 
 export class UsageService {
@@ -81,18 +103,52 @@ export class UsageService {
     return rows[0]?.totalTokens ?? undefined;
   }
 
+  calendar(input: UsageQuery): Promise<UsageCalendar> {
+    return readCalendar(this.database.manager, filters(input));
+  }
+
+  async searchUsers({ search, page }: { search: string; page: number }) {
+    const pageSize = 30;
+    // Search the directory independently of the applied filters. An exact ID
+    // also resolves historical usage after the account has been removed.
+    const users: UsageUserOption[] = await this.database.query(
+      `SELECT id, name, username FROM (
+        SELECT id, name, username FROM users
+        WHERE $1 = '' OR strpos(lower(name), lower($1)) > 0
+          OR strpos(lower(username), lower($1)) > 0 OR strpos(lower(id), lower($1)) > 0
+        UNION ALL
+        SELECT $1, NULL, NULL WHERE $1 <> ''
+          AND NOT EXISTS (SELECT 1 FROM users WHERE id = $1)
+          AND EXISTS (SELECT 1 FROM usage_records WHERE user_id = $1)
+      ) candidates
+      ORDER BY (id = $1) DESC, coalesce(lower(username) = lower($1), false) DESC, name, id
+      LIMIT $2 OFFSET $3`,
+      [search, pageSize + 1, page * pageSize],
+    );
+    return {
+      users: users.slice(0, pageSize),
+      hasMore: users.length > pageSize,
+    };
+  }
+
   async summary(input: UsageQuery): Promise<UsageSummary> {
     const { where, params } = filters(input);
     return this.database.transaction('REPEATABLE READ', async (manager) => {
       const query = <T>(sql: string): Promise<T[]> =>
         manager.query(sql, params);
-      const totals = await query<UsageTotals>(
-        `SELECT ${aggregate} FROM usage_records r WHERE ${where}`,
-      );
-      const daily = await query<
-        UsageSummary['daily'][number]
-      >(`SELECT to_char(r.created_at AT TIME ZONE $3, 'YYYY-MM-DD') AS date, ${aggregate}
-        FROM usage_records r WHERE ${where} GROUP BY date ORDER BY date`);
+      const calendar = await readCalendar(manager, { where, params });
+      // Keep the series sparse and independent of the top-100 ranking.
+      const userTrend = await query<UsageSummary['userTrend'][number]>(`
+        SELECT d.user_id AS id, coalesce(u.name, u.username) AS name,
+          sum(d.tokens)::float8 AS "totalTokens",
+          json_object_agg(d.date, d.tokens) AS "tokensByDate"
+        FROM (
+          SELECT r.user_id, ${localDate} AS date, sum(r.total_tokens) AS tokens
+          FROM usage_records r WHERE ${where}
+          GROUP BY r.user_id, date HAVING sum(r.total_tokens) > 0
+        ) d LEFT JOIN users u ON u.id = d.user_id
+        GROUP BY d.user_id, u.name, u.username
+        ORDER BY "totalTokens" DESC, d.user_id`);
       const heatmap = await query<
         UsageSummary['heatmap'][number]
       >(`SELECT extract(isodow FROM r.created_at AT TIME ZONE $3)::int AS weekday,
@@ -113,7 +169,7 @@ export class UsageService {
       >(`SELECT r.model AS id, r.model AS name, r.provider_id AS "providerId", p.name AS "providerName", ${aggregate}
         FROM usage_records r LEFT JOIN providers p ON p.id = r.provider_id WHERE ${where}
         GROUP BY r.model, r.provider_id, p.name ORDER BY "totalTokens" DESC, requests DESC, r.model, r.provider_id NULLS LAST LIMIT 100`);
-      return { totals: totals[0], daily, heatmap, users, projects, models };
+      return { ...calendar, userTrend, heatmap, users, projects, models };
     });
   }
 

@@ -8,6 +8,7 @@ import type { UIMessage } from 'ai';
 import { reconcileThreadMessages } from '@aime/shared/thread-messages';
 import { overlappingMessages } from '../../../../../scripts/fixtures/thread-message-overlap.js';
 import { ChatMessages } from './chat-messages';
+import { ExecuteCommandPreview } from './message-preview/execute-command';
 import { i18nOptions } from '@/i18n/config';
 import { serializeAttachments } from './message-attachments';
 
@@ -45,6 +46,28 @@ test('real chat rendering groups overlapping snapshots once and reveals interrup
   assert.equal(html.split('Intermediate findings').length - 1, 1);
   assert.equal(html.split('Not saved yet').length - 1, 1);
   assert.ok(html.includes('src="/unsaved.png"'));
+});
+
+test('a successful stdin poll keeps the nonzero command exit badge visible', () => {
+  const html = renderToStaticMarkup(
+    createElement(
+      I18nextProvider,
+      { i18n },
+      createElement(ExecuteCommandPreview, {
+        part: {
+          type: 'tool-write_stdin',
+          toolCallId: 'poll',
+          state: 'output-available',
+          input: { session_id: 'task', chars: '', terminate: false },
+          output: { output: '', status: 'completed', exit_code: 1 },
+        },
+      }),
+    ),
+  );
+  assert.ok(html.includes(i18n.t('chat.command.poll')));
+  assert.ok(html.includes(i18n.t('chat.toolDone')));
+  assert.ok(!html.includes(i18n.t('chat.toolFailed')));
+  assert.match(html, /data-variant="destructive"[^>]*>Exit code 1</);
 });
 
 test('user attachments render once below the text bubble, with no XML or path-list text', () => {

@@ -122,7 +122,7 @@ export function ThreadSidebar({
           </Button>
         </div>
         <CollapsibleContent>
-          <div className="mt-1 mb-2">
+          <div className={cn('mt-1 mb-2', !plugin && 'ml-5')}>
             <ThreadList
               resource={resource}
               label={label}
