@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { drainChatBackgroundTasks } from '../../mastra/background-task-storage.js';
 import type { BackgroundTask } from '@mastra/core/background-tasks';
 import {
@@ -1241,6 +1242,14 @@ export class ThreadService {
           runtime.data.restartInput = null;
           await this.save(runtime);
         }
+        if (!event.messages.length && !event.removedMessageIds.length) return;
+        // The runtime can already have this page from opening the thread, or
+        // have received a stored result before the end-of-turn refresh.
+        const known = new Map(runtime.messages.map((item) => [item.id, item]));
+        const changes = event.messages.filter(
+          (message) => !isDeepStrictEqual(known.get(message.id), message),
+        );
+        if (!changes.length && !event.removedMessageIds.length) return;
         runtime.turnHistoryCurrent = false;
         const removed = new Set(event.removedMessageIds);
         runtime.messages = runtime.messages.filter(
@@ -1250,13 +1259,21 @@ export class ThreadService {
           runtime.changedMessages.delete(id);
           runtime.removedMessageIds.add(id);
         }
-        for (const message of event.messages) this.upsert(runtime, message);
+        for (const message of changes) this.upsert(runtime, message);
         if (runtime.activeMessageId && removed.has(runtime.activeMessageId))
           runtime.activeMessageId = null;
         this.publish(runtime, true);
         return;
       }
       if (event.type === 'message') {
+        if (
+          !event.active &&
+          isDeepStrictEqual(
+            runtime.messages.find((item) => item.id === event.message.id),
+            event.message,
+          )
+        )
+          return;
         this.upsert(runtime, event.message);
         if (
           event.active &&

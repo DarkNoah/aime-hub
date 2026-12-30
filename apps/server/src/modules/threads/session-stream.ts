@@ -1,6 +1,7 @@
 import type {
   AgentSignalDataPart,
   AgentThreadSubscription,
+  MastraDBMessage,
 } from '@mastra/core/agent';
 import type {
   ChunkType,
@@ -26,6 +27,7 @@ export async function consumeSessionStream(
   emit: (event: ChatSessionEvent) => void,
   onSignalConsumed: (id: string) => void,
   onTurnFinished: (messageIds: string[]) => Promise<void>,
+  onHistory?: (rows: MastraDBMessage[]) => UIMessage[],
 ) {
   const streamedMessageIds = new Set<string>();
   const restoredInteractions = new Set<string>();
@@ -74,16 +76,21 @@ export async function consumeSessionStream(
       },
     });
     const done = (async () => {
+      // The SDK mutates its seed while accumulating deltas. Keep the saved
+      // snapshot immutable and copy only the one message being resumed.
+      const seed = id && messages.get(id);
       for await (const message of readUIMessageStream({
-        message: id
-          ? (messages.get(id) ?? { id, role: 'assistant', parts: [] })
-          : undefined,
+        message: seed
+          ? structuredClone(seed)
+          : id
+            ? { id, role: 'assistant', parts: [] }
+            : undefined,
         stream: uiStream,
         onError: (error) => emit({ type: 'error', error, runId }),
       })) {
         if (message.id && message.parts.length) {
           streamedMessageIds.add(message.id);
-          messages.set(message.id, structuredClone(message));
+          messages.set(message.id, message);
           emit({ type: 'message', message, active: true });
         }
       }
@@ -94,7 +101,8 @@ export async function consumeSessionStream(
     for await (const raw of subscription.stream) {
       const chunk = raw as ChunkType | AgentSignalDataPart | ThreadHistoryChunk;
       if (chunk.type === 'thread-history') {
-        for (const message of threadMessages(chunk.payload.messages)) {
+        const history = (onHistory ?? threadMessages)(chunk.payload.messages);
+        for (const message of history) {
           for (const part of message.parts) {
             if (
               part.type !== 'data-tool-call-suspended' &&
@@ -112,8 +120,10 @@ export async function consumeSessionStream(
                 String(data.runId) + ':' + String(data.toolCallId),
               );
           }
-          messages.set(message.id, structuredClone(message));
-          emit({ type: 'message', message, active: false });
+          if (!onHistory) {
+            messages.set(message.id, message);
+            emit({ type: 'message', message, active: false });
+          }
         }
         continue;
       }

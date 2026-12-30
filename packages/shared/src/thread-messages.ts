@@ -96,6 +96,7 @@ export function mergeThreadMessage(
   current: UIMessage,
   incoming: UIMessage,
 ): UIMessage {
+  if (current === incoming) return current;
   if (current.id !== incoming.id) return incoming;
   const createdAt = messageCreatedAt(current);
   if (createdAt && !messageCreatedAt(incoming)) {

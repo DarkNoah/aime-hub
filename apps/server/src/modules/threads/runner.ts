@@ -40,10 +40,7 @@ import { ThreadMessageMemory } from './message-memory.js';
 import type { ResolveMemoryConfig } from '../../mastra/memory.js';
 import { chatSettingsSchema, type ChatSettings } from '@aime/shared/threads';
 import { defaultSystemSettings } from '@aime/shared/system-settings';
-import {
-  reconcileThreadMessages,
-  sortThreadMessages,
-} from '@aime/shared/thread-messages';
+import { SessionHistory, SESSION_HISTORY_SIZE } from './session-history.js';
 import type { Mastra } from '@mastra/core/mastra';
 import type { UIMessage } from 'ai';
 import type { LanguageModelService } from '../models/language-model.js';
@@ -68,7 +65,7 @@ import { getChatUsage } from './usage.js';
 import { ThreadBrowsers } from './browser/registry.js';
 import type { NetworkCaptureStore } from './browser/network-store.js';
 import { resolve } from 'node:path';
-import { isThreadInputSignal, threadMessages } from './message-conversion.js';
+import { isThreadInputSignal } from './message-conversion.js';
 import { consumeSessionStream } from './session-stream.js';
 import { PendingInputs } from './pending-inputs.js';
 import type { RunInput } from '@aime/shared/threads';
@@ -721,44 +718,18 @@ export function createChatRunner(
           requestContext.set('chatSettings', origin.settings);
           return notify({ ...params, requestContext });
         };
-        const messages = new Map<string, UIMessage>();
-        const refreshMessages = async (streamedMessageIds: string[] = []) => {
-          await memory.settled();
-          const history = await memory.recall({
-            ...target,
-            perPage: 80,
-            hideSignals: false,
-          });
-          const persisted = sortThreadMessages(
-            threadMessages(history.messages).map(presentSaved),
-          );
-          const reconciled = reconcileThreadMessages(
-            [...messages.values()],
-            persisted,
-            streamedMessageIds,
-          );
-          const retainedIds = new Set(reconciled.map((message) => message.id));
-          const removedMessageIds = [
-            ...new Set([...messages.keys(), ...streamedMessageIds]),
-          ].filter((id) => !retainedIds.has(id));
-          messages.clear();
-          for (const message of reconciled) {
-            messages.set(message.id, structuredClone(message));
-          }
-          onEvent({
-            type: 'reconcile',
-            persistedInputIds: persisted
-              .filter((message) => message.role === 'user')
-              .map((message) => message.id),
-            messages: reconciled,
-            removedMessageIds,
-          });
-          onEvent({ type: 'goal' });
-        };
-        await refreshMessages();
+        const history = new SessionHistory(
+          storage,
+          memory,
+          target,
+          presentSaved,
+          onEvent,
+        );
+        await history.prepare();
         const subscription = await agent.subscribeToThread({
           ...target,
-          withInitialHistory: { perPage: 80 },
+          withInitialHistory: { perPage: SESSION_HISTORY_SIZE },
+          hideSignals: false,
         });
         let queueCount = 0;
         const publishQueue = () =>
@@ -782,11 +753,12 @@ export function createChatRunner(
         );
         const observing = consumeSessionStream(
           subscription,
-          messages,
+          history.messages,
           () => currentSettings,
           onEvent,
           (id) => pending.consumed(id),
-          refreshMessages,
+          (ids) => history.refresh(ids),
+          (rows) => history.initialize(rows),
         ).catch((error: unknown) => onEvent({ type: 'error', error }));
         // Track only in-flight stream consumption, never queued messages or turn order.
         const streams = new Map<string, Promise<void>>();
@@ -795,8 +767,7 @@ export function createChatRunner(
             for await (const chunk of output.fullStream) {
               void chunk; // Subscription publishes output.
             }
-            await memory.settled();
-            await refreshMessages();
+            await history.refresh();
           })()
             .catch((error: unknown) =>
               onEvent({ type: 'error', error, runId: output.runId }),
@@ -1154,7 +1125,7 @@ export function createChatRunner(
               if (result.observed) await budget.consume();
               return result;
             } finally {
-              await refreshMessages();
+              await history.refresh();
             }
           },
           async send(input, webhook) {
@@ -1234,7 +1205,7 @@ export function createChatRunner(
           async respond(interaction, response, next) {
             // The suspension is visible before its final workflow snapshot has settled.
             await streams.get(interaction.runId);
-            await refreshMessages();
+            await history.refresh();
             // Project sessions may be owned by a different user. The reply has
             // already been checked against this server-generated owner payload.
             const authorizationActor =
