@@ -1256,19 +1256,44 @@ export class GroupChatService {
       await this.access(userId, roomId, manager, true);
       const agent = await this.agentInRoom(manager, roomId, memberId, true);
       const take = boundedLimit(limit);
+      // Limit each history index scan before joining sender details and reactions.
       const rows: MessageRow[] = await manager.query(
-        `SELECT ${messageColumns} FROM group_chat_messages m ${messageSenderJoins} WHERE m.room_id=$1 AND m.sequence>$2::bigint AND NOT(m.sender_kind='agent' AND m.sender_id=$3) ORDER BY m.sequence LIMIT $4`,
+        `WITH backlog AS (
+           SELECT unread_ranges FROM group_chat_agents WHERE id=$3
+         ), visible AS NOT MATERIALIZED (
+           SELECT * FROM group_chat_messages
+           WHERE room_id=$1 AND NOT (sender_kind='agent' AND sender_id=$3)
+         ), unread AS (
+           (SELECT * FROM visible WHERE sequence > $2::bigint
+            ORDER BY sequence DESC LIMIT $4)
+           UNION ALL
+           (SELECT * FROM visible
+            WHERE sequence >= (SELECT lower(unread_ranges) FROM backlog)
+              AND sequence < (SELECT upper(unread_ranges) FROM backlog)
+              AND sequence <@ (SELECT unread_ranges FROM backlog)
+            ORDER BY sequence DESC LIMIT $4)
+         )
+         SELECT ${messageColumns} FROM unread m ${messageSenderJoins}
+         ORDER BY m.sequence DESC LIMIT $4`,
         [roomId, agent.lastReadSequence, memberId, take + 1],
       );
-      const messages = rows.slice(0, take).map(messageDto);
-      if (messages.length)
+      const messages = rows.slice(0, take).reverse().map(messageDto);
+      const nextUnread = rows[take]?.sequence;
+      if (messages.length) {
+        // Combine the old gaps with all arrivals, then keep only the part through
+        // the first unreturned message. With no next page, (0, 0] is empty.
         await manager.query(
-          `UPDATE group_chat_agents SET last_read_sequence=$2::bigint WHERE id=$1`,
-          [memberId, messages.at(-1)!.sequence],
+          `UPDATE group_chat_agents SET
+             last_read_sequence = GREATEST(last_read_sequence, $2::bigint),
+             unread_ranges = (unread_ranges + int8multirange(int8range(last_read_sequence, NULL, '()')))
+                             * int8multirange(int8range(0, $3::bigint, '(]'))
+           WHERE id=$1`,
+          [memberId, messages.at(-1)!.sequence, nextUnread ?? '0'],
         );
+      }
       return {
         messages,
-        hasMore: rows.length > take,
+        hasMore: nextUnread !== undefined,
         revision: await this.roomRevision(manager, roomId),
       };
     });

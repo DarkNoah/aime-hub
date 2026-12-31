@@ -405,7 +405,7 @@ export function createGroupChatTools(context: GroupChatAgentContext) {
     get_room_recent_messages: createTool({
       id: 'get_room_recent_messages',
       description:
-        'Read this agent’s unseen room messages and mark only returned messages read. Each message includes senderName and senderUsername when available, alongside senderId and senderKind. Call this on a room event. If hasMore is true, call again until caught up; other agents have independent cursors.',
+        'Read this agent’s newest unseen room messages in chronological order within each page. Only returned messages are marked read. Call on a room event and repeat while hasMore is true. New arrivals take priority over older unread messages. Compare sequence across pages to identify the latest instruction. Each message includes senderId, senderKind, senderName and senderUsername when available. Other agents have independent cursors.',
       inputSchema: z.object({ limit: z.number().optional() }),
       execute: async (input, execution) =>
         run(execution, async (userId) => {

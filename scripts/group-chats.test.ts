@@ -27,6 +27,7 @@ import { AddGeneratedAssetMetadata1780000011000 } from '../packages/db/src/migra
 import { GroupChatIdleWake1780000029000 } from '../packages/db/src/migrations/1780000029000-group-chat-idle-wake.js';
 import { GroupChatBotPrompt1780000045000 } from '../packages/db/src/migrations/1780000045000-group-chat-bot-prompt.js';
 import { GroupChatFailedEvent1780000053000 } from '../packages/db/src/migrations/1780000053000-group-chat-failed-event.js';
+import { GroupChatAgentUnreadRanges1780000055000 } from '../packages/db/src/migrations/1780000055000-group-chat-agent-unread-ranges.js';
 import { GroupChatAgents1780000026000 } from '../packages/db/src/migrations/1780000026000-group-chat-agents.js';
 import { GroupChatMembers1780000027000 } from '../packages/db/src/migrations/1780000027000-group-chat-members.js';
 import { GroupChatMemberRoles1780000043000 } from '../packages/db/src/migrations/1780000043000-group-chat-member-roles.js';
@@ -197,6 +198,21 @@ test(
     await new GroupChatIdleWake1780000029000().up(runner);
     await new GroupChatBotPrompt1780000045000().up(runner);
     await new GroupChatFailedEvent1780000053000().up(runner);
+    const unreadMigration = new GroupChatAgentUnreadRanges1780000055000();
+    await runner.query(`UPDATE group_chat_agents SET last_read_sequence=9007199254740993
+      WHERE id='legacybot0000001'`);
+    await unreadMigration.up(runner);
+    const legacyCursor = async () =>
+      (
+        await runner.query(`SELECT last_read_sequence::text AS cursor FROM group_chat_agents
+        WHERE id='legacybot0000001'`)
+      )[0].cursor;
+    assert.equal(await legacyCursor(), '9007199254740993');
+    await runner.query(`UPDATE group_chat_agents SET last_read_sequence=9007199254741000,
+      unread_ranges='{[9007199254740994,9007199254740997)}' WHERE id='legacybot0000001'`);
+    await unreadMigration.down(runner);
+    assert.equal(await legacyCursor(), '9007199254740993');
+    await unreadMigration.up(runner);
     await new PluginGroupChats1780000042000().up(runner);
     await new GroupChatA2aMembers1780000030000().up(runner);
     await new GroupChatA2aMemberDeletion1780000031000().up(runner);
@@ -1733,6 +1749,103 @@ test(
         );
         await rooms.remove('alice', room.id);
         await rooms.remove('alice', other.id);
+      },
+    );
+
+    await t.test(
+      'recent messages start at the newest page and keep each page chronological',
+      async () => {
+        const room = await rooms.create('alice', { title: 'Recent pages' });
+        const bot = room.agents[0];
+        try {
+          await database.query(
+            `INSERT INTO group_chat_messages(room_id,id,sender_id,text)
+             SELECT $1, 'recent-' || n, 'alice', n::text
+             FROM generate_series(1,120) AS series(n) ORDER BY series.n`,
+            [room.id],
+          );
+          const latest = await rooms.messages('alice', room.id, { limit: 1 });
+          for (const [start, end] of [
+            [71, 120],
+            [21, 70],
+            [1, 20],
+          ] as const) {
+            const page = await rooms.recentMessages('alice', room.id, bot.id);
+            assert.deepEqual(
+              page.messages.map((message) => message.text),
+              Array.from({ length: end - start + 1 }, (_, i) =>
+                String(start + i),
+              ),
+            );
+            assert.equal(page.hasMore, start > 1);
+            assert.equal(
+              (await rooms.getAgent('alice', room.id, bot.id)).lastReadSequence,
+              latest.messages[0].sequence,
+            );
+          }
+          assert.deepEqual(
+            (await rooms.recentMessages('alice', room.id, bot.id)).messages,
+            [],
+          );
+        } finally {
+          await rooms.remove('alice', room.id);
+        }
+      },
+    );
+
+    await t.test(
+      'new arrivals take priority without losing older unread batches across calls',
+      async () => {
+        const room = await rooms.create('alice', {
+          title: 'Interleaved pages',
+        });
+        const bot = room.agents[0];
+        const send = (n: number) =>
+          rooms.send('alice', room.id, {
+            id: `recent${String(n).padStart(10, '0')}`,
+            text: String(n),
+          });
+        const read = async (
+          limit: number,
+          expected: number[],
+          more: boolean,
+        ) => {
+          const page = await new GroupChatService(database).recentMessages(
+            'alice',
+            room.id,
+            bot.id,
+            limit,
+          );
+          assert.deepEqual(
+            page.messages.map((message) => message.text),
+            expected.map(String),
+          );
+          assert.equal(page.hasMore, more);
+        };
+        try {
+          await send(1);
+          await read(2, [1], false);
+          for (let n = 2; n <= 6; n++) await send(n);
+          await read(2, [5, 6], true);
+          for (let n = 7; n <= 10; n++) await send(n);
+          await rooms.sendAgent('alice', room.id, bot.id, {
+            id: 'recentown0000001',
+            text: 'Own message',
+          });
+          await read(2, [9, 10], true);
+          const last = await send(11);
+          await read(4, [4, 7, 8, 11], true);
+          await read(2, [2, 3], false);
+          await read(2, [], false);
+          assert.equal(
+            (await rooms.getAgent('alice', room.id, bot.id)).lastReadSequence,
+            last.sequence,
+          );
+          await send(12);
+          await read(2, [12], false);
+        } finally {
+          await rooms.remove('alice', room.id);
+        }
       },
     );
 

@@ -1,3 +1,4 @@
+import { GroupChatAgentUnreadRanges1780000055000 } from './migrations/1780000055000-group-chat-agent-unread-ranges.js';
 import { ProviderVideoModel1780000054000 } from './migrations/1780000054000-provider-video-model.js';
 import { ChatSearchText1780000052000 } from './migrations/1780000052000-chat-search-text.js';
 import { PluginGroupChats1780000042000 } from './migrations/1780000042000-plugin-group-chats.js';
@@ -110,6 +111,7 @@ export function createDataSource(
       GeneratedAsset,
     ],
     migrations: [
+      GroupChatAgentUnreadRanges1780000055000,
       ProviderVideoModel1780000054000,
       ChatSearchText1780000052000,
       ScopedChannels1780000046000,

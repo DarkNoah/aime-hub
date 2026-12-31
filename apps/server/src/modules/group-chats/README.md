@@ -31,9 +31,11 @@ bot 负责对话、交付、协调，主动提出候选工作，必要时通过�
 | `send_ui`                  | 将 HTML 面板存为房间消息，立即返回 messageId                                                                       |
 | `get_room_info`            | 房间、当前用户成员 ID、agent 成员、身份及状态                                                                      |
 | `get_room_messages`        | 按 sequence 游标分页读取历史，不改变未读游标                                                                       |
-| `get_room_recent_messages` | 原子获取当前 agent 未读内容，仅标记实际返回的消息已阅                                                              |
+| `get_room_recent_messages` | 优先获取当前 Agent 最新一页未读消息，页内按 sequence 正序，仅将返回的消息标为已读                                  |
 | `search_room_messages`     | 房间范围内 BM25 搜索，中文分词和字双元组，英文规范化                                                               |
 | `future_plan`              | 持久化带时区绝对时间的一次性计划，到期继续原线程                                                                   |
+
+`get_room_recent_messages` 默认及最多返回 50 条，排除 Agent 自己的消息。`hasMore` 为 true 时继续调用，翻页期间新到的消息优先。跨页判断先后要比较 sequence 数值。每个 Agent 的 `last_read_sequence` 记录已返回的最大序号，`unread_ranges` 保存该序号以下尚未读完的区间。两者在房间锁内一起更新，读完后清空区间。迁移 `1780000055000-group-chat-agent-unread-ranges` 保留原有游标，使用 PostgreSQL 14 及以上版本的 `int8multirange`。
 
 所有具有 suspend/resume schema 或人工审批能力的工具均不挂载；`ask_user`、`submit_plan`、原始 `intelligent_ui` 不可用。未声明的 suspend 调用也会被运行时拒绝。规则覆盖 `exec` 延迟发现的插件/MCP 工具。关闭原生子 agent 委派，协作通过房间的持久化任务事件完成。
 
